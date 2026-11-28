@@ -206,6 +206,14 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   List<String>? secondStep;
   var totpCode = '123456';
 
+  /// The code `/auth/two-factor/email` takes once `/auth/two-factor/email/send` mailed one (how many times it did is
+  /// [emailsSent]), the account's recovery code, and the credential id its security key answers with.
+  var emailCode = '654321';
+  var emailsSent = 0;
+  var recoveryCode = 'RECOVERY-CODE';
+  static const securityKeyId = 'BAUG';
+  final securityKeyAnswers = <Map<String, Object?>>[];
+
   /// What was seen.
   final bitwardenHashes = <String>[];
   final devicesSeen = <Map<String, Object?>>[];
@@ -418,6 +426,38 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
         return answer(issueTokens(jkt));
       case '/auth/two-factor':
         if (body['challenge'] != 'challenge-1' || body['method'] != 'totp' || body['code'] != totpCode) return problem(401, 'unauthorized');
+        return answer(issueTokens(jkt));
+      case '/auth/two-factor/email/send':
+        if (body['challenge'] != 'challenge-1') return problem(401, 'unauthorized');
+        emailsSent++;
+        return answer({}, status: 204);
+      case '/auth/two-factor/email':
+        // As the server: the code only counts once it was mailed
+        if (body['challenge'] != 'challenge-1' || emailsSent == 0 || body['code'] != emailCode) return problem(401, 'unauthorized');
+        return answer(issueTokens(jkt));
+      case '/auth/two-factor/recovery':
+        if (body['challenge'] != 'challenge-1' || body['code'] != recoveryCode) return problem(401, 'unauthorized');
+        return answer(issueTokens(jkt));
+      case '/auth/two-factor/webauthn/options':
+        if (body['challenge'] != 'challenge-1') return problem(401, 'unauthorized');
+        return answer({
+          'options': {
+            'publicKey': {
+              'challenge': 'AQID',
+              'rpId': 'km.example',
+              'userVerification': 'discouraged',
+              'allowCredentials': [
+                {'type': 'public-key', 'id': securityKeyId},
+              ],
+            },
+          },
+        });
+      case '/auth/two-factor/webauthn':
+        final credential = body['credential'];
+        if (body['challenge'] != 'challenge-1' || credential is! Map<String, Object?> || credential['id'] != securityKeyId) {
+          return problem(401, 'unauthorized');
+        }
+        securityKeyAnswers.add(credential);
         return answer(issueTokens(jkt));
     }
     return null;
