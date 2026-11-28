@@ -412,6 +412,20 @@ void main() {
       expect(done.account!.rootKey, _account.root);
     });
 
+    test('a wrong code keeps the enrolment waiting, and the right one then finishes it with the same message', () async {
+      final server = await _compatibleServer()
+        ..enrolTwoFactor = ['totp'];
+      final (:signIn, key: _) = _signIn(server);
+      await signIn.password(_email, _password);
+      await expectLater(signIn.secondStep('totp', '000000'), throwsA(isA<KmError>().having((e) => e.status, 'status', 401)));
+      expect(signIn.enrolling, isTrue);
+      expect(server.enrolments, isEmpty);
+      final done = _signedIn(await signIn.secondStep('totp', '123456'));
+      expect(server.enrolments.single['twoFactorCode'], '123456');
+      expect(done.account!.rootKey, _account.root);
+      expect(signIn.enrolling, isFalse);
+    });
+
     test('a PBKDF2 cost of 1 stops before anything derived from the password is sent', () async {
       final server = await _compatibleServer();
       server.bitwarden = {'kdf': 0, 'kdfIterations': 1};

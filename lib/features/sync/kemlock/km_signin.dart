@@ -469,22 +469,58 @@ class KmSignIn {
   }
 
   /// Sends the enrolment's last message, with the second step's code when there was one, then signs in
-  /// through OPAQUE with the key it was enrolled under.
+  /// through OPAQUE with the key it was enrolled under. A code the server refuses (401 or 403) leaves the
+  /// enrolment waiting, so the next code goes in the same message; any other failure ends it.
   Future<KmSignInStep> _finishEnrol(String? twoFactorCode) async {
     final pending = _enrolment!;
     final newMaster = _masterKey!;
-    Uint8List? exportKey;
+    var keep = false;
     try {
-      final registered = opaque.registerFinish(pending.state, pending.response);
-      exportKey = registered.exportKey;
-      final wrapped = await wrapRootWithPassword(
+      // The OPAQUE registration state is consumed by its finish, so the message is built once and resent
+      final body = pending.body ??= await _enrolBody(pending, newMaster);
+      try {
+        await auth.bitwardenFinish(server, {...body, 'twoFactorCode': ?twoFactorCode});
+      } on KmError catch (e) {
+        keep = e.problem == KmProblem.auth;
+        rethrow;
+      }
+      // OPAQUE is enrolled: the Bitwarden-hash route closes for this account
+      await _markOpaque();
+      _enrolled = true;
+    } on OpaqueException catch (e) {
+      throw KmSignInError(KmSignInIssue.unsupported, detail: e.message);
+    } finally {
+      if (!keep) {
+        wipe(pending.root);
+        _enrolment = null;
+      }
+    }
+    try {
+      return await _opaqueWith(newMaster);
+    } on _NoOpaqueRecord {
+      throw const KmSignInError(KmSignInIssue.unsupported, detail: 'the server didn’t keep the enrolment');
+    }
+  }
+
+  /// The enrolment's last message without a second step's code: the OPAQUE record, the Argon2id settings and
+  /// salt, the wrapped root key and the keys. The root key and export key are wiped once it is built.
+  Future<Map<String, Object?>> _enrolBody(_Enrolment pending, Uint8List newMaster) async {
+    final registered = opaque.registerFinish(pending.state, pending.response);
+    final exportKey = registered.exportKey;
+    final Uint8List wrapped;
+    try {
+      wrapped = await wrapRootWithPassword(
         masterKey: newMaster,
         exportKey: exportKey,
         accountId: uuidBytes(pending.userId),
         keyVersion: 1,
         rootKey: pending.root,
       );
-      await auth.bitwardenFinish(server, {
+    } finally {
+      wipe(exportKey);
+    }
+    try {
+      return {
         'ticket': pending.ticket,
         'upload': b64urlEncode(registered.upload),
         'kdf': {
@@ -495,22 +531,9 @@ class KmSignIn {
         },
         'wrappedRootKey': b64urlEncode(wrapped),
         ...await _newKeys(pending.userId, pending.root, 1),
-        'twoFactorCode': ?twoFactorCode,
-      });
-      // OPAQUE is enrolled: the Bitwarden-hash route closes for this account
-      await _markOpaque();
-      _enrolled = true;
-    } on OpaqueException catch (e) {
-      throw KmSignInError(KmSignInIssue.unsupported, detail: e.message);
+      };
     } finally {
       wipe(pending.root);
-      if (exportKey != null) wipe(exportKey);
-      _enrolment = null;
-    }
-    try {
-      return await _opaqueWith(newMaster);
-    } on _NoOpaqueRecord {
-      throw const KmSignInError(KmSignInIssue.unsupported, detail: 'the server didn’t keep the enrolment');
     }
   }
 
@@ -864,4 +887,7 @@ class _Enrolment {
   final String userId;
   final Argon2idSettings settings;
   final Uint8List salt;
+
+  /// The last message without its code, once built (the registration state only finishes once).
+  Map<String, Object?>? body;
 }
