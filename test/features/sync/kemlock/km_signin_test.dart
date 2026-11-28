@@ -381,17 +381,35 @@ void main() {
       expect(done.account!.rootKey, _account.root);
     });
 
-    test('an enrolment that owes only what the phone can\'t answer still offers the recovery code, and asks nothing else', () async {
+    test('an enrolment whose start lists only the recovery code offers it, and sends it in twoFactorCode', () async {
       final server = await _compatibleServer()
-        ..enrolTwoFactor = ['duo', 'email', 'webauthn'];
+        ..enrolTwoFactor = ['duo', 'email'];
       final (:signIn, key: _) = _signIn(server);
       final step = await signIn.password(_email, _password);
-      expect((step as KmSecondStep).methods, ['email', 'webauthn', 'recovery']);
-      expect(step.unsupported, ['duo']);
+      expect((step as KmSecondStep).methods, ['recovery']);
+      expect(signIn.enrolling, isTrue);
       // The enrolment's one `twoFactorCode` carries the answer: no mail is sent and no key is asked before it
       await expectLater(signIn.sendEmailCode(), throwsStateError);
       await expectLater(signIn.securityKeyOptions(), throwsStateError);
       expect(_paths(server), isNot(contains('/auth/two-factor/email/send')));
+      final done = _signedIn(await signIn.secondStep('recovery', server.recoveryCode));
+      expect(server.enrolments.single['twoFactorCode'], server.recoveryCode);
+      expect(done.account!.rootKey, _account.root);
+    });
+
+    test('a start that lists nothing but a finish that wants a code (403) keeps the enrolment and offers the recovery code', () async {
+      final server = await _compatibleServer()
+        ..enrolTwoFactor = ['email'];
+      // An older server: it lists no method, yet refuses the finish without a code
+      server.listsNoEnrolMethods = true;
+      final (:signIn, key: _) = _signIn(server);
+      final step = await signIn.password(_email, _password);
+      expect((step as KmSecondStep).methods, ['recovery']);
+      expect(signIn.enrolling, isTrue);
+      expect(server.enrolments, isEmpty);
+      final done = _signedIn(await signIn.secondStep('recovery', server.recoveryCode));
+      expect(server.enrolments.single['twoFactorCode'], server.recoveryCode);
+      expect(done.account!.rootKey, _account.root);
     });
 
     test('a PBKDF2 cost of 1 stops before anything derived from the password is sent', () async {

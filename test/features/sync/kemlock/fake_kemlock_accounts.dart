@@ -174,8 +174,13 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   /// The Bitwarden API's prelogin answer for the account (`/identity/accounts/prelogin`).
   Map<String, Object?>? bitwarden;
 
-  /// The second-step methods the Bitwarden enrolment owes, and how many times the Bitwarden prelogin was read.
+  /// The second-step methods the account has on, as the Bitwarden enrolment sees them. As the server's `start` lists them:
+  /// `totp` when it is on, and `recovery` whenever any method is. `finish` then wants a TOTP code or the recovery code
+  /// (403 with none, 401 for a wrong one). How many times the Bitwarden prelogin was read.
   var enrolTwoFactor = <String>[];
+
+  /// An older server's `start`, which lists no method at all although [enrolTwoFactor] has some.
+  var listsNoEnrolMethods = false;
   var bitwardenPrelogins = 0;
 
   /// The Bitwarden hash the route takes, and the user key it hands back as an `EncString`.
@@ -344,13 +349,20 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
         return answer({
           'response': b64urlEncode(Uint8List(32)),
           'ticket': 'ticket-1',
-          'twoFactor': enrolTwoFactor,
+          'twoFactor': listsNoEnrolMethods
+              ? <String>[]
+              : [if (enrolTwoFactor.contains('totp')) 'totp', if (enrolTwoFactor.isNotEmpty) 'recovery'],
           'key': bitwardenUserKey,
           'userId': userId,
         });
       case '/auth/bitwarden/finish':
         if (body['ticket'] != 'ticket-1') return problem(401, 'unauthorized');
-        if (enrolTwoFactor.isNotEmpty && body['twoFactorCode'] != totpCode) return problem(401, 'unauthorized');
+        if (enrolTwoFactor.isNotEmpty) {
+          final code = body['twoFactorCode'];
+          if (code == null) return problem(403, 'two-factor-required');
+          final valid = (enrolTwoFactor.contains('totp') && code == totpCode) || code == recoveryCode;
+          if (!valid) return problem(401, 'unauthorized');
+        }
         enrolments.add(body);
         opaqueRecord = b64urlDecode(body['upload']! as String);
         material = {

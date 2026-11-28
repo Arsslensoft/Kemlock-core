@@ -455,7 +455,15 @@ class KmSignIn {
     _masterKey = newMaster;
     final pending = _Enrolment(started.ticket, registration.state, started.response, root, userId, settings, salt);
     _enrolment = pending;
-    if (started.twoFactor.isEmpty) return _finishEnrol(null);
+    if (started.twoFactor.isEmpty) {
+      try {
+        return await _finishEnrol(null);
+      } on KmError catch (e) {
+        // The account has a method the server didn't list, so it wants a code: the recovery code answers
+        if (e.problem == KmProblem.auth && e.status == 403) return KmSecondStep.of(const []);
+        rethrow;
+      }
+    }
     // The code of whichever method is owed, or the recovery code, goes in `twoFactorCode` of the last message
     return KmSecondStep.of(started.twoFactor);
   }
