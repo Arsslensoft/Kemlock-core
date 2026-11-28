@@ -107,3 +107,20 @@ Future<KmSignInStep> kmPasskeySignIn(KmSignIn signIn, KmPasskeyAsserter asserter
     }
   }
 }
+
+/// Answers the second step [signIn] owes with a security key: the options of the account's keys
+/// ([KmSignIn.securityKeyOptions]), then [asserter] signs them as it does a passkey's, and [KmSignIn.securityKeyStep]
+/// sends the credential. Nothing here opens with a PRF output, so one that [asserter] gives for [prfInput] is wiped
+/// unread. Goes on as [KmSignIn.secondStep] does.
+Future<KmSignInStep> kmSecurityKeySecondStep(KmSignIn signIn, KmPasskeyAsserter asserter, Uint8List prfInput) async {
+  final options = await signIn.securityKeyOptions();
+  final assertion = await asserter.assertion(options, prfInput, signIn.server);
+  final prf = assertion.prfOutput;
+  try {
+    return await signIn.securityKeyStep(kmPasskeyCredential(assertion));
+  } finally {
+    if (prf != null) {
+      wipe(prf);
+    }
+  }
+}
