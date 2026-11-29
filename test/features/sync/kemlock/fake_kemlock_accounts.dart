@@ -174,8 +174,13 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   /// The Bitwarden API's prelogin answer for the account (`/identity/accounts/prelogin`).
   Map<String, Object?>? bitwarden;
 
-  /// The second-step methods the Bitwarden enrolment owes, and how many times the Bitwarden prelogin was read.
+  /// The second-step methods the account has on, as the Bitwarden enrolment sees them. As the server's `start` lists them:
+  /// `totp` when it is on, and `recovery` whenever any method is. `finish` then wants a TOTP code or the recovery code
+  /// (403 with none, 401 for a wrong one). How many times the Bitwarden prelogin was read.
   var enrolTwoFactor = <String>[];
+
+  /// An older server's `start`, which lists no method at all although [enrolTwoFactor] has some.
+  var listsNoEnrolMethods = false;
   var bitwardenPrelogins = 0;
 
   /// The Bitwarden hash the route takes, and the user key it hands back as an `EncString`.
@@ -205,6 +210,14 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   /// The second-step methods owed after the first step, or null for none.
   List<String>? secondStep;
   var totpCode = '123456';
+
+  /// The code `/auth/two-factor/email` takes once `/auth/two-factor/email/send` mailed one (how many times it did is
+  /// [emailsSent]), the account's recovery code, and the credential id its security key answers with.
+  var emailCode = '654321';
+  var emailsSent = 0;
+  var recoveryCode = 'RECOVERY-CODE';
+  static const securityKeyId = 'BAUG';
+  final securityKeyAnswers = <Map<String, Object?>>[];
 
   /// What was seen.
   final bitwardenHashes = <String>[];
@@ -336,13 +349,20 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
         return answer({
           'response': b64urlEncode(Uint8List(32)),
           'ticket': 'ticket-1',
-          'twoFactor': enrolTwoFactor,
+          'twoFactor': listsNoEnrolMethods
+              ? <String>[]
+              : [if (enrolTwoFactor.contains('totp')) 'totp', if (enrolTwoFactor.isNotEmpty) 'recovery'],
           'key': bitwardenUserKey,
           'userId': userId,
         });
       case '/auth/bitwarden/finish':
         if (body['ticket'] != 'ticket-1') return problem(401, 'unauthorized');
-        if (enrolTwoFactor.isNotEmpty && body['twoFactorCode'] != totpCode) return problem(401, 'unauthorized');
+        if (enrolTwoFactor.isNotEmpty) {
+          final code = body['twoFactorCode'];
+          if (code == null) return problem(403, 'two-factor-required');
+          final valid = (enrolTwoFactor.contains('totp') && code == totpCode) || code == recoveryCode;
+          if (!valid) return problem(401, 'unauthorized');
+        }
         enrolments.add(body);
         opaqueRecord = b64urlDecode(body['upload']! as String);
         material = {
@@ -418,6 +438,38 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
         return answer(issueTokens(jkt));
       case '/auth/two-factor':
         if (body['challenge'] != 'challenge-1' || body['method'] != 'totp' || body['code'] != totpCode) return problem(401, 'unauthorized');
+        return answer(issueTokens(jkt));
+      case '/auth/two-factor/email/send':
+        if (body['challenge'] != 'challenge-1') return problem(401, 'unauthorized');
+        emailsSent++;
+        return answer({}, status: 204);
+      case '/auth/two-factor/email':
+        // As the server: the code only counts once it was mailed
+        if (body['challenge'] != 'challenge-1' || emailsSent == 0 || body['code'] != emailCode) return problem(401, 'unauthorized');
+        return answer(issueTokens(jkt));
+      case '/auth/two-factor/recovery':
+        if (body['challenge'] != 'challenge-1' || body['code'] != recoveryCode) return problem(401, 'unauthorized');
+        return answer(issueTokens(jkt));
+      case '/auth/two-factor/webauthn/options':
+        if (body['challenge'] != 'challenge-1') return problem(401, 'unauthorized');
+        return answer({
+          'options': {
+            'publicKey': {
+              'challenge': 'AQID',
+              'rpId': 'km.example',
+              'userVerification': 'discouraged',
+              'allowCredentials': [
+                {'type': 'public-key', 'id': securityKeyId},
+              ],
+            },
+          },
+        });
+      case '/auth/two-factor/webauthn':
+        final credential = body['credential'];
+        if (body['challenge'] != 'challenge-1' || credential is! Map<String, Object?> || credential['id'] != securityKeyId) {
+          return problem(401, 'unauthorized');
+        }
+        securityKeyAnswers.add(credential);
         return answer(issueTokens(jkt));
     }
     return null;

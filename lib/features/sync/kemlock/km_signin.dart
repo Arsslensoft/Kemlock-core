@@ -17,8 +17,9 @@
 ///      through OPAQUE. The account stays Compatible: its root key is the
 ///      Bitwarden user key.
 ///    - [KmSignIn.continueWith], for the answer of a passkey or of SSO.
-/// 3. [KmSignIn.secondStep] when the server owes one: an authenticator code,
-///    an email code or a security key. Other methods go to the web vault.
+/// 3. [KmSignIn.secondStep] when the server owes one: an authenticator code, an email code ([KmSignIn.sendEmailCode]
+///    mails it), a security key ([KmSignIn.securityKeyOptions] and [KmSignIn.securityKeyStep]) or the account's
+///    recovery code, which every account has and which is always offered. Duo and a YubiKey OTP go to the web vault.
 /// 4. The account opens by the password, by [KmSignIn.openWithTrust], by a
 ///    passkey's PRF output ([KmSignIn.openWithPrf]) or by an approval's root
 ///    key ([KmSignIn.openWithRoot]). An account that single sign-on made, and
@@ -71,8 +72,8 @@ enum KmSignInIssue {
   /// The server's key-derivation cost is outside the bounds Kemlock holds it to. Stopped before any work.
   kdfBounds,
 
-  /// The account's second step is one the phone can't answer (Duo, a YubiKey OTP, a recovery code): sign
-  /// in from the web vault.
+  /// The second step asked for is one the phone can't answer (Duo, a YubiKey OTP): sign in from the web vault, or
+  /// with the account's recovery code, which the phone always offers.
   webVaultOnly,
 
   /// The phone has no way in the account offers: no password, no passkey, no SSO.
@@ -193,19 +194,39 @@ void checkArgon2Bounds(Argon2idSettings settings, Uint8List salt) {
   if (!ok) throw KmSignInError(KmSignInIssue.kdfBounds, detail: '$settings, salt ${salt.length} bytes');
 }
 
-/// The second-step methods the phone answers. `recovery` is the account's recovery code, which the server takes whatever
-/// methods the account has, so it is never in the list the server gives.
-const kmAnswerableSecondSteps = {'totp', 'email', 'webauthn', 'recovery'};
+/// The account's recovery code as a second step (`POST /auth/two-factor/recovery`). The server takes it whatever
+/// second-step methods the account has, so it is never in the list the server gives; the phone adds it to every
+/// [KmSecondStep.methods].
+const kmRecoveryStep = 'recovery';
+
+/// The second-step methods the phone answers: an authenticator code, an emailed code, a security key and the
+/// recovery code.
+const kmAnswerableSecondSteps = {'totp', 'email', 'webauthn', kmRecoveryStep};
 
 /// A step of the sign-in.
 sealed class KmSignInStep {
   const KmSignInStep();
 }
 
-/// The server owes a second step. [methods] are those the phone can answer, [unsupported] the others the
-/// account has, which the sheet names and sends to the web vault.
+/// The server owes a second step. [methods] are those the phone can answer, in the order the server gave them, with
+/// the recovery code ([kmRecoveryStep]) last: it is always there, so an account that offers nothing else the phone can
+/// answer (or, with mail off, offers nothing at all) can still sign in. [unsupported] are the other methods the account
+/// has, which the sheet names.
 class KmSecondStep extends KmSignInStep {
   const KmSecondStep({required this.methods, this.unsupported = const []});
+
+  /// The second step the server owes, from the [offered] methods it listed: those the phone answers, then the recovery
+  /// code, and the rest as [unsupported].
+  factory KmSecondStep.of(Iterable<String> offered) {
+    final methods = <String>[];
+    final others = <String>[];
+    for (final method in offered) {
+      if (method == kmRecoveryStep) continue;
+      final into = kmAnswerableSecondSteps.contains(method) ? methods : others;
+      if (!into.contains(method)) into.add(method);
+    }
+    return KmSecondStep(methods: [...methods, kmRecoveryStep], unsupported: others);
+  }
 
   final List<String> methods;
   final List<String> unsupported;
@@ -434,39 +455,72 @@ class KmSignIn {
     _masterKey = newMaster;
     final pending = _Enrolment(started.ticket, registration.state, started.response, root, userId, settings, salt);
     _enrolment = pending;
-    if (started.twoFactor.isEmpty) return _finishEnrol(null);
-    final answerable = [
-      for (final method in started.twoFactor)
-        if (kmAnswerableSecondSteps.contains(method)) method,
-    ];
-    final others = [
-      for (final method in started.twoFactor)
-        if (!kmAnswerableSecondSteps.contains(method)) method,
-    ];
-    if (answerable.isEmpty) {
-      close();
-      throw KmSignInError(KmSignInIssue.webVaultOnly, detail: others.join(', '));
+    if (started.twoFactor.isEmpty) {
+      try {
+        return await _finishEnrol(null);
+      } on KmError catch (e) {
+        // The account has a method the server didn't list, so it wants a code: the recovery code answers
+        if (e.problem == KmProblem.auth && e.status == 403) return KmSecondStep.of(const []);
+        rethrow;
+      }
     }
-    return KmSecondStep(methods: answerable, unsupported: others);
+    // The code of whichever method is owed, or the recovery code, goes in `twoFactorCode` of the last message
+    return KmSecondStep.of(started.twoFactor);
   }
 
   /// Sends the enrolment's last message, with the second step's code when there was one, then signs in
-  /// through OPAQUE with the key it was enrolled under.
+  /// through OPAQUE with the key it was enrolled under. A code the server refuses (401 or 403) leaves the
+  /// enrolment waiting, so the next code goes in the same message; any other failure ends it.
   Future<KmSignInStep> _finishEnrol(String? twoFactorCode) async {
     final pending = _enrolment!;
     final newMaster = _masterKey!;
-    Uint8List? exportKey;
+    var keep = false;
     try {
-      final registered = opaque.registerFinish(pending.state, pending.response);
-      exportKey = registered.exportKey;
-      final wrapped = await wrapRootWithPassword(
+      // The OPAQUE registration state is consumed by its finish, so the message is built once and resent
+      final body = pending.body ??= await _enrolBody(pending, newMaster);
+      try {
+        await auth.bitwardenFinish(server, {...body, 'twoFactorCode': ?twoFactorCode});
+      } on KmError catch (e) {
+        keep = e.problem == KmProblem.auth;
+        rethrow;
+      }
+      // OPAQUE is enrolled: the Bitwarden-hash route closes for this account
+      await _markOpaque();
+      _enrolled = true;
+    } on OpaqueException catch (e) {
+      throw KmSignInError(KmSignInIssue.unsupported, detail: e.message);
+    } finally {
+      if (!keep) {
+        wipe(pending.root);
+        _enrolment = null;
+      }
+    }
+    try {
+      return await _opaqueWith(newMaster);
+    } on _NoOpaqueRecord {
+      throw const KmSignInError(KmSignInIssue.unsupported, detail: 'the server didn’t keep the enrolment');
+    }
+  }
+
+  /// The enrolment's last message without a second step's code: the OPAQUE record, the Argon2id settings and
+  /// salt, the wrapped root key and the keys. The root key and export key are wiped once it is built.
+  Future<Map<String, Object?>> _enrolBody(_Enrolment pending, Uint8List newMaster) async {
+    final registered = opaque.registerFinish(pending.state, pending.response);
+    final exportKey = registered.exportKey;
+    final Uint8List wrapped;
+    try {
+      wrapped = await wrapRootWithPassword(
         masterKey: newMaster,
         exportKey: exportKey,
         accountId: uuidBytes(pending.userId),
         keyVersion: 1,
         rootKey: pending.root,
       );
-      await auth.bitwardenFinish(server, {
+    } finally {
+      wipe(exportKey);
+    }
+    try {
+      return {
         'ticket': pending.ticket,
         'upload': b64urlEncode(registered.upload),
         'kdf': {
@@ -477,22 +531,9 @@ class KmSignIn {
         },
         'wrappedRootKey': b64urlEncode(wrapped),
         ...await _newKeys(pending.userId, pending.root, 1),
-        'twoFactorCode': ?twoFactorCode,
-      });
-      // OPAQUE is enrolled: the Bitwarden-hash route closes for this account
-      await _markOpaque();
-      _enrolled = true;
-    } on OpaqueException catch (e) {
-      throw KmSignInError(KmSignInIssue.unsupported, detail: e.message);
+      };
     } finally {
       wipe(pending.root);
-      if (exportKey != null) wipe(exportKey);
-      _enrolment = null;
-    }
-    try {
-      return await _opaqueWith(newMaster);
-    } on _NoOpaqueRecord {
-      throw const KmSignInError(KmSignInIssue.unsupported, detail: 'the server didn’t keep the enrolment');
     }
   }
 
@@ -508,8 +549,9 @@ class KmSignIn {
 
   // ─── A second step ─────────────────────────────────────────────────────
 
-  /// Whether a Compatible account's enrolment waits for its second step: only an authenticator code answers it, as the
-  /// server's `bitwardenFinish` takes one `twoFactorCode`.
+  /// Whether a Compatible account's enrolment waits for its second step: its code goes in the one `twoFactorCode` of
+  /// the server's `bitwardenFinish`, so no email is mailed ([sendEmailCode]) and no security key is asked
+  /// ([securityKeyOptions]) before it.
   bool get enrolling => _enrolment != null;
 
   /// The options of the account's security keys, for the sign-in that owes its second step. The key is asked with them, and
@@ -554,20 +596,9 @@ class KmSignIn {
     _mfaViaSso = answer.mfaViaSso;
     final grant = answer.grant;
     if (grant != null) return _afterGrant(grant);
-    final answerable = [
-      for (final method in answer.methods)
-        if (kmAnswerableSecondSteps.contains(method)) method,
-    ];
-    final others = [
-      for (final method in answer.methods)
-        if (!kmAnswerableSecondSteps.contains(method)) method,
-    ];
-    if (answerable.isEmpty) {
-      close();
-      throw KmSignInError(KmSignInIssue.webVaultOnly, detail: others.join(', '));
-    }
+    // Whatever the server listed (nothing at all, with mail off and no other method), the recovery code answers
     _challenge = answer.challenge;
-    return KmSecondStep(methods: answerable, unsupported: others);
+    return KmSecondStep.of(answer.methods);
   }
 
   Future<KmSignInStep> _afterGrant(KmGrant grant) async {
@@ -856,4 +887,7 @@ class _Enrolment {
   final String userId;
   final Argon2idSettings settings;
   final Uint8List salt;
+
+  /// The last message without its code, once built (the registration state only finishes once).
+  Map<String, Object?>? body;
 }

@@ -16,6 +16,7 @@ import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_auth_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_device_key.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_dpop.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_passkey.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_signin.dart';
 import 'package:test/test.dart';
 
@@ -218,7 +219,7 @@ void main() {
       final (:signIn, key: _) = _signIn(server);
       final step = await signIn.password(_email, _password);
       expect(step, isA<KmSecondStep>());
-      expect((step as KmSecondStep).methods, ['totp']);
+      expect((step as KmSecondStep).methods, ['totp', 'recovery']);
       final done = _signedIn(await signIn.secondStep('totp', '123456'));
       expect(done.account!.rootKey, _account.root);
     });
@@ -231,18 +232,89 @@ void main() {
       await expectLater(signIn.secondStep('totp', '000000'), throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.auth)));
     });
 
-    test('methods the phone can\'t answer are named; only Duo sends the person to the web vault', () async {
+    test('methods the phone can\'t answer are named, and the recovery code is always offered after the others', () async {
       final server = await _opaqueServer();
-      server.secondStep = ['totp', 'duo'];
+      server.secondStep = ['duo', 'webauthn', 'email', 'totp', 'yubikey', 'email'];
       final step = await _signIn(server).signIn.password(_email, _password);
-      expect((step as KmSecondStep).unsupported, ['duo']);
+      expect((step as KmSecondStep).methods, ['webauthn', 'email', 'totp', 'recovery']);
+      expect(step.unsupported, ['duo', 'yubikey']);
+    });
 
-      final duoOnly = await _opaqueServer();
-      duoOnly.secondStep = ['duo'];
+    test('an account that offers only what the phone can\'t answer can still use its recovery code', () async {
+      final server = await _opaqueServer();
+      server.secondStep = ['duo'];
+      final (:signIn, key: _) = _signIn(server);
+      final step = await signIn.password(_email, _password);
+      expect((step as KmSecondStep).methods, ['recovery']);
+      expect(step.unsupported, ['duo']);
+      final done = _signedIn(await signIn.secondStep('recovery', server.recoveryCode));
+      expect(done.account!.rootKey, _account.root);
+      expect(_paths(server), contains('/auth/two-factor/recovery'));
+    });
+
+    test('a list with no method at all (mail off) still owes a second step answered by the recovery code', () async {
+      final server = await _opaqueServer();
+      server.secondStep = [];
+      final (:signIn, key: _) = _signIn(server);
+      final step = await signIn.password(_email, _password);
+      expect((step as KmSecondStep).methods, ['recovery']);
+      expect(step.unsupported, isEmpty);
       await expectLater(
-        _signIn(duoOnly).signIn.password(_email, _password),
+        signIn.secondStep('recovery', 'not the code'),
+        throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.auth)),
+      );
+      final done = _signedIn(await signIn.secondStep('recovery', server.recoveryCode));
+      expect(done.account!.rootKey, _account.root);
+    });
+
+    test('a method the phone can\'t answer is still refused when it is answered anyway', () async {
+      final server = await _opaqueServer();
+      server.secondStep = ['duo'];
+      final (:signIn, key: _) = _signIn(server);
+      await signIn.password(_email, _password);
+      await expectLater(
+        signIn.secondStep('duo', 'x'),
         throwsA(isA<KmSignInError>().having((e) => e.issue, 'issue', KmSignInIssue.webVaultOnly)),
       );
+    });
+
+    test('an emailed code is mailed by the server on request, then answers the step', () async {
+      final server = await _opaqueServer();
+      server.secondStep = ['email'];
+      final (:signIn, key: _) = _signIn(server);
+      final step = await signIn.password(_email, _password);
+      expect((step as KmSecondStep).methods, ['email', 'recovery']);
+      expect(server.emailsSent, 0);
+      await signIn.sendEmailCode();
+      await signIn.sendEmailCode();
+      expect(server.emailsSent, 2, reason: 'a second request mails a new code');
+      final done = _signedIn(await signIn.secondStep('email', server.emailCode));
+      expect(done.account!.rootKey, _account.root);
+    });
+
+    test('a security key answers the step with the credential it signed for the options of its own route', () async {
+      final server = await _opaqueServer();
+      server.secondStep = ['webauthn'];
+      final (:signIn, key: _) = _signIn(server);
+      final step = await signIn.password(_email, _password);
+      expect((step as KmSecondStep).methods, ['webauthn', 'recovery']);
+      final asserter = _FakeAsserter();
+      final done = _signedIn(await kmSecurityKeySecondStep(signIn, asserter, Uint8List(32)));
+      expect(done.account!.rootKey, _account.root);
+      expect(asserter.asked.single.rpId, 'km.example');
+      expect(asserter.asked.single.credentialIds.single, b64urlDecode(FakeKemlockAccountServer.securityKeyId));
+      expect(asserter.asked.single.userVerification, 'discouraged');
+      expect(server.securityKeyAnswers.single['id'], FakeKemlockAccountServer.securityKeyId);
+      // The PRF output a key gave is wiped, not sent
+      expect(asserter.prf, everyElement(0));
+      expect(jsonEncode(server.securityKeyAnswers.single), isNot(contains('prf')));
+    });
+
+    test('nothing is mailed and no key is asked before a second step is owed', () async {
+      final server = await _opaqueServer();
+      final (:signIn, key: _) = _signIn(server);
+      await expectLater(signIn.sendEmailCode(), throwsStateError);
+      await expectLater(signIn.securityKeyOptions(), throwsStateError);
     });
   });
 
@@ -301,11 +373,57 @@ void main() {
         ..enrolTwoFactor = ['totp'];
       final (:signIn, key: _) = _signIn(server);
       final step = await signIn.password(_email, _password);
-      expect((step as KmSecondStep).methods, ['totp']);
+      expect((step as KmSecondStep).methods, ['totp', 'recovery']);
+      expect(signIn.enrolling, isTrue);
       expect(server.enrolments, isEmpty, reason: 'nothing is finished before the code');
       final done = _signedIn(await signIn.secondStep('totp', '123456'));
       expect(server.enrolments.single['twoFactorCode'], '123456');
       expect(done.account!.rootKey, _account.root);
+    });
+
+    test('an enrolment whose start lists only the recovery code offers it, and sends it in twoFactorCode', () async {
+      final server = await _compatibleServer()
+        ..enrolTwoFactor = ['duo', 'email'];
+      final (:signIn, key: _) = _signIn(server);
+      final step = await signIn.password(_email, _password);
+      expect((step as KmSecondStep).methods, ['recovery']);
+      expect(signIn.enrolling, isTrue);
+      // The enrolment's one `twoFactorCode` carries the answer: no mail is sent and no key is asked before it
+      await expectLater(signIn.sendEmailCode(), throwsStateError);
+      await expectLater(signIn.securityKeyOptions(), throwsStateError);
+      expect(_paths(server), isNot(contains('/auth/two-factor/email/send')));
+      final done = _signedIn(await signIn.secondStep('recovery', server.recoveryCode));
+      expect(server.enrolments.single['twoFactorCode'], server.recoveryCode);
+      expect(done.account!.rootKey, _account.root);
+    });
+
+    test('a start that lists nothing but a finish that wants a code (403) keeps the enrolment and offers the recovery code', () async {
+      final server = await _compatibleServer()
+        ..enrolTwoFactor = ['email'];
+      // An older server: it lists no method, yet refuses the finish without a code
+      server.listsNoEnrolMethods = true;
+      final (:signIn, key: _) = _signIn(server);
+      final step = await signIn.password(_email, _password);
+      expect((step as KmSecondStep).methods, ['recovery']);
+      expect(signIn.enrolling, isTrue);
+      expect(server.enrolments, isEmpty);
+      final done = _signedIn(await signIn.secondStep('recovery', server.recoveryCode));
+      expect(server.enrolments.single['twoFactorCode'], server.recoveryCode);
+      expect(done.account!.rootKey, _account.root);
+    });
+
+    test('a wrong code keeps the enrolment waiting, and the right one then finishes it with the same message', () async {
+      final server = await _compatibleServer()
+        ..enrolTwoFactor = ['totp'];
+      final (:signIn, key: _) = _signIn(server);
+      await signIn.password(_email, _password);
+      await expectLater(signIn.secondStep('totp', '000000'), throwsA(isA<KmError>().having((e) => e.status, 'status', 401)));
+      expect(signIn.enrolling, isTrue);
+      expect(server.enrolments, isEmpty);
+      final done = _signedIn(await signIn.secondStep('totp', '123456'));
+      expect(server.enrolments.single['twoFactorCode'], '123456');
+      expect(done.account!.rootKey, _account.root);
+      expect(signIn.enrolling, isFalse);
     });
 
     test('a PBKDF2 cost of 1 stops before anything derived from the password is sent', () async {
@@ -463,4 +581,22 @@ void main() {
       expect(storedOpaqueSeen(null), isFalse);
     });
   });
+}
+
+/// A security key that signs whatever it is asked and gives a PRF output.
+class _FakeAsserter implements KmPasskeyAsserter {
+  final asked = <KmPasskeyOptions>[];
+  final prf = Uint8List.fromList(List.filled(32, 7));
+
+  @override
+  Future<KmPasskeyAssertion> assertion(KmPasskeyOptions options, Uint8List prfInput, Uri server) async {
+    asked.add(options);
+    return KmPasskeyAssertion(
+      credentialId: options.credentialIds.single,
+      authenticatorData: Uint8List.fromList([1, 2, 3]),
+      clientData: Uint8List.fromList(utf8.encode('{"type":"webauthn.get"}')),
+      signature: Uint8List.fromList([4, 5, 6]),
+      prfOutput: prf,
+    );
+  }
 }
