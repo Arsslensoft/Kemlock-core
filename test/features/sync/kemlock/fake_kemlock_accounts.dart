@@ -456,7 +456,7 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
           'options': {
             'publicKey': {
               'challenge': 'AQID',
-              'rpId': 'km.example',
+              'rpId': 'kem.example.com',
               'userVerification': 'discouraged',
               'allowCredentials': [
                 {'type': 'public-key', 'id': securityKeyId},

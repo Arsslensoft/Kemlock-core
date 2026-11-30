@@ -23,6 +23,7 @@
 /// `platform/browser_auth.dart`'s channel.
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as hash;
@@ -61,7 +62,7 @@ String _readRedirect(Uri redirect, String state) {
     throw KmSignInError(KmSignInIssue.ssoFailed, detail: 'a redirect to ${redirect.scheme}://${redirect.host}');
   }
   final got = redirect.queryParameters['state'] ?? '';
-  if (!constantTimeEquals(Uint8List.fromList(got.codeUnits), Uint8List.fromList(state.codeUnits))) {
+  if (!constantTimeEquals(Uint8List.fromList(utf8.encode(got)), Uint8List.fromList(utf8.encode(state)))) {
     throw const KmSignInError(KmSignInIssue.ssoFailed, detail: 'the redirect is for another sign-in');
   }
   final error = redirect.queryParameters['error'];
