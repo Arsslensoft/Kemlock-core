@@ -59,9 +59,19 @@ class PublicSuffixList {
     return 1;
   }
 
+  List<String> _labels(String host) {
+    var s = host.toLowerCase();
+    while (s.endsWith('.')) {
+      s = s.substring(0, s.length - 1);
+    }
+    if (s.isEmpty) return const [];
+    return s.split('.');
+  }
+
   /// The public suffix [host] is under: `co.uk` for `www.example.co.uk`.
   String publicSuffix(String host) {
-    final labels = host.toLowerCase().split('.');
+    final labels = _labels(host);
+    if (labels.isEmpty) return '';
     return labels.sublist(labels.length - _suffixLabels(labels)).join('.');
   }
 
@@ -69,7 +79,8 @@ class PublicSuffixList {
   /// (`example.co.uk` for `www.example.co.uk`), or null when [host] is a
   /// public suffix itself.
   String? registrableDomain(String host) {
-    final labels = host.toLowerCase().split('.');
+    final labels = _labels(host);
+    if (labels.isEmpty || labels.any((l) => l.isEmpty)) return null;
     final suffix = _suffixLabels(labels);
     if (labels.length <= suffix) return null;
     return labels.sublist(labels.length - suffix - 1).join('.');
