@@ -66,7 +66,7 @@ abstract interface class KmFileStore {
 /// The server's file id an attachment names, or null.
 String? kmServerFileId(NoteAttachment file) {
   final id = file.extra[kmFileKey];
-  return id is String && id.isNotEmpty ? id : null;
+  return id is String && isKmPathId(id) ? id : null;
 }
 
 /// [file] naming the server's file [fileId] and holding the SHA-256 [sha256] of its bytes (its own, when [sha256] is null).
@@ -215,18 +215,28 @@ Future<Uint8List> kmFetchFile({
     throw const KmFileError(KmFileProblem.damaged);
   }
   final Uint8List plain;
+  final Uint8List key;
   try {
-    plain = await kma1Decrypt(sealed, unb64(entry.key));
+    key = unb64(entry.key);
+  } on FormatException {
+    throw const KmFileError(KmFileProblem.damaged);
+  }
+  try {
+    plain = await kma1Decrypt(sealed, key);
   } on AttachmentDamagedError {
     throw const KmFileError(KmFileProblem.damaged);
   } on FormatException {
     throw const KmFileError(KmFileProblem.damaged);
+  } finally {
+    key.fillRange(0, key.length, 0);
   }
   if (plain.length != entry.size) {
+    plain.fillRange(0, plain.length, 0);
     throw const KmFileError(KmFileProblem.damaged);
   }
   final hash = normalSha256(entry.sha256);
   if (hash != null && hash != sha256Hex(plain)) {
+    plain.fillRange(0, plain.length, 0);
     throw const KmFileError(KmFileProblem.hashMismatch);
   }
   return plain;
@@ -515,7 +525,7 @@ class KmFiles {
     final wanted = <({String itemId, NoteAttachment file, String fileId})>[];
     Future<void> want(String itemId, NoteAttachment file) async {
       final fileId = kmServerFileId(file);
-      if (fileId == null || file.size > attachmentSizeLimit || await store.exists(file.id)) {
+      if (fileId == null || file.size < 0 || file.size > attachmentSizeLimit || await store.exists(file.id)) {
         return;
       }
       wanted.add((itemId: itemId, file: file, fileId: fileId));
@@ -538,8 +548,18 @@ class KmFiles {
         if (bytes.length != expected) {
           continue;
         }
-        // Checked by opening it with its own key before it is kept
-        await kma1Decrypt(bytes, unb64(file.key));
+        // Checked by opening it with its own key and verifying its plaintext length before it is kept
+        final key = unb64(file.key);
+        Uint8List? plain;
+        try {
+          plain = await kma1Decrypt(bytes, key);
+          if (plain.length != file.size) {
+            continue;
+          }
+        } finally {
+          key.fillRange(0, key.length, 0);
+          if (plain != null) plain.fillRange(0, plain.length, 0);
+        }
         await store.writeSealed(file.id, bytes);
         stored++;
       } on KmError {

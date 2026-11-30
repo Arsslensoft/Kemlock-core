@@ -249,7 +249,8 @@ ItemFinding _classify(ServerItemState item, ManifestEntry? entry, int? seenDelet
   if (item.revision < entry.revision) return finding(ItemVerdict.rolledBack);
   if (item.revision > entry.revision) return finding(ItemVerdict.unlisted);
   final same = item.deleted == entry.deleted && _sameBytes(item.ciphertextHash, entry.ciphertextHash);
-  return finding(same ? ItemVerdict.expected : ItemVerdict.sibling);
+  if (same) return finding(ItemVerdict.expected);
+  return finding(!entry.deleted && !item.deleted ? ItemVerdict.sibling : ItemVerdict.unlisted);
 }
 
 String _hex(List<int> bytes) => [for (final b in bytes) b.toRadixString(16).padLeft(2, '0')].join();

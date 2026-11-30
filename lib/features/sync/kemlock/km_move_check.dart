@@ -249,7 +249,7 @@ class KmMoveCheck {
           .recordingAll(
             answer: [
               for (final MapEntry(:key, :value) in back.items.entries)
-                if (value.deleted) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+                if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
             ],
             now: at,
           )

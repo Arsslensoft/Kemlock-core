@@ -174,11 +174,12 @@ class KmDedupApi {
   /// Stores [tags] for item [itemId] at [revision] (`If-Match`). A 409 is told apart by its problem: matching off, a
   /// key version that moved, or an item that has another revision. Anything else throws.
   Future<KmTagsResult> putTags(Uri server, String token, String itemId, int revision, KmTagSet tags) async {
+    final safeItemId = kmPathSegment(itemId, label: 'itemId');
     try {
       await api.call(
         'PUT',
         server,
-        '/items/$itemId/tags',
+        '/items/$safeItemId/tags',
         token: token,
         headers: {'If-Match': '$revision'},
         body: {
@@ -203,7 +204,7 @@ class KmDedupApi {
   Future<String> dismiss(Uri server, String token, String owner, List<String> itemIds) async {
     final json = await api.call('POST', server, '/duplicates/dismissals', token: token, body: {'owner': owner, 'items': itemIds});
     final id = json?['id'];
-    if (id is! String) {
+    if (id is! String || !isKmPathId(id)) {
       throw const KmError(KmProblem.server, message: 'a dismissal answer');
     }
     return id;
@@ -211,7 +212,8 @@ class KmDedupApi {
 
   /// Takes a saved "Not duplicates" back.
   Future<void> undismiss(Uri server, String token, String dismissalId) async {
-    await api.call('DELETE', server, '/duplicates/dismissals/$dismissalId', token: token);
+    final safeId = kmPathSegment(dismissalId, label: 'dismissalId');
+    await api.call('DELETE', server, '/duplicates/dismissals/$safeId', token: token);
   }
 
   KmMatchingSettings _settings(Map<String, Object?>? json) {

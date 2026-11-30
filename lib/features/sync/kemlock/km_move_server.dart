@@ -145,8 +145,20 @@ class KmMoveServer {
   /// throws a `stale` [KmError]; nothing was stored. Returns the items as stored.
   Future<List<KmWireItem>> send(List<KmMoveWrite> writes) async {
     final sealed = [for (final write in writes) await _seal(write)];
+    final sentById = {for (final entry in sealed) entry.item.id: entry.item};
     final tagged = kmWriteTags(tags, [for (final write in writes) (itemId: write.itemId, kind: write.kind, json: write.json)]);
-    return (await connection.call((token) => api.batchTagged(server, token, sealed, tags: tagged))).items;
+    final items = (await connection.call((token) => api.batchTagged(server, token, sealed, tags: tagged))).items;
+    if (items.length != sealed.length) {
+      throw const KmError(KmProblem.server, message: 'batch answer item count mismatch');
+    }
+    final seen = <String>{};
+    for (final item in items) {
+      final sent = sentById[item.id];
+      if (sent == null || !seen.add(item.id) || !kmWireMatchesSealed(item, sent)) {
+        throw const KmError(KmProblem.server, message: 'batch answer does not match sealed write');
+      }
+    }
+    return items;
   }
 
   Future<KmWrite> _seal(KmMoveWrite write) async {

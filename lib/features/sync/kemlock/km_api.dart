@@ -153,6 +153,56 @@ class KmError implements Exception {
 /// The problem the server answers a siblings resolve with when the merged head was already sent to another server.
 const siblingsSent = 'siblings-already-sent';
 
+final _kmPathId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
+final _kmOwnerId = RegExp(r'^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,128}$');
+
+/// Whether [value] is a safe single-segment path identifier (`^[A-Za-z0-9_-]{1,128}$`).
+bool isKmPathId(String value) => _kmPathId.hasMatch(value);
+
+/// Validates [value] as a single path identifier and returns its URL-encoded segment.
+/// Throws a `server` [KmError] if [value] contains traversal characters, slashes, or is empty/too long.
+String kmPathSegment(String value, {String label = 'id'}) {
+  if (!isKmPathId(value)) {
+    throw KmError(KmProblem.server, message: 'invalid $label');
+  }
+  return Uri.encodeComponent(value);
+}
+
+/// Validates a wire owner identifier (`user:<id>` or `space:<id>`) for safe path interpolation.
+String kmOwnerSegment(String owner) {
+  if (!_kmOwnerId.hasMatch(owner)) {
+    throw const KmError(KmProblem.server, message: 'invalid owner');
+  }
+  final parts = owner.split(':');
+  return '${Uri.encodeComponent(parts[0])}:${Uri.encodeComponent(parts[1])}';
+}
+
+/// Whether [wire], returned by the server for a batch write, matches the locally sealed [sent] item byte for byte.
+bool kmWireMatchesSealed(KmWireItem wire, Kem1Item sent) {
+  if (wire.id != sent.id ||
+      wire.owner != sent.owner.toWire() ||
+      wire.kind != sent.kind ||
+      !wire.isKem1 ||
+      wire.revision != sent.revision ||
+      wire.keyVersion != sent.keyVersion ||
+      wire.deleted != sent.deleted) {
+    return false;
+  }
+  if (sent.deleted) {
+    return wire.ciphertext == null && wire.itemKey == null;
+  }
+  return _sameByteList(wire.ciphertext, sent.ciphertext) && _sameByteList(wire.itemKey, sent.itemKey);
+}
+
+bool _sameByteList(Uint8List? a, Uint8List? b) {
+  if (a == null || b == null || a.length != b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff == 0;
+}
+
 /// The server's address, checked: https, with a host. Throws a [KmError]:
 /// `insecure` for http, `address` for anything else that isn't a URL. A path
 /// is kept as typed, without a trailing slash, so a server under a path works.
@@ -766,7 +816,8 @@ class KmApi {
   /// was already sent to another server (a 409 `siblings-already-sent`, which a newer version fixes at the next
   /// run), or the item isn't in the vault any more or the server has no federation (a 404).
   Future<int?> resolveSiblings(Uri server, String token, String itemId) async {
-    final res = await _send('POST', _api(server, '/items/$itemId/siblings/resolve'), token: token);
+    final safeItemId = kmPathSegment(itemId, label: 'itemId');
+    final res = await _send('POST', _api(server, '/items/$safeItemId/siblings/resolve'), token: token);
     if (res.statusCode == 404) {
       return null;
     }
@@ -832,7 +883,8 @@ class KmApi {
   /// The latest signed manifest of [owner] (`user:<uuid>`), `{manifest, signature}` as base64url among what
   /// the server answers (`{owner, counter, manifest, signature, signer, storedAt}`), or null when there is none yet.
   Future<({Uint8List manifest, Uint8List signature})?> manifest(Uri server, String token, String owner) async {
-    final res = await _send('GET', _api(server, '/manifests/$owner'), token: token, maxBytes: maxPageBytes);
+    final safeOwner = kmOwnerSegment(owner);
+    final res = await _send('GET', _api(server, '/manifests/$safeOwner'), token: token, maxBytes: maxPageBytes);
     if (res.statusCode == 404) return null;
     return _manifest(_expect(res), res.statusCode);
   }
@@ -840,9 +892,10 @@ class KmApi {
   /// Sends the manifest a run signed, for [owner]. The counter is inside the manifest bytes; a counter at or
   /// below the stored one is a 409 `stale-manifest`, which the run reads as another device writing first.
   Future<void> putManifest(Uri server, String token, String owner, Uint8List manifest, Uint8List signature) async {
+    final safeOwner = kmOwnerSegment(owner);
     final res = await _send(
       'PUT',
-      _api(server, '/manifests/$owner'),
+      _api(server, '/manifests/$safeOwner'),
       token: token,
       json: {'manifest': b64urlEncode(manifest), 'signature': b64urlEncode(signature)},
     );
@@ -900,12 +953,13 @@ class KmApi {
 
   /// Starts an upload of a `KMA1` file of [size] bytes for the note [itemId]. The item must exist.
   Future<KmFileStart> startFile(Uri server, String token, String itemId, int size) async {
-    final res = await _send('POST', _api(server, '/items/$itemId/files'), token: token, json: {'size': size});
+    final safeItemId = kmPathSegment(itemId, label: 'itemId');
+    final res = await _send('POST', _api(server, '/items/$safeItemId/files'), token: token, json: {'size': size});
     final json = _expect(res);
     final fileId = json['fileId'];
     final url = json['uploadUrl'];
     final max = asInt(json['maxSize']);
-    if (fileId is! String || url is! String || max == null) {
+    if (fileId is! String || !isKmPathId(fileId) || url is! String || max == null) {
       throw KmError(KmProblem.server, status: res.statusCode, message: 'a file answer');
     }
     return KmFileStart(
@@ -921,9 +975,11 @@ class KmApi {
   /// (`crypto.md`, "Attachments"). That is so even where the server also offers a pre-signed address ([start]'s `uploadUrl`
   /// and `presigned`): the address is never used, so no byte goes to another host and no request is made without a proof.
   Future<void> uploadFile(Uri server, String token, String itemId, KmFileStart start, Uint8List bytes) async {
+    final safeItemId = kmPathSegment(itemId, label: 'itemId');
+    final safeFileId = kmPathSegment(start.fileId, label: 'fileId');
     final res = await _send(
       'PUT',
-      _api(server, '/items/$itemId/files/${start.fileId}'),
+      _api(server, '/items/$safeItemId/files/$safeFileId'),
       token: token,
       bytes: bytes,
       contentType: 'application/octet-stream',
@@ -935,9 +991,11 @@ class KmApi {
   /// A file's bytes, never more than [maxBytes]: an answer that promises or sends more is dropped
   /// and throws a `tooLarge` [KmError], and nothing is returned.
   Future<Uint8List> downloadFile(Uri server, String token, String itemId, String fileId, {required int maxBytes}) async {
+    final safeItemId = kmPathSegment(itemId, label: 'itemId');
+    final safeFileId = kmPathSegment(fileId, label: 'fileId');
     final res = await _send(
       'GET',
-      _api(server, '/items/$itemId/files/$fileId'),
+      _api(server, '/items/$safeItemId/files/$safeFileId'),
       token: token,
       timeout: fileTimeout,
       maxBytes: maxBytes,
@@ -949,7 +1007,9 @@ class KmApi {
 
   /// Removes a file's bytes from the server.
   Future<void> deleteFile(Uri server, String token, String itemId, String fileId) async {
-    final res = await _send('DELETE', _api(server, '/items/$itemId/files/$fileId'), token: token);
+    final safeItemId = kmPathSegment(itemId, label: 'itemId');
+    final safeFileId = kmPathSegment(fileId, label: 'fileId');
+    final res = await _send('DELETE', _api(server, '/items/$safeItemId/files/$safeFileId'), token: token);
     if (res.statusCode != 204 && res.statusCode != 404) throw _failure(res, _jsonOrNull(res));
   }
 

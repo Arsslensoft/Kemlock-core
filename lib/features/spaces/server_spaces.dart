@@ -535,7 +535,7 @@ class KmSpaceSync {
           .recordingAll(
             answer: [
               for (final MapEntry(:key, :value) in work.items.entries)
-                if (value.deleted) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+                if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
             ],
             now: at,
           )
@@ -1130,7 +1130,8 @@ class KmSpaceSync {
   /// Opens the keys the server sealed to this account for the space: `GET /kem/v1/spaces/{id}`, each through the chain's
   /// commitment and at the chain's current key version, never the version the server names.
   Future<SpaceKeyring> _openKeyring(SpaceState chain, String member) async {
-    final raw = await connection.call((token) => _api.callValue('GET', server, '/spaces/$space', token: token));
+    final safeSpace = kmPathSegment(space, label: 'space');
+    final raw = await connection.call((token) => _api.callValue('GET', server, '/spaces/$safeSpace', token: token));
     if (raw is! Map<String, Object?>) {
       throw const KmError(KmProblem.server, message: 'a space answer');
     }
@@ -1544,11 +1545,26 @@ class KmSpaceSync {
     for (var start = 0; start < writes.length; start += KmApi.batchSize) {
       final chunk = writes.sublist(start, min(start + KmApi.batchSize, writes.length));
       final sealed = [for (final write in chunk) await _seal(write, crypto, keyring)];
-      final answer = await connection.call((token) => _api.call('POST', server, '/items:batch', token: token, body: {'writes': sealed}));
+      final sentById = {for (final entry in sealed) entry.item.id: entry.item};
+      final answer = await connection.call(
+        (token) => _api.call(
+          'POST',
+          server,
+          '/items:batch',
+          token: token,
+          body: {
+            'writes': [for (final entry in sealed) entry.body],
+          },
+        ),
+      );
       final items = answer?['items'];
       if (items is! List<Object?>) {
         throw const KmError(KmProblem.server, message: 'a batch answer');
       }
+      if (items.length != chunk.length) {
+        throw const KmError(KmProblem.server, message: 'batch answer item count mismatch');
+      }
+      final seen = <String>{};
       for (final raw in items) {
         final KmWireItem item;
         try {
@@ -1557,26 +1573,30 @@ class KmSpaceSync {
           throw KmError(KmProblem.server, message: e.message);
         }
         final write = byId[item.id];
-        if (write == null) {
-          continue;
+        final sent = sentById[item.id];
+        if (write == null || sent == null || !seen.add(item.id)) {
+          throw const KmError(KmProblem.server, message: 'unexpected item in batch answer');
         }
-        final cached = work.items[item.id];
+        if (!kmWireMatchesSealed(item, sent)) {
+          throw const KmError(KmProblem.server, message: 'batch answer does not match sealed write');
+        }
+        final cached = work.items[sent.id];
         final extra = {_collectionKey: write.collection};
-        work.items[item.id] = item.deleted
+        work.items[sent.id] = sent.deleted
             ? KmCachedItem(
-                revision: item.revision,
-                kind: item.kind,
-                keyVersion: item.keyVersion,
+                revision: sent.revision,
+                kind: sent.kind,
+                keyVersion: sent.keyVersion,
                 hash: '',
                 entryId: cached?.entryId,
                 deletedAt: now,
                 extra: extra,
               )
             : KmCachedItem(
-                revision: item.revision,
-                kind: item.kind,
-                keyVersion: item.keyVersion,
-                hash: b64urlEncode(hash.sha256.convert(item.ciphertext!).bytes),
+                revision: sent.revision,
+                kind: sent.kind,
+                keyVersion: sent.keyVersion,
+                hash: b64urlEncode(hash.sha256.convert(sent.ciphertext!).bytes),
                 entry: write.json,
                 entryId: write.json!['id'] as String,
                 extra: extra,
@@ -1587,7 +1607,7 @@ class KmSpaceSync {
   }
 
   /// One write of a batch: `{expectedRevision, item}`, the item with the `collectionId` the server needs.
-  Future<Map<String, Object?>> _seal(_Write write, SpaceItemCrypto crypto, SpaceKeyring keyring) async {
+  Future<({Kem1Item item, Map<String, Object?> body})> _seal(_Write write, SpaceItemCrypto crypto, SpaceKeyring keyring) async {
     final json = write.json;
     if (json == null) {
       final tombstone = Kem1Item.tombstone(
@@ -1597,10 +1617,13 @@ class KmSpaceSync {
         revision: write.revision,
         keyVersion: keyring.currentVersion(write.collection)!,
       );
-      return {
-        'expectedRevision': write.expected,
-        'item': {...tombstone.toJson(), 'collectionId': write.collection},
-      };
+      return (
+        item: tombstone,
+        body: {
+          'expectedRevision': write.expected,
+          'item': {...tombstone.toJson(), 'collectionId': write.collection},
+        },
+      );
     }
     final sealed = await crypto.sealItem(
       itemId: write.id,
@@ -1618,10 +1641,13 @@ class KmSpaceSync {
       ciphertext: sealed.ciphertext,
       itemKey: sealed.itemKey,
     );
-    return {
-      'expectedRevision': write.expected,
-      'item': {...item.toJson(), 'collectionId': write.collection},
-    };
+    return (
+      item: item,
+      body: {
+        'expectedRevision': write.expected,
+        'item': {...item.toJson(), 'collectionId': write.collection},
+      },
+    );
   }
 }
 

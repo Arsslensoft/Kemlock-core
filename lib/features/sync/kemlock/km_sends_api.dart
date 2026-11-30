@@ -430,7 +430,15 @@ class KmSendAccess {
   final String? senderEmail;
 }
 
-DateTime? _time(int? seconds) => seconds == null ? null : DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
+const _maxEpochSeconds = 8640000000000; // DateTime supports ±8.64e15 ms
+
+DateTime? _time(int? seconds) {
+  if (seconds == null) return null;
+  if (seconds < -_maxEpochSeconds || seconds > _maxEpochSeconds) {
+    throw const FormatException('timestamp out of range');
+  }
+  return DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
+}
 
 int? _seconds(DateTime? time) => time == null ? null : time.millisecondsSinceEpoch ~/ 1000;
 
@@ -591,19 +599,22 @@ class KmSendsApi {
 
   /// `GET /sends/{id}`.
   Future<KmSend> get(Uri server, String token, String id) => _owner(() async {
-    return KmSend.fromJson(_json(await api.callBytes('GET', server, '/sends/$id', token: token)));
+    final safeId = kmPathSegment(id, label: 'sendId');
+    return KmSend.fromJson(_json(await api.callBytes('GET', server, '/sends/$safeId', token: token)));
   });
 
   /// `PUT /sends/{id}`: changes a Send's options, meta, text and password. Its key, file and open count never change.
   Future<KmSend> update(Uri server, String token, String id, KmSendUpdate update) => _owner(() async {
-    final answer = await api.callBytes('PUT', server, '/sends/$id', token: token, body: update.toJson());
+    final safeId = kmPathSegment(id, label: 'sendId');
+    final answer = await api.callBytes('PUT', server, '/sends/$safeId', token: token, body: update.toJson());
     return KmSend.fromJson(_json(answer));
   });
 
   /// `DELETE /sends/{id}`, a file's bytes included. A Send that is gone already counts as deleted.
   Future<void> delete(Uri server, String token, String id) async {
+    final safeId = kmPathSegment(id, label: 'sendId');
     try {
-      await api.callBytes('DELETE', server, '/sends/$id', token: token);
+      await api.callBytes('DELETE', server, '/sends/$safeId', token: token);
     } on KmError catch (e) {
       final failure = sendsFailure(e);
       if (failure is SendsError && failure.problem == SendsProblem.notFound) return;
@@ -616,7 +627,8 @@ class KmSendsApi {
   /// carry the token and a proof, as no other host should see them.
   Future<KmSend> upload(Uri server, String token, String id, String uploadUrl, Uint8List bytes) => _owner(() async {
     if (!kmSameServer(server, uploadUrl)) throw const KmError(KmProblem.server, message: 'the upload address is another host');
-    final answer = await api.callBytes('PUT', server, '/sends/$id/file', token: token, bytes: bytes, timeout: api.fileTimeout);
+    final safeId = kmPathSegment(id, label: 'sendId');
+    final answer = await api.callBytes('PUT', server, '/sends/$safeId/file', token: token, bytes: bytes, timeout: api.fileTimeout);
     return KmSend.fromJson(_json(answer));
   });
 
@@ -626,11 +638,12 @@ class KmSendsApi {
   /// proof of device go with it, whoever asks. [password] is the Argon2id proof of the password, which the request
   /// carries as `password`; null sends no body. A text Send counts an open here.
   Future<KmSendAccess> access(Uri server, String accessId, {Uint8List? password}) async {
+    final safeAccessId = kmPathSegment(accessId, label: 'accessId');
     try {
       final answer = await api.callBytes(
         'POST',
         server,
-        '/send-access/$accessId',
+        '/send-access/$safeAccessId',
         body: password == null ? null : {'password': sendProofText(password)},
         proof: false,
         maxBytes: maxAccessBytes,
@@ -647,11 +660,12 @@ class KmSendsApi {
   /// kept: an answer that promises or sends more is dropped, and a file of another length than [fileSize] is a
   /// `server` [KmError]. [fileSize] is the `KMA1` length the access answer named.
   Future<Uint8List> download(Uri server, String accessId, {required int fileSize, Uint8List? password}) async {
+    final safeAccessId = kmPathSegment(accessId, label: 'accessId');
     try {
       final bytes = await api.callBytes(
         'POST',
         server,
-        '/send-access/$accessId/file',
+        '/send-access/$safeAccessId/file',
         body: password == null ? null : {'password': sendProofText(password)},
         proof: false,
         maxBytes: math.max(fileSize, _problemRoom),
