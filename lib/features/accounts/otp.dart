@@ -47,8 +47,12 @@ String codeAt(OtpAccount account, int nowSec, [int offset = 0]) {
   return generate(counter);
 }
 
-/// Seconds left before the code of a [period]-second window changes, at [now]: 1 to [period].
-int secondsRemaining(int period, DateTime now) => period - _floorDiv(now.millisecondsSinceEpoch, 1000).remainder(period);
+/// Seconds left before the code of a [period]-second window changes, at [now]: 1 to [period],
+/// or 0 when [period] is not positive.
+int secondsRemaining(int period, DateTime now) {
+  if (period <= 0) return 0;
+  return period - (_floorDiv(now.millisecondsSinceEpoch, 1000) % period);
+}
 
 const _steamAlphabet = '23456789BCDFGHJKMNPQRTVWXY';
 

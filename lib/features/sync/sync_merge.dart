@@ -162,7 +162,11 @@ class Lists {
   );
 
   @override
-  String toString() => '$runtimeType(${toJson()})';
+  String toString() =>
+      '$runtimeType(accounts: ${accounts.length}, backupServices: ${backupServices.length}, keys: ${keys.length}, '
+      'notes: ${notes.length}, passkeys: ${passkeys.length}, keyAccounts: ${keyAccounts.length}, '
+      'contacts: ${contacts.length}, logins: ${logins.length}, cards: ${cards.length}, '
+      'identities: ${identities.length}, files: ${files.length})';
 }
 
 /// One scope's entries and deletions: what a sync file holds once decrypted.
