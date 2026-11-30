@@ -18,18 +18,35 @@ Future<Uint8List> scryptInBackground(
   required int r,
   required int p,
   int length = 32,
-}) {
+}) async {
   final passwordBytes = Uint8List.fromList(password);
   final saltBytes = Uint8List.fromList(salt);
-  return runInBackground(
-    () => scrypt(passwordBytes, saltBytes, n: n, r: r, p: p, length: length),
-    debugName: 'scrypt',
-  );
+  try {
+    return await runInBackground(() {
+      try {
+        return scrypt(passwordBytes, saltBytes, n: n, r: r, p: p, length: length);
+      } finally {
+        passwordBytes.fillRange(0, passwordBytes.length, 0);
+      }
+    }, debugName: 'scrypt');
+  } finally {
+    passwordBytes.fillRange(0, passwordBytes.length, 0);
+  }
 }
 
 /// [pbkdf2Sha256] in a background isolate.
-Future<Uint8List> pbkdf2Sha256InBackground(List<int> password, List<int> salt, int iterations, int length) {
+Future<Uint8List> pbkdf2Sha256InBackground(List<int> password, List<int> salt, int iterations, int length) async {
   final passwordBytes = Uint8List.fromList(password);
   final saltBytes = Uint8List.fromList(salt);
-  return runInBackground(() => pbkdf2Sha256(passwordBytes, saltBytes, iterations, length), debugName: 'pbkdf2');
+  try {
+    return await runInBackground(() {
+      try {
+        return pbkdf2Sha256(passwordBytes, saltBytes, iterations, length);
+      } finally {
+        passwordBytes.fillRange(0, passwordBytes.length, 0);
+      }
+    }, debugName: 'pbkdf2');
+  } finally {
+    passwordBytes.fillRange(0, passwordBytes.length, 0);
+  }
 }
