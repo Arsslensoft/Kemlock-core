@@ -31,6 +31,89 @@ const archiveJsonLimit = 64 * 1024 * 1024;
 /// note takes, and its encryption's overhead.
 const archiveFileLimit = 51 * 1024 * 1024;
 
+/// The largest total uncompressed byte count across every entry of an archive to import.
+const archiveTotalLimit = 512 * 1024 * 1024;
+
+class _LimitExceeded implements Exception {
+  const _LimitExceeded();
+}
+
+/// An [OutputStream] backed by [OutputMemoryStream] that aborts immediately if more than
+/// [limit] bytes are written, preventing zip/deflate bombs from inflating into RAM.
+class _BoundedOutputStream extends OutputStream {
+  _BoundedOutputStream(this.limit) : _inner = OutputMemoryStream(), super(byteOrder: ByteOrder.littleEndian);
+
+  final int limit;
+  final OutputMemoryStream _inner;
+
+  void _checkAdd(int count) {
+    if (count < 0 || _inner.length + count > limit) {
+      throw const _LimitExceeded();
+    }
+  }
+
+  @override
+  int get length => _inner.length;
+
+  @override
+  void clear() => _inner.clear();
+
+  @override
+  void flush() => _inner.flush();
+
+  @override
+  void reserve(int total) {
+    if (total > 0) {
+      _inner.reserve(total > limit ? limit : total);
+    }
+  }
+
+  @override
+  void writeByte(int value) {
+    _checkAdd(1);
+    _inner.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, {int? length}) {
+    final n = length ?? bytes.length;
+    _checkAdd(n);
+    _inner.writeBytes(bytes, length: n);
+  }
+
+  @override
+  void writeRange(Uint8List bytes, int start, int end) {
+    _checkAdd(end - start);
+    _inner.writeRange(bytes, start, end);
+  }
+
+  @override
+  void writeStream(InputStream stream) {
+    final start = stream.position;
+    try {
+      while (!stream.isEOS) {
+        final chunk = stream.readBytes(16384).toUint8List();
+        if (chunk.isEmpty) break;
+        writeBytes(chunk);
+      }
+    } finally {
+      stream.setPosition(start);
+    }
+  }
+
+  @override
+  void writeBackReference(int distance, int count) {
+    _checkAdd(count);
+    _inner.writeBackReference(distance, count);
+  }
+
+  @override
+  Uint8List subset(int start, [int? end]) => _inner.subset(start, end);
+
+  @override
+  Uint8List getBytes() => _inner.getBytes();
+}
+
 final _sealedName = RegExp(r'^files/([A-Za-z0-9_-]{1,64})$');
 final _plainName = RegExp(r'^files/([A-Za-z0-9_-]{1,64})/([^/]+)$');
 final _folderName = RegExp(r'^files/(?:[A-Za-z0-9_-]{1,64}/)?$');
@@ -111,34 +194,58 @@ ExportArchive readExportArchive(Uint8List bytes) {
   // Every name and size first, from the archive's directory, before any content is read
   ArchiveFile? json;
   final files = <String, ArchiveFile>{};
+  var totalDeclared = 0;
   for (final entry in archive) {
     final name = entry.name;
     if (!entry.isFile) {
       if (_folderName.hasMatch(name)) continue;
       throw ExportArchiveError(ExportArchiveProblem.unexpectedEntry, name);
     }
+    if (entry.size < 0) throw ExportArchiveError(ExportArchiveProblem.damaged, name);
     if (name == exportArchiveJson) {
-      if (entry.size > archiveJsonLimit) throw ExportArchiveError(ExportArchiveProblem.tooLarge, name);
+      if (entry.size > archiveJsonLimit || totalDeclared + entry.size > archiveTotalLimit) {
+        throw ExportArchiveError(ExportArchiveProblem.tooLarge, name);
+      }
+      totalDeclared += entry.size;
       json = entry;
       continue;
     }
     final id = (_sealedName.firstMatch(name) ?? _plainName.firstMatch(name))?.group(1);
     if (id == null || files.containsKey(id)) throw ExportArchiveError(ExportArchiveProblem.unexpectedEntry, name);
-    if (entry.size > archiveFileLimit) throw ExportArchiveError(ExportArchiveProblem.tooLarge, name);
+    if (entry.size > archiveFileLimit || totalDeclared + entry.size > archiveTotalLimit) {
+      throw ExportArchiveError(ExportArchiveProblem.tooLarge, name);
+    }
+    totalDeclared += entry.size;
     files[id] = entry;
   }
   if (json == null) throw const ExportArchiveError(ExportArchiveProblem.noExport);
 
+  final counted = <String>{};
+  var totalRead = 0;
+
   Uint8List content(ArchiveFile entry, int limit) {
-    final Uint8List? data;
+    if (entry.size < 0 || entry.size > limit) {
+      throw ExportArchiveError(ExportArchiveProblem.tooLarge, entry.name);
+    }
+    final cap = entry.size < limit ? entry.size : limit;
+    final out = _BoundedOutputStream(cap);
     try {
-      data = entry.readBytes();
+      entry.writeContent(out, freeMemory: true);
+    } on _LimitExceeded {
+      throw ExportArchiveError(ExportArchiveProblem.damaged, entry.name);
     } catch (_) {
       throw ExportArchiveError(ExportArchiveProblem.damaged, entry.name);
     }
+    final data = out.getBytes();
     // The directory said how large it is; content that disagrees was tampered with
-    if (data == null || data.length != entry.size || data.length > limit) {
+    if (data.length != entry.size || data.length > limit) {
       throw ExportArchiveError(ExportArchiveProblem.damaged, entry.name);
+    }
+    if (counted.add(entry.name)) {
+      if (totalRead + data.length > archiveTotalLimit) {
+        throw ExportArchiveError(ExportArchiveProblem.tooLarge, entry.name);
+      }
+      totalRead += data.length;
     }
     return data;
   }
