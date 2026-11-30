@@ -301,7 +301,7 @@ void main() {
       final asserter = _FakeAsserter();
       final done = _signedIn(await kmSecurityKeySecondStep(signIn, asserter, Uint8List(32)));
       expect(done.account!.rootKey, _account.root);
-      expect(asserter.asked.single.rpId, 'km.example');
+      expect(asserter.asked.single.rpId, 'kem.example.com');
       expect(asserter.asked.single.credentialIds.single, b64urlDecode(FakeKemlockAccountServer.securityKeyId));
       expect(asserter.asked.single.userVerification, 'discouraged');
       expect(server.securityKeyAnswers.single['id'], FakeKemlockAccountServer.securityKeyId);

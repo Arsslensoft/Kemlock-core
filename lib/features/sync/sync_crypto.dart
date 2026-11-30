@@ -308,6 +308,10 @@ bool isInvite(String text) => jsTrim(text).startsWith(_invitePrefix);
 bool isSpaceId(String id) => _spaceId.hasMatch(id) && id != 'personal' && id != 'vaultwarden';
 
 final _spaceId = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+final _spaceFileName = RegExp(r'^backmycodes-space-[a-z0-9-]+\.json$');
+
+/// Whether [file] is a safe WebDAV space sync filename (`backmycodes-space-<id>.json`).
+bool isSpaceFileName(String file) => _spaceFileName.hasMatch(file);
 
 /// Opens an invite with its code, however the code is typed. Throws an
 /// [InviteError]: `format` for text that isn't an invite or that names a
@@ -342,7 +346,9 @@ Future<SpaceInvite> openInvite(String text, String code, {DeriveKey derive = der
   } catch (_) {
     throw const InviteError(InviteProblem.format);
   }
-  // The inviter chose every field: a name the vault keeps for itself is refused
-  if (!isSpaceId(invite.id) || invite.key.length != 32) throw const InviteError(InviteProblem.format);
+  // The inviter chose every field: a name the vault keeps for itself or a path-traversing file name is refused
+  if (!isSpaceId(invite.id) || !isSpaceFileName(invite.file) || invite.key.length != 32) {
+    throw const InviteError(InviteProblem.format);
+  }
   return invite;
 }

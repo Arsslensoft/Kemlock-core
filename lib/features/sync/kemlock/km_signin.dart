@@ -363,6 +363,7 @@ class KmSignIn {
     if (settings != null && salt != null) {
       checkArgon2Bounds(settings, salt);
       final masterKey = await deriveMasterKey(password, salt, settings: settings, runner: argon2);
+      if (_masterKey != null) wipe(_masterKey!);
       _masterKey = masterKey;
       try {
         return await _opaqueWith(masterKey);
@@ -378,14 +379,20 @@ class KmSignIn {
   Future<KmSignInStep> _opaqueWith(Uint8List masterKey) async {
     final email = _email!;
     final started = opaque.start(masterKey);
-    final first = await auth.opaqueStart(server, email, started.request);
     final ({Uint8List finalization, Uint8List exportKey}) finished;
+    final ({String loginState, Uint8List response}) first;
     try {
-      finished = opaque.finish(started.state, first.response);
-    } on OpaqueException catch (e) {
-      if (e.failure == OpaqueFailure.authentication) throw const _NoOpaqueRecord();
-      throw KmSignInError(KmSignInIssue.unsupported, detail: e.message);
+      first = await auth.opaqueStart(server, email, started.request);
+      try {
+        finished = opaque.finish(started.state, first.response);
+      } on OpaqueException catch (e) {
+        if (e.failure == OpaqueFailure.authentication) throw const _NoOpaqueRecord();
+        throw KmSignInError(KmSignInIssue.unsupported, detail: e.message);
+      }
+    } finally {
+      _disposeOpaqueState(started.state);
     }
+    if (_exportKey != null) wipe(_exportKey!);
     _exportKey = finished.exportKey;
     // The server's proof verified: this account has an OPAQUE record, for good
     await _markOpaque();
@@ -421,51 +428,64 @@ class KmSignIn {
       throw const KmSignInError(KmSignInIssue.wrongPassword);
     }
     final bitwardenMaster = await bitwardenKey(password, email, kdf);
-    final hash = await bwMasterPasswordHash(bitwardenMaster, password);
-    const settings = Argon2idSettings();
-    final salt = randomBytes(Argon2idSettings.saltLength);
-    final newMaster = await deriveMasterKey(password, salt, settings: settings, runner: argon2);
-    final registration = opaque.registerStart(newMaster);
-    final KmBitwardenStart started;
+    Uint8List? newMaster;
+    Object? regState;
+    var transferred = false;
     try {
-      _hashSent = true;
-      started = await auth.bitwardenStart(server, email, hash, registration.request);
-    } on KmError catch (e) {
-      wipe(bitwardenMaster);
-      wipe(newMaster);
-      // 409: the account already has OPAQUE or keys, so it was a wrong password; 401: the hash was refused
-      if (e.problem == KmProblem.stale || e.problem == KmProblem.auth) throw const KmSignInError(KmSignInIssue.wrongPassword);
-      rethrow;
-    }
-    final userKey = started.key;
-    final userId = started.userId;
-    if (userKey == null || userId == null) {
-      wipe(bitwardenMaster);
-      wipe(newMaster);
-      throw const KmSignInError(KmSignInIssue.unsupported, detail: 'the server sent no user key or account id');
-    }
-    final Uint8List root;
-    try {
-      root = (await bwOpenUserKey(userKey, bitwardenMaster)).bytes;
-    } on BwCryptoError {
-      throw const KmSignInError(KmSignInIssue.wrongPassword);
-    } finally {
-      wipe(bitwardenMaster);
-    }
-    _masterKey = newMaster;
-    final pending = _Enrolment(started.ticket, registration.state, started.response, root, userId, settings, salt);
-    _enrolment = pending;
-    if (started.twoFactor.isEmpty) {
+      final hash = await bwMasterPasswordHash(bitwardenMaster, password);
+      const settings = Argon2idSettings();
+      final salt = randomBytes(Argon2idSettings.saltLength);
+      newMaster = await deriveMasterKey(password, salt, settings: settings, runner: argon2);
+      final registration = opaque.registerStart(newMaster);
+      regState = registration.state;
+      final KmBitwardenStart started;
       try {
-        return await _finishEnrol(null);
+        _hashSent = true;
+        started = await auth.bitwardenStart(server, email, hash, registration.request);
       } on KmError catch (e) {
-        // The account has a method the server didn't list, so it wants a code: the recovery code answers
-        if (e.problem == KmProblem.auth && e.status == 403) return KmSecondStep.of(const []);
+        // 409: the account already has OPAQUE or keys, so it was a wrong password; 401: the hash was refused
+        if (e.problem == KmProblem.stale || e.problem == KmProblem.auth) throw const KmSignInError(KmSignInIssue.wrongPassword);
         rethrow;
       }
+      final userKey = started.key;
+      final userId = started.userId;
+      if (userKey == null || userId == null) {
+        throw const KmSignInError(KmSignInIssue.unsupported, detail: 'the server sent no user key or account id');
+      }
+      final Uint8List root;
+      try {
+        root = (await bwOpenUserKey(userKey, bitwardenMaster)).bytes;
+      } on BwCryptoError {
+        throw const KmSignInError(KmSignInIssue.wrongPassword);
+      }
+      if (_masterKey != null) wipe(_masterKey!);
+      _masterKey = newMaster;
+      final pending = _Enrolment(started.ticket, registration.state, started.response, root, userId, settings, salt);
+      final previousEnrolment = _enrolment;
+      if (previousEnrolment != null) {
+        wipe(previousEnrolment.root);
+        _disposeOpaqueState(previousEnrolment.state);
+      }
+      _enrolment = pending;
+      transferred = true;
+      if (started.twoFactor.isEmpty) {
+        try {
+          return await _finishEnrol(null);
+        } on KmError catch (e) {
+          // The account has a method the server didn't list, so it wants a code: the recovery code answers
+          if (e.problem == KmProblem.auth && e.status == 403) return KmSecondStep.of(const []);
+          rethrow;
+        }
+      }
+      // The code of whichever method is owed, or the recovery code, goes in `twoFactorCode` of the last message
+      return KmSecondStep.of(started.twoFactor);
+    } finally {
+      wipe(bitwardenMaster);
+      if (!transferred) {
+        if (newMaster != null) wipe(newMaster);
+        if (regState != null) _disposeOpaqueState(regState);
+      }
     }
-    // The code of whichever method is owed, or the recovery code, goes in `twoFactorCode` of the last message
-    return KmSecondStep.of(started.twoFactor);
   }
 
   /// Sends the enrolment's last message, with the second step's code when there was one, then signs in
@@ -492,6 +512,7 @@ class KmSignIn {
     } finally {
       if (!keep) {
         wipe(pending.root);
+        _disposeOpaqueState(pending.state);
         _enrolment = null;
       }
     }
@@ -866,8 +887,19 @@ class KmSignIn {
     _password = null;
     _challenge = null;
     final pending = _enrolment;
-    if (pending != null) wipe(pending.root);
+    if (pending != null) {
+      wipe(pending.root);
+      _disposeOpaqueState(pending.state);
+    }
     _enrolment = null;
+  }
+}
+
+void _disposeOpaqueState(Object state) {
+  if (state is OpaqueLoginState) {
+    state.dispose();
+  } else if (state is OpaqueRegistrationState) {
+    state.dispose();
   }
 }
 

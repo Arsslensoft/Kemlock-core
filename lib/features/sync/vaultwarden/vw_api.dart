@@ -358,7 +358,12 @@ class VwApi {
   Future<int> revisionDate(Uri server, String token) async {
     final res = await _send('GET', _api(server, '/accounts/revision-date'), token: token);
     if (res.statusCode != 200) throw _failure(res, _jsonOrNull(res));
-    final value = jsonDecode(res.body);
+    final Object? value;
+    try {
+      value = jsonDecode(res.body);
+    } on FormatException {
+      throw VwError(VwProblem.server, status: res.statusCode);
+    }
     if (value is! num) throw VwError(VwProblem.server, status: res.statusCode);
     return value.toInt();
   }
@@ -494,35 +499,45 @@ class VwApi {
   /// The encrypted data at [address], from [attachmentAddress]: refused with
   /// a [VwFilesRefused] without being contacted when it's on another host
   /// than [server], and with a `server` [VwError] past [maxBytes].
-  Future<Uint8List> downloadAttachment(Uri server, Uri address, {required int maxBytes}) async {
+  Future<Uint8List> downloadAttachment(Uri server, Uri address, {required int maxBytes, Duration? timeout}) async {
     if (!sameServer(server, address.toString())) throw const VwFilesRefused(VwFilesRefusal.elsewhere);
+    final limit = timeout ?? transferTimeout;
     final request = http.Request('GET', address)
       ..headers['Accept'] = 'application/octet-stream'
       ..headers['Bitwarden-Client-Name'] = info.clientName
       ..headers['Bitwarden-Client-Version'] = clientVersion
       ..followRedirects = false;
-    final http.StreamedResponse res;
-    try {
-      res = await client.send(request).timeout(transferTimeout);
-    } catch (_) {
-      throw const VwError(VwProblem.network);
-    }
-    if (res.statusCode != 200) {
-      await res.stream.drain<void>().catchError((Object _) {});
-      throw VwError(res.statusCode == 401 ? VwProblem.signedOut : VwProblem.server, status: res.statusCode);
-    }
-    final out = BytesBuilder(copy: false);
-    try {
-      await for (final chunk in res.stream.timeout(transferTimeout)) {
+    Future<Uint8List> fetch() async {
+      final http.StreamedResponse res;
+      try {
+        res = await client.send(request);
+      } catch (_) {
+        throw const VwError(VwProblem.network);
+      }
+      if (res.statusCode != 200) {
+        await res.stream.drain<void>().catchError((Object _) {});
+        throw VwError(res.statusCode == 401 ? VwProblem.signedOut : VwProblem.server, status: res.statusCode);
+      }
+      final declared = res.contentLength;
+      if (declared != null && declared > maxBytes) {
+        await res.stream.drain<void>().catchError((Object _) {});
+        throw const VwError(VwProblem.server, message: 'The attachment is larger than it should be');
+      }
+      final out = BytesBuilder(copy: false);
+      await for (final chunk in res.stream) {
         out.add(chunk);
         if (out.length > maxBytes) throw const VwError(VwProblem.server, message: 'The attachment is larger than it should be');
       }
+      return out.takeBytes();
+    }
+
+    try {
+      return await fetch().timeout(limit);
     } on VwError {
       rethrow;
     } catch (_) {
       throw const VwError(VwProblem.network);
     }
-    return out.takeBytes();
   }
 
   /// Deletes the attachment [attachmentId] of the item [cipherId].

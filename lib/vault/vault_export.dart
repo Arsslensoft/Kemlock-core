@@ -255,16 +255,34 @@ void _wipe(Uint8List bytes) => bytes.fillRange(0, bytes.length, 0);
 /// wrap says it is included.
 Future<VaultExportPayload> importVault(String text, String password, {DeriveKey deriveKey = deriveVaultKey}) async {
   final exported = _parseEncrypted(text);
-  final config = exported['config']! as Map<String, Object?>;
-  final kek = await deriveKey(password, unb64(config['salt']! as String));
+  final config = exported['config'];
+  if (config is! Map<String, Object?>) throw ExportFileError.notKemlock;
+  final saltText = config['salt'];
+  final skNonceText = config['skNonce'];
+  final skEncText = config['skEnc'];
+  if (saltText is! String || skNonceText is! String || skEncText is! String) {
+    throw ExportFileError.notKemlock;
+  }
+  final Uint8List salt;
+  final Uint8List skNonce;
+  final Uint8List skEnc;
+  try {
+    salt = unb64(saltText);
+    skNonce = unb64(skNonceText);
+    skEnc = unb64(skEncText);
+  } on FormatException {
+    throw ExportFileError.notKemlock;
+  }
+  if (skNonce.length != 12 || skEnc.length < 16) throw ExportFileError.notKemlock;
+  final kek = await deriveKey(password, salt);
   final Uint8List secretKey;
   try {
-    secretKey = await aesGcmDecrypt(kek, unb64(config['skNonce']! as String), unb64(config['skEnc']! as String));
+    secretKey = await aesGcmDecrypt(kek, skNonce, skEnc);
   } finally {
     _wipe(kek);
   }
   try {
-    return await _decrypt(exported, secretKey, demand: isAuthenticatedWrapNonce(config['skNonce']));
+    return await _decrypt(exported, secretKey, demand: isAuthenticatedWrapNonce(skNonceText));
   } finally {
     _wipe(secretKey);
   }
@@ -288,11 +306,23 @@ Future<VaultExportPayload> importVault(String text, String password, {DeriveKey 
 /// file demands.
 Future<VaultExportPayload> importVaultWithRecoveryKey(String text, Uint8List key) async {
   final exported = _parseEncrypted(text);
-  final wrap = exported['recovery'] as Map<String, Object?>?;
+  final wrap = exported['recovery'];
   if (wrap == null) throw ExportFileError.noKit;
+  if (wrap is! Map<String, Object?>) throw ExportFileError.notKemlock;
   final config = exported['config'];
   final demand = isAuthenticatedWrapNonce(wrap['nonce']) || (config is Map<String, Object?> && isAuthenticatedWrapNonce(config['skNonce']));
-  final secretKey = await unwrapForKit(wrap, key);
+  final Uint8List secretKey;
+  try {
+    secretKey = await unwrapForKit(wrap, key);
+  } on AesGcmAuthError {
+    rethrow;
+  } on FormatException {
+    throw ExportFileError.notKemlock;
+  } on ArgumentError {
+    throw ExportFileError.notKemlock;
+  } on TypeError {
+    throw ExportFileError.notKemlock;
+  }
   try {
     return await _decrypt(exported, secretKey, demand: demand);
   } finally {
@@ -303,13 +333,41 @@ Future<VaultExportPayload> importVaultWithRecoveryKey(String text, Uint8List key
 /// The payload of [exported], opened with its [secretKey]. With [demand],
 /// one that isn't authenticated by that key is refused as a changed one is.
 Future<VaultExportPayload> _decrypt(Map<String, Object?> exported, Uint8List secretKey, {required bool demand}) async {
-  final vault = exported['vault']! as Map<String, Object?>;
-  final opened = await openSealedValue(vault, secretKey, storageKey: exportSealKey);
-  if (demand && !opened.verified) throw const AesGcmAuthError();
-  final parsed = jsonDecode(utf8.decode(opened.plain));
-  // A version 1 export holds the accounts alone
-  if (parsed is List) return VaultExportPayload(accounts: _accounts(parsed), backupServices: const []);
-  return _payload(parsed as Map<String, Object?>);
+  final vault = exported['vault'];
+  if (vault is! Map<String, Object?>) throw ExportFileError.notKemlock;
+  final ({Uint8List plain, bool verified}) opened;
+  try {
+    opened = await openSealedValue(vault, secretKey, storageKey: exportSealKey);
+  } on AesGcmAuthError {
+    rethrow;
+  } on FormatException {
+    throw ExportFileError.notKemlock;
+  } on ArgumentError {
+    throw ExportFileError.notKemlock;
+  } on TypeError {
+    throw ExportFileError.notKemlock;
+  }
+  try {
+    if (demand && !opened.verified) throw const AesGcmAuthError();
+    final Object? parsed;
+    try {
+      parsed = jsonDecode(utf8.decode(opened.plain));
+    } on FormatException {
+      throw ExportFileError.notKemlock;
+    }
+    // A version 1 export holds the accounts alone
+    try {
+      if (parsed is List) return VaultExportPayload(accounts: _accounts(parsed), backupServices: const []);
+      if (parsed is! Map<String, Object?>) throw ExportFileError.notKemlock;
+      return _payload(parsed);
+    } on FormatException {
+      throw ExportFileError.notKemlock;
+    } on TypeError {
+      throw ExportFileError.notKemlock;
+    }
+  } finally {
+    _wipe(opened.plain);
+  }
 }
 
 /// A plain JSON export, readable by anyone: private keys, passkeys and passwords too.
@@ -348,5 +406,11 @@ VaultExportPayload importVaultPlaintext(String text) {
   final parsed = _parse(text);
   if (parsed['app'] != formatAppName) throw ExportFileError.notKemlock;
   if (parsed['scheme'] != 'plaintext') throw ExportFileError.encrypted;
-  return _payload(parsed);
+  try {
+    return _payload(parsed);
+  } on FormatException {
+    throw ExportFileError.notKemlock;
+  } on TypeError {
+    throw ExportFileError.notKemlock;
+  }
 }

@@ -711,7 +711,7 @@ PatternRefusal? patternRefusal(String pattern) => compilePattern(pattern).refusa
 // ─── Where a rule fills ────────────────────────────────────────────────────
 
 final _ipv4 = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');
-final _addressPattern = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/?#]*)([\s\S]*)$');
+final _addressPattern = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/?#\\]*)([\s\S]*)$');
 
 /// An address taken apart: its scheme and host in lowercase, its explicit
 /// port, and what follows the authority as written.
@@ -738,7 +738,7 @@ class _Address {
       rest = match[3]!;
     } else {
       // No scheme: what comes first is the authority
-      final end = address.indexOf(RegExp(r'[/?#]'));
+      final end = address.indexOf(RegExp(r'[/?#\\]'));
       authority = end < 0 ? address : address.substring(0, end);
       rest = end < 0 ? '' : address.substring(end);
     }
@@ -756,20 +756,32 @@ class _Address {
       host = authority.substring(0, colon);
     }
     if (host.endsWith('.')) host = host.substring(0, host.length - 1);
-    if (host.isEmpty) return null;
-    return _Address(scheme, host, port, rest, authority);
+    if (host.isEmpty || host.startsWith('.') || host.endsWith('.') || host.contains('..')) return null;
+    final cleanAuthority = port == null ? host : '$host:$port';
+    return _Address(scheme, host, port, rest, cleanAuthority);
   }
 
-  /// The port as it tells the address apart: none for an absent one and for 80 and 443.
-  int? get effectivePort => port == null || port == 80 || port == 443 ? null : port;
+  /// The port as it tells the address apart: none for an absent port or the scheme's default port
+  /// (80 for http, 443 for https; 80 or 443 when no scheme was saved).
+  int? get effectivePort {
+    if (port == null) return null;
+    if (scheme == 'http' && port == 80) return null;
+    if (scheme == 'https' && port == 443) return null;
+    if (scheme == null && (port == 80 || port == 443)) return null;
+    return port;
+  }
+}
 
-  String get bareHost => host.startsWith('www.') ? host.substring(4) : host;
-
-  /// Scheme and host in lowercase, the rest as written.
-  String get canonical => '${scheme == null ? '' : '$scheme://'}$authority$rest';
-
-  /// The same without the scheme, for a saved address that has none.
-  String get withoutScheme => '$authority$rest';
+/// Whether [seen]'s scheme is allowed to receive credentials saved for [saved]'s scheme.
+/// Never downgrades `https:` credentials to cleartext `http:` or non-HTTP(S) schemes, and
+/// never autofills web credentials onto non-HTTP(S) schemes such as `file:` or `javascript:`.
+bool _schemeAllowed(_Address saved, _Address seen) {
+  final s = saved.scheme;
+  final v = seen.scheme;
+  if (s == null) return v == null || v == 'http' || v == 'https';
+  if (s == 'https') return v == 'https';
+  if (s == 'http') return v == 'http' || v == 'https';
+  return v == s;
 }
 
 /// Whether [host] is an address, or under a host anyone can open a site under.
@@ -779,13 +791,15 @@ bool _fillsOnItself(String host, bool Function(String host)? isShared) => _ipv4.
 ///
 /// Default and Base domain fill on the registrable domain of the saved host
 /// and every host under it, [registrable] telling what the Public Suffix List
-/// says (without it, the saved host itself); a host [isShared] holds, and an
+/// says (when it returns null for a public suffix, the host matches only itself;
+/// without [registrable], the saved host itself); a host [isShared] holds, and an
 /// IP address, fill on themselves only, whatever the rule. Host compares host
-/// and port, a default port being none. Starts with and Exact compare
-/// addresses with the scheme and host in lowercase and the rest as written.
-/// Regular expression is a search ignoring case. Never, and a rule of a later
-/// version, fill nowhere. An address over [maxAddressLength] never matches.
-bool fillsOn(WebsiteRule rule, String address, {String Function(String host)? registrable, bool Function(String host)? isShared}) {
+/// and port, a default port being none. Starts with compares scheme (when saved),
+/// exact authority, and path/query prefix when saved. Exact compares scheme (when
+/// saved), exact authority, and exact path/query. Regular expression is a search
+/// ignoring case. Never, and a rule of a later version, fill nowhere. An address
+/// over [maxAddressLength] never matches.
+bool fillsOn(WebsiteRule rule, String address, {String? Function(String host)? registrable, bool Function(String host)? isShared}) {
   if (address.length > maxAddressLength) return false;
   switch (rule.match) {
     case WebsiteMatch.regularExpression:
@@ -799,16 +813,29 @@ bool fillsOn(WebsiteRule rule, String address, {String Function(String host)? re
   if (saved == null || seen == null) return false;
   switch (rule.match) {
     case null || WebsiteMatch.baseDomain:
-      final host = saved.bareHost;
-      if (_fillsOnItself(host, isShared)) return seen.bareHost == host;
-      final base = registrable?.call(host) ?? host;
-      return seen.bareHost == base || seen.bareHost.endsWith('.$base');
+      if (!_schemeAllowed(saved, seen)) return false;
+      final host = saved.host;
+      if (_fillsOnItself(host, isShared)) return seen.host == host;
+      if (registrable != null) {
+        final base = registrable(host);
+        if (base == null) return seen.host == host;
+        return seen.host == base || seen.host.endsWith('.$base');
+      }
+      return seen.host == host || seen.host.endsWith('.$host');
     case WebsiteMatch.host:
-      return seen.bareHost == saved.bareHost && seen.effectivePort == saved.effectivePort;
+      if (!_schemeAllowed(saved, seen)) return false;
+      return seen.host == saved.host && seen.effectivePort == saved.effectivePort;
     case WebsiteMatch.startsWith:
-      return saved.scheme == null ? seen.withoutScheme.startsWith(saved.withoutScheme) : seen.canonical.startsWith(saved.canonical);
+      final schemeOk = saved.scheme == null
+          ? (seen.scheme == null || seen.scheme == 'http' || seen.scheme == 'https')
+          : seen.scheme == saved.scheme;
+      if (!schemeOk || seen.authority != saved.authority) return false;
+      return saved.rest.isEmpty || seen.rest.startsWith(saved.rest);
     case WebsiteMatch.exact:
-      return saved.scheme == null ? seen.withoutScheme == saved.withoutScheme : seen.canonical == saved.canonical;
+      final schemeOk = saved.scheme == null
+          ? (seen.scheme == null || seen.scheme == 'http' || seen.scheme == 'https')
+          : seen.scheme == saved.scheme;
+      return schemeOk && seen.authority == saved.authority && seen.rest == saved.rest;
   }
   return false;
 }
@@ -829,7 +856,7 @@ enum WebsiteKind { login, account }
 List<String> phoneDomains(
   List<WebsiteRule> rules,
   WebsiteKind kind, {
-  String Function(String host)? registrable,
+  String? Function(String host)? registrable,
   bool Function(String host)? isShared,
 }) {
   final domains = <String>[];
@@ -840,9 +867,11 @@ List<String> phoneDomains(
     final String domain;
     switch (rule.match) {
       case null:
-        domain = exact ? '=$host' : (kind == WebsiteKind.login ? (registrable?.call(host) ?? host) : host);
+        final base = kind == WebsiteKind.login && registrable != null ? registrable(host) : host;
+        domain = exact || base == null ? '=$host' : base;
       case WebsiteMatch.baseDomain:
-        domain = exact ? '=$host' : (registrable?.call(host) ?? host);
+        final base = registrable != null ? registrable(host) : host;
+        domain = exact || base == null ? '=$host' : base;
       default:
         domain = '=$host';
     }

@@ -672,7 +672,7 @@ void main() {
       expect(third.lists.logins.single.password, 'other');
     });
 
-    test('a deleted sibling older than the head\'s last edit does not take the entry', () async {
+    test('an unverified deleted sibling older than the head\'s last edit is ignored and leaves the set unresolved', () async {
       final w = await head();
       w.server.deletionTime = 500;
       final gone = w.server.addSibling(id: _b, kind: 'login', revision: 2);
@@ -681,13 +681,14 @@ void main() {
       final second = w.first.another();
       await second.run();
 
-      expect(second.lists.logins.single.id, _b, reason: 'an edit made after a deletion outlives it');
+      expect(second.lists.logins.single.id, _b);
       expect(w.server.items[_b]!.deleted, isFalse);
-      expect(w.server.items[_b]!.revision, 2);
-      expect(w.server.siblings.containsKey(_b), isFalse, reason: 'the server lists no set once it is resolved');
+      expect(w.server.items[_b]!.revision, 1);
+      expect(w.server.siblings[_b], hasLength(1), reason: 'unverified deleted sibling is not resolved');
+      expect(w.server.events, isNot(contains('resolve')));
     });
 
-    test('a deleted sibling made after the head\'s last edit takes the entry, and the deletion is written and resolved', () async {
+    test('an unverified deleted sibling dated after the head\'s last edit never deletes the live entry', () async {
       final w = await head();
       w.server.deletionTime = w.clock.ms;
       w.server.addSibling(id: _b, kind: 'login', revision: 2);
@@ -695,10 +696,11 @@ void main() {
       final second = w.first.another();
       await second.run();
 
-      expect(second.lists.logins, isEmpty);
-      expect(w.server.items[_b]!.deleted, isTrue);
-      expect(w.server.items[_b]!.revision, 2);
-      expect(w.server.siblings.containsKey(_b), isFalse, reason: 'the server lists no set once it is resolved');
+      expect(second.lists.logins.single.id, _b, reason: 'unverified deleted siblings must not delete live items');
+      expect(w.server.items[_b]!.deleted, isFalse);
+      expect(w.server.items[_b]!.revision, 1);
+      expect(w.server.siblings[_b], hasLength(1));
+      expect(w.server.events, isNot(contains('resolve')));
     });
 
     test('a set with a version of another kind is left alone', () async {

@@ -10,7 +10,7 @@ import 'websites.dart';
 /// [refusal] says why.
 typedef WebsiteInput = ({String? uri, PatternRefusal? refusal});
 
-final _addressPattern = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/?#]*)([\s\S]*)$');
+final _addressPattern = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/?#\\]*)([\s\S]*)$');
 final _whitespace = RegExp(r'\s');
 final _port = RegExp(r'^\d{1,5}$');
 
@@ -25,7 +25,7 @@ final _port = RegExp(r'^\d{1,5}$');
     authority = match[2]!;
     rest = match[3]!;
   } else {
-    final end = typed.indexOf(RegExp(r'[/?#]'));
+    final end = typed.indexOf(RegExp(r'[/?#\\]'));
     authority = end < 0 ? typed : typed.substring(0, end);
     rest = end < 0 ? '' : typed.substring(end);
   }

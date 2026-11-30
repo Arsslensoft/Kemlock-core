@@ -314,7 +314,7 @@ class KmPasskeyGrant {
     final passkeyId = json['passkeyId'];
     final keyVersion = json['keyVersion'];
     final prf = json['prf'];
-    if (tokens is! Map<String, Object?> || passkeyId is! String || keyVersion is! int) {
+    if (tokens is! Map<String, Object?> || passkeyId is! String || !isKmPathId(passkeyId) || keyVersion is! int) {
       throw const FormatException('a passkey sign-in answer');
     }
     KmPrfWrap? wrap;
@@ -716,10 +716,11 @@ class KmAuthApi {
   /// Stores the PRF copy of the root key of a passkey that was made without one: [wrapped] is 92 bytes and
   /// [keyVersion] must be the account's current one (a 400 otherwise).
   Future<void> setPasskeyPrf(Uri server, String token, String passkeyId, Uint8List wrapped, int keyVersion) async {
+    final safePasskeyId = kmPathSegment(passkeyId, label: 'passkeyId');
     await api.call(
       'PUT',
       server,
-      '/account/passkeys/$passkeyId/prf',
+      '/account/passkeys/$safePasskeyId/prf',
       token: token,
       body: {'wrappedKey': b64urlEncode(wrapped), 'keyVersion': keyVersion},
     );
@@ -768,13 +769,14 @@ class KmAuthApi {
     ))!;
     final id = json['requestId'];
     final expires = DateTime.tryParse(asString(json['expiresAt']));
-    if (id is! String || expires == null) throw const KmError(KmProblem.server, message: 'an approval answer');
+    if (id is! String || !isKmPathId(id) || expires == null) throw const KmError(KmProblem.server, message: 'an approval answer');
     return KmApprovalTicket(id: id, phrase: asString(json['phrase']), expiresAt: expires);
   }
 
   /// How the request stands. Signed with the key that made it.
   Future<KmApprovalPoll> approvalPoll(Uri server, String id) async {
-    final json = (await api.call('GET', server, '/auth/device/request/$id'))!;
+    final safeId = kmPathSegment(id, label: 'requestId');
+    final json = (await api.call('GET', server, '/auth/device/request/$safeId'))!;
     final sealed = json['sealedKey'];
     return KmApprovalPoll(
       status: asString(json['status']),
@@ -825,10 +827,11 @@ class KmAuthApi {
 
   /// Approves with the root key sealed to the request's key, or denies when [sealedKey] is null.
   Future<void> answerApproval(Uri server, String token, String id, {Uint8List? sealedKey}) async {
+    final safeId = kmPathSegment(id, label: 'approvalId');
     await api.call(
       'POST',
       server,
-      '/devices/approvals/$id',
+      '/devices/approvals/$safeId',
       token: token,
       body: {'decision': sealedKey == null ? 'deny' : 'approve', 'sealedKey': ?(sealedKey == null ? null : b64urlEncode(sealedKey))},
     );

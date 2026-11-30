@@ -179,7 +179,7 @@ class EncString {
   EncString({required this.type, required this.iv, required this.data, this.mac});
 
   /// Reads [text]. Throws a [BwCryptoError] for anything that isn't a type 0
-  /// or 2 value.
+  /// or 2 value with a 16-byte IV (and 32-byte MAC for type 2).
   factory EncString.parse(String text) {
     final dot = text.indexOf('.');
     if (dot < 1) throw const BwCryptoError('Not an encrypted string');
@@ -188,9 +188,16 @@ class EncString {
     try {
       switch ((type, parts.length)) {
         case (0, 2):
-          return EncString(type: 0, iv: unb64(parts[0]), data: unb64(parts[1]));
+          final iv = unb64(parts[0]);
+          final data = unb64(parts[1]);
+          if (iv.length != 16 || data.isEmpty) throw const BwCryptoError('Not an encrypted string');
+          return EncString(type: 0, iv: iv, data: data);
         case (2, 3):
-          return EncString(type: 2, iv: unb64(parts[0]), data: unb64(parts[1]), mac: unb64(parts[2]));
+          final iv = unb64(parts[0]);
+          final data = unb64(parts[1]);
+          final mac = unb64(parts[2]);
+          if (iv.length != 16 || data.isEmpty || mac.length != 32) throw const BwCryptoError('Not an encrypted string');
+          return EncString(type: 2, iv: iv, data: data, mac: mac);
       }
     } on FormatException {
       throw const BwCryptoError('Not an encrypted string');
@@ -280,11 +287,15 @@ Future<String> bwDecryptString(String value, BwKey key) async {
 }
 
 /// Opens the account's user key (the token answer's `Key`) with the master
-/// key: a type 2 value with the stretched key, or, on old accounts, a type 0
-/// value with the master key itself. Throws a [BwCryptoError] for a wrong
-/// master key or a key that isn't 64 bytes.
-Future<BwKey> bwOpenUserKey(String encrypted, Uint8List masterKey) async {
+/// key: requires an authenticated type 2 value opened with the stretched key
+/// unless [allowLegacyType0] is explicitly enabled for legacy account migration.
+/// Throws a [BwCryptoError] for an unauthenticated type 0 user key (by default),
+/// a wrong master key, or a key that isn't 64 bytes.
+Future<BwKey> bwOpenUserKey(String encrypted, Uint8List masterKey, {bool allowLegacyType0 = false}) async {
   final value = EncString.parse(encrypted);
+  if (value.type != 2 && !(allowLegacyType0 && value.type == 0)) {
+    throw const BwCryptoError('Unauthenticated user key refused');
+  }
   final key = value.type == 0 ? BwKey(masterKey) : bwStretch(masterKey);
   final bytes = await bwDecrypt(value, key);
   if (bytes.length != 64) throw const BwCryptoError('The user key is not 64 bytes');

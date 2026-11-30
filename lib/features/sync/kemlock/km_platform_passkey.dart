@@ -18,6 +18,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../../core/public_suffix_list.dart';
 import '../../../crypto/account/encoding.dart';
 import 'km_auth_api.dart' show KmPasskeyOptions;
 import 'km_passkey.dart';
@@ -128,11 +129,16 @@ KmPasskeyAssertion readPlatformPasskeyResponse(String json) {
 
 /// A [KmPasskeyAsserter] over the phone's credential provider.
 class KmPlatformAsserter implements KmPasskeyAsserter {
-  const KmPlatformAsserter(this.passkeys);
+  const KmPlatformAsserter(this.passkeys, {this.suffixes});
 
   final KmPlatformPasskeys passkeys;
+  final PublicSuffixList? suffixes;
 
   @override
-  Future<KmPasskeyAssertion> assertion(KmPasskeyOptions options, Uint8List prfInput, Uri server) async =>
-      readPlatformPasskeyResponse(await passkeys.get(platformPasskeyRequest(options, prfInput)));
+  Future<KmPasskeyAssertion> assertion(KmPasskeyOptions options, Uint8List prfInput, Uri server) async {
+    if (!kmPasskeyRpIdAllowed(options.rpId, server, suffixes: suffixes)) {
+      throw KmPlatformPasskeyError('failed', 'rpId ${options.rpId} is not allowed for ${server.host}');
+    }
+    return readPlatformPasskeyResponse(await passkeys.get(platformPasskeyRequest(options, prfInput)));
+  }
 }

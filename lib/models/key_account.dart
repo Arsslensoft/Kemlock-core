@@ -246,5 +246,5 @@ class KeyAccount implements VaultEntry<KeyAccount> {
   KeyAccount inSpace(String? scope) => this;
 
   @override
-  String toString() => 'KeyAccount(${toJson()})';
+  String toString() => 'KeyAccount(id: $id, type: ${type.name})';
 }

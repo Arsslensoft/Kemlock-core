@@ -95,15 +95,22 @@ typedef DavFile = ({String text, String? etag});
 /// when the server says.
 typedef DavEntry = ({String name, int? size});
 
-/// The URL of [name] inside the account's folder. Throws a [DavError]: plain
-/// http is `insecure`, and an address that isn't a URL is `folder`.
-Uri fileUrl(DavAccount account, String name) {
+Uri _folderUrl(DavAccount account) {
   final folder = Uri.tryParse(account.url.trim());
   if (folder == null || !folder.hasScheme) throw const DavError(DavProblem.folder);
   if (folder.scheme != 'https') throw const DavError(DavProblem.insecure);
   if (folder.host.isEmpty) throw const DavError(DavProblem.folder);
-  final inside = folder.path.endsWith('/') ? folder : folder.replace(path: '${folder.path}/');
-  return inside.resolve(Uri.encodeComponent(name));
+  return folder.path.endsWith('/') ? folder : folder.replace(path: '${folder.path}/');
+}
+
+/// The URL of [name] inside the account's folder. Throws a [DavError]: plain
+/// http is `insecure`, and an address that isn't a URL or a file name that
+/// traverses directories is `folder`.
+Uri fileUrl(DavAccount account, String name) {
+  if (name.isEmpty || name == '.' || name == '..' || name.contains('/') || name.contains('\\') || name.contains('\x00')) {
+    throw const DavError(DavProblem.folder);
+  }
+  return _folderUrl(account).resolve(Uri.encodeComponent(name));
 }
 
 /// The most of a sync file [WebDav.readFile] reads. It holds a scope's
@@ -188,7 +195,7 @@ class WebDav {
   /// The files directly in the account's folder, with their sizes, by one
   /// PROPFIND of depth 1. Folders inside it, and the folder itself, are left out.
   Future<List<DavEntry>> listFolder(DavAccount account) async {
-    final folder = fileUrl(account, '');
+    final folder = _folderUrl(account);
     final res = await _request(
       'PROPFIND',
       folder,

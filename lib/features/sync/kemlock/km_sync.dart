@@ -269,7 +269,7 @@ class KmScopeSync {
         .recordingAll(
           answer: [
             for (final MapEntry(:key, :value) in work.items.entries)
-              if (value.deleted) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+              if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
           ],
           now: at,
         )
@@ -379,7 +379,7 @@ class KmScopeSync {
         .recordingAll(
           answer: [
             for (final MapEntry(:key, :value) in work.items.entries)
-              if (value.deleted) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+              if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
           ],
           now: at,
         )
@@ -601,8 +601,9 @@ class KmScopeSync {
           break;
         }
         if (version.deleted) {
-          gone.add(Tombstone(id: head.entryId!, at: min(version.deletedAt ?? seenAt, now)));
-          continue;
+          // A deleted sibling carries no ciphertext or manifest proof: never apply unverified deletions from page.siblings
+          readable = false;
+          break;
         }
         final opened = await _open(version, b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes), null);
         if (!opened.applied || opened.entryId != head.entryId) {
@@ -848,46 +849,57 @@ class KmScopeSync {
     for (var start = 0; start < writes.length; start += KmApi.batchSize) {
       final chunk = writes.sublist(start, min(start + KmApi.batchSize, writes.length));
       final sealed = [for (final write in chunk) await _seal(write)];
+      final sentById = {for (final entry in sealed) entry.item.id: entry.item};
       // Only a login's `cred` tags go beside its write, and none while matching is off; a write with none clears the
       // item's tags on the server
       final tags = kmWriteTags(matching?.tags, [for (final write in chunk) (itemId: write.id, kind: write.kind, json: write.json)]);
       final answer = await connection.call((token) => _api.batchTagged(server, token, sealed, tags: tags));
+      if (answer.items.length != chunk.length) {
+        throw const KmError(KmProblem.server, message: 'batch answer item count mismatch');
+      }
+      final seen = <String>{};
       for (final item in answer.items) {
         final write = byId[item.id];
-        if (write == null) continue;
-        final cached = work.items[item.id];
-        work.items[item.id] = item.deleted
+        final sent = sentById[item.id];
+        if (write == null || sent == null || !seen.add(item.id)) {
+          throw const KmError(KmProblem.server, message: 'unexpected item in batch answer');
+        }
+        if (!kmWireMatchesSealed(item, sent)) {
+          throw const KmError(KmProblem.server, message: 'batch answer does not match sealed write');
+        }
+        final cached = work.items[sent.id];
+        work.items[sent.id] = sent.deleted
             ? KmCachedItem(
-                revision: item.revision,
-                kind: item.kind,
-                keyVersion: item.keyVersion,
+                revision: sent.revision,
+                kind: sent.kind,
+                keyVersion: sent.keyVersion,
                 hash: '',
                 entryId: cached?.entryId,
                 deletedAt: now,
               )
             : write.kind == KmKind.spaceAnchors
             ? KmCachedItem(
-                revision: item.revision,
-                kind: item.kind,
-                keyVersion: item.keyVersion,
-                hash: b64urlEncode(hash.sha256.convert(item.ciphertext!).bytes),
+                revision: sent.revision,
+                kind: sent.kind,
+                keyVersion: sent.keyVersion,
+                hash: b64urlEncode(hash.sha256.convert(sent.ciphertext!).bytes),
                 entry: write.json,
                 opaque: true,
               )
             : KmCachedItem(
-                revision: item.revision,
-                kind: item.kind,
-                keyVersion: item.keyVersion,
-                hash: b64urlEncode(hash.sha256.convert(item.ciphertext!).bytes),
+                revision: sent.revision,
+                kind: sent.kind,
+                keyVersion: sent.keyVersion,
+                hash: b64urlEncode(hash.sha256.convert(sent.ciphertext!).bytes),
                 entry: write.json,
                 entryId: write.json!['id'] as String,
               );
         // The server holds this revision's tags, or there are none to hold
         if (matching != null &&
-            !item.deleted &&
-            item.kind == KmKind.login &&
-            (answer.tagged.contains(item.id) || !tags.containsKey(item.id))) {
-          work.items[item.id] = work.items[item.id]!.withTags(matching.version);
+            !sent.deleted &&
+            sent.kind == KmKind.login &&
+            (answer.tagged.contains(sent.id) || !tags.containsKey(sent.id))) {
+          work.items[sent.id] = work.items[sent.id]!.withTags(matching.version);
         }
       }
     }

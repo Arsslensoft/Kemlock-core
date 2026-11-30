@@ -31,32 +31,42 @@ Uint8List pbkdf2Sha256(List<int> password, List<int> salt, int iterations, int l
   final innerHash = Uint32List(8);
   final t = Uint32List(8);
   final out = Uint8List(length);
-  for (var block = 1, pos = 0; pos < length; block++) {
-    // U1 = HMAC(password, salt || INT(block))
-    final first = Uint8List(salt.length + 4)
-      ..setAll(0, salt)
-      ..buffer.asByteData().setUint32(salt.length, block);
-    _hashFrom(inner, 64, first, innerHash);
-    w.setRange(0, 8, innerHash);
-    _compress(outer, w, u);
-    t.setAll(0, u);
-
-    // U2 ... Uc, each HMAC(password, previous U)
-    for (var round = 1; round < iterations; round++) {
-      w.setRange(0, 8, u);
-      _compress(inner, w, innerHash);
+  try {
+    for (var block = 1, pos = 0; pos < length; block++) {
+      // U1 = HMAC(password, salt || INT(block))
+      final first = Uint8List(salt.length + 4)
+        ..setAll(0, salt)
+        ..buffer.asByteData().setUint32(salt.length, block);
+      _hashFrom(inner, 64, first, innerHash);
       w.setRange(0, 8, innerHash);
       _compress(outer, w, u);
-      for (var i = 0; i < 8; i++) {
-        t[i] ^= u[i];
+      t.setAll(0, u);
+
+      // U2 ... Uc, each HMAC(password, previous U)
+      for (var round = 1; round < iterations; round++) {
+        w.setRange(0, 8, u);
+        _compress(inner, w, innerHash);
+        w.setRange(0, 8, innerHash);
+        _compress(outer, w, u);
+        for (var i = 0; i < 8; i++) {
+          t[i] ^= u[i];
+        }
+      }
+
+      for (var i = 0; i < 32 && pos < length; i++, pos++) {
+        out[pos] = t[i >> 2] >> (24 - ((i & 3) << 3));
       }
     }
-
-    for (var i = 0; i < 32 && pos < length; i++, pos++) {
-      out[pos] = t[i >> 2] >> (24 - ((i & 3) << 3));
-    }
+    return out;
+  } finally {
+    key.fillRange(0, key.length, 0);
+    inner.fillRange(0, inner.length, 0);
+    outer.fillRange(0, outer.length, 0);
+    w.fillRange(0, w.length, 0);
+    u.fillRange(0, u.length, 0);
+    innerHash.fillRange(0, innerHash.length, 0);
+    t.fillRange(0, t.length, 0);
   }
-  return out;
 }
 
 final _iv = Uint32List.fromList([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
@@ -75,23 +85,31 @@ final _k = Uint32List.fromList([
 /// The SHA-256 state after one block: the HMAC key XORed with [pad].
 Uint32List _midstate(Uint8List key, int pad) {
   final w = Uint32List(64);
-  for (var i = 0; i < 16; i++) {
-    w[i] = ((key[4 * i] ^ pad) << 24) | ((key[4 * i + 1] ^ pad) << 16) | ((key[4 * i + 2] ^ pad) << 8) | (key[4 * i + 3] ^ pad);
+  try {
+    for (var i = 0; i < 16; i++) {
+      w[i] = ((key[4 * i] ^ pad) << 24) | ((key[4 * i + 1] ^ pad) << 16) | ((key[4 * i + 2] ^ pad) << 8) | (key[4 * i + 3] ^ pad);
+    }
+    final out = Uint32List(8);
+    _compress(_iv, w, out);
+    return out;
+  } finally {
+    w.fillRange(0, w.length, 0);
   }
-  final out = Uint32List(8);
-  _compress(_iv, w, out);
-  return out;
 }
 
 /// SHA-256 of [data].
 Uint8List _sha256(List<int> data) {
   final h = Uint32List(8);
-  _hashFrom(_iv, 0, data, h);
-  final out = Uint8List(32);
-  for (var i = 0; i < 32; i++) {
-    out[i] = h[i >> 2] >> (24 - ((i & 3) << 3));
+  try {
+    _hashFrom(_iv, 0, data, h);
+    final out = Uint8List(32);
+    for (var i = 0; i < 32; i++) {
+      out[i] = h[i >> 2] >> (24 - ((i & 3) << 3));
+    }
+    return out;
+  } finally {
+    h.fillRange(0, h.length, 0);
   }
-  return out;
 }
 
 /// Finishes SHA-256 from [state], reached after [prefixLength] bytes (whole
@@ -99,19 +117,24 @@ Uint8List _sha256(List<int> data) {
 void _hashFrom(Uint32List state, int prefixLength, List<int> data, Uint32List out) {
   final total = data.length + 9;
   final padded = Uint8List((total + 63) & ~63)..setAll(0, data);
-  padded[data.length] = 0x80;
-  final bits = (prefixLength + data.length) * 8;
-  padded.buffer.asByteData()
-    ..setUint32(padded.length - 8, bits ~/ 0x100000000)
-    ..setUint32(padded.length - 4, bits & 0xffffffff);
-  final view = padded.buffer.asByteData();
   final w = Uint32List(64);
-  out.setAll(0, state);
-  for (var offset = 0; offset < padded.length; offset += 64) {
-    for (var i = 0; i < 16; i++) {
-      w[i] = view.getUint32(offset + 4 * i);
+  try {
+    padded[data.length] = 0x80;
+    final bits = (prefixLength + data.length) * 8;
+    padded.buffer.asByteData()
+      ..setUint32(padded.length - 8, bits ~/ 0x100000000)
+      ..setUint32(padded.length - 4, bits & 0xffffffff);
+    final view = padded.buffer.asByteData();
+    out.setAll(0, state);
+    for (var offset = 0; offset < padded.length; offset += 64) {
+      for (var i = 0; i < 16; i++) {
+        w[i] = view.getUint32(offset + 4 * i);
+      }
+      _compress(out, w, out);
     }
-    _compress(out, w, out);
+  } finally {
+    padded.fillRange(0, padded.length, 0);
+    w.fillRange(0, w.length, 0);
   }
 }
 
@@ -165,14 +188,18 @@ Uint8List pbkdf2Sha1(List<int> password, List<int> salt, int iterations, int len
   for (var block = 1, pos = 0; pos < length; block++) {
     var u = hmac.convert([...salt, block >> 24 & 0xff, block >> 16 & 0xff, block >> 8 & 0xff, block & 0xff]).bytes;
     final t = Uint8List.fromList(u);
-    for (var round = 1; round < iterations; round++) {
-      u = hmac.convert(u).bytes;
-      for (var i = 0; i < t.length; i++) {
-        t[i] ^= u[i];
+    try {
+      for (var round = 1; round < iterations; round++) {
+        u = hmac.convert(u).bytes;
+        for (var i = 0; i < t.length; i++) {
+          t[i] ^= u[i];
+        }
       }
-    }
-    for (var i = 0; i < t.length && pos < length; i++, pos++) {
-      out[pos] = t[i];
+      for (var i = 0; i < t.length && pos < length; i++, pos++) {
+        out[pos] = t[i];
+      }
+    } finally {
+      t.fillRange(0, t.length, 0);
     }
   }
   return out;

@@ -15,7 +15,7 @@ String? normaliseWebsite(String input) {
   if (s.isEmpty || s.contains(RegExp(r'\s'))) return null;
   s = s.replaceFirst(_scheme, '');
   if (s.startsWith('//')) s = s.substring(2);
-  final end = s.indexOf(RegExp(r'[/?#]'));
+  final end = s.indexOf(RegExp(r'[/?#\\]'));
   if (end >= 0) s = s.substring(0, end);
   final at = s.lastIndexOf('@');
   if (at >= 0) s = s.substring(at + 1);

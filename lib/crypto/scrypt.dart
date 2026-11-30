@@ -21,10 +21,11 @@ Uint8List scrypt(List<int> password, List<int> salt, {required int n, required i
   if (n <= 1 || (n & (n - 1)) != 0 || n > 0x100000000) {
     throw ArgumentError.value(n, 'n', 'must be a power of 2 from 2 to 2^32');
   }
+  if (r > _maxMemory ~/ 128) throw ArgumentError('scrypt: more than 1 GiB of memory for n=$n, r=$r, p=$p');
   final blockSize = 128 * r;
-  if (p < 1 || p > (0xffffffff * 32) / blockSize) throw ArgumentError.value(p, 'p', 'out of range');
+  if (p < 1 || p > (0xffffffff * 32) ~/ blockSize) throw ArgumentError.value(p, 'p', 'out of range');
   if (length < 1 || length > 0xffffffff * 32) throw ArgumentError.value(length, 'length', 'out of range');
-  if (blockSize * (n + p + 1) > _maxMemory) throw ArgumentError('scrypt: more than 1 GiB of memory for n=$n, r=$r, p=$p');
+  if (p > (_maxMemory ~/ blockSize) - n - 1) throw ArgumentError('scrypt: more than 1 GiB of memory for n=$n, r=$r, p=$p');
 
   // B = PBKDF2-HMAC-SHA256(password, salt, 1, p * 128 * r), read as
   // little-endian 32-bit words.

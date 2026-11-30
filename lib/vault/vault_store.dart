@@ -153,6 +153,9 @@ class VaultSession {
   /// demanded of a value read, not what is written.
   bool get authenticated => _authenticated;
   bool _authenticated;
+
+  /// Zeroes the in-memory private key. Call when locking the vault or discarding the session.
+  void wipe() => secretKey.fillRange(0, secretKey.length, 0);
 }
 
 /// A Recovery Kit's key and how it was split.
@@ -489,6 +492,21 @@ class VaultStore {
   /// nothing, though it vouches for what it seals, so it stays in memory.
   final Map<String, ({Uint8List publicKey, Uint8List authKey})> _successors = {};
 
+  /// Zeroes and removes every retained post-rotation seal auth key.
+  void clearSuccessors() {
+    for (final entry in _successors.values) {
+      _wipe(entry.authKey);
+    }
+    _successors.clear();
+  }
+
+  /// Locks the store by wiping [session] (if provided) and zeroing any retained
+  /// post-rotation seal auth keys.
+  void lock([VaultSession? session]) {
+    session?.wipe();
+    clearSuccessors();
+  }
+
   /// Waits while a key pair is being replaced.
   Future<void> _whileReplacing() async {
     for (var running = _replacing; running != null; running = _replacing) {
@@ -723,13 +741,20 @@ class VaultStore {
   }
 
   /// True when the password already opens a vault on this device, or is
-  /// the password of one that also needs a security key.
-  Future<bool> passwordOpensAVault(String password) async {
-    final found = await _openFirst(password, _vaults.allVaultIds());
+  /// the password of one that also needs a security key. Pass [except] to
+  /// skip a specific vault id (e.g. the vault whose password is being changed).
+  Future<bool> passwordOpensAVault(String password, {String? except}) async {
+    final ids = except == null
+        ? _vaults.allVaultIds()
+        : [
+            for (final id in _vaults.allVaultIds())
+              if (id != except) id,
+          ];
+    final found = await _openFirst(password, ids);
     if (found == null) return false;
     // Opened only to tell: the key and the private key it gave go at once
     _wipe(found.passwordKey);
-    if (found.session case final session?) _wipe(session.secretKey);
+    found.session?.wipe();
     return true;
   }
 
@@ -779,6 +804,7 @@ class VaultStore {
     } else if (unlock != null) {
       throw const ProofIncompleteError();
     }
+    if (await passwordOpensAVault(newPassword, except: _vaults.active)) throw const PasswordInUseError();
     return _writePassword(config, unlock, session, newPassword, proof);
   }
 
@@ -791,6 +817,7 @@ class VaultStore {
   Future<VaultSession> resetToPassword(VaultSession session, String newPassword) async {
     final config = _readConfig();
     if (config == null) throw const VaultMissingError('No vault config found.');
+    if (await passwordOpensAVault(newPassword, except: _vaults.active)) throw const PasswordInUseError();
     return _writePassword(config, KeyUnlock.of(config), session, newPassword, null);
   }
 
@@ -908,14 +935,14 @@ class VaultStore {
     final kek = proof != null
         ? await _checkProof(vault, config, proof, session)
         : await _deriveKey(password, unb64(config['salt']! as String));
+    Uint8List? previous;
     try {
-      final Uint8List previous;
       try {
         previous = (await _open(config, kek)).secretKey;
       } on AesGcmAuthError {
         throw const IncorrectPasswordError();
       }
-      if (b64(previous) != b64(session.secretKey)) throw StateError('The session isn’t the vault’s own key pair.');
+      if (!_sameBytes(previous, session.secretKey)) throw StateError('The session isn’t the vault’s own key pair.');
       // 2. Saves already under way land before any of this, sealed to the old pair, so the walk finds
       // them; saves started from now on wait for the replacement (decision 6)
       while (_saving > 0) {
@@ -962,6 +989,7 @@ class VaultStore {
       await _finishReplacement(vault, next, rotation);
       return next;
     } finally {
+      if (previous != null) _wipe(previous);
       // The password's key derived here; a proof's own key is its holder's to clear
       if (!identical(kek, proof?.passwordKey)) _wipe(kek);
     }
@@ -1303,8 +1331,14 @@ class VaultStore {
   // vault isn't taken for that one's.
 
   /// [plain] sealed for [storageKey] by [session], as every value of a vault is stored.
-  Future<String> _seal(String storageKey, Uint8List plain, VaultSession session) async =>
-      jsonEncode(await sealValue(plain, session.publicKey, storageKey: storageKey, authKey: sealAuthKey(session.secretKey)));
+  Future<String> _seal(String storageKey, Uint8List plain, VaultSession session) async {
+    final authKey = sealAuthKey(session.secretKey);
+    try {
+      return jsonEncode(await sealValue(plain, session.publicKey, storageKey: storageKey, authKey: authKey));
+    } finally {
+      _wipe(authKey);
+    }
+  }
 
   /// What the value [stored] under [storageKey] holds. Throws
   /// [AesGcmAuthError] when it was sealed to another key pair than
@@ -1329,15 +1363,12 @@ class VaultStore {
       }
     }
     _saving++;
+    final tempAuthKey = authKey == null ? sealAuthKey(session.secretKey) : null;
     try {
-      final sealed = await sealValue(
-        utf8.encode(jsonEncode(value)),
-        publicKey,
-        storageKey: storageKey,
-        authKey: authKey ?? sealAuthKey(session.secretKey),
-      );
+      final sealed = await sealValue(utf8.encode(jsonEncode(value)), publicKey, storageKey: storageKey, authKey: authKey ?? tempAuthKey!);
       _store.setItem(storageKey, jsonEncode(sealed));
     } finally {
+      if (tempAuthKey != null) _wipe(tempAuthKey);
       if (--_saving == 0) {
         final saved = _saved;
         _saved = null;
@@ -1578,7 +1609,10 @@ class VaultStore {
   /// The lock screen's reset can't know which vault was meant, and must not
   /// reveal hidden ones by sparing them. [erasedNote] is left for setup to
   /// show, even when the erase is only finished at the next launch.
-  void wipeVault({String? erasedNote}) => _vaults.removeAllVaults(erasedNote: erasedNote);
+  void wipeVault({String? erasedNote}) {
+    clearSuccessors();
+    _vaults.removeAllVaults(erasedNote: erasedNote);
+  }
 
   // ─── Biometric unlock ──────────────────────────────────────────────────────
   //
@@ -1897,6 +1931,15 @@ class VaultStore {
 
   /// Clears key material once nothing needs it.
   static void _wipe(Uint8List bytes) => bytes.fillRange(0, bytes.length, 0);
+
+  static bool _sameBytes(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
 
   /// A `keyUnlock` a newer version wrote is left alone: this version does
   /// not write over what it cannot read.

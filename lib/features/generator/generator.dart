@@ -51,10 +51,11 @@ class FixedByteSource implements ByteSource {
 }
 
 /// A number below [n] with every value as likely: bytes that would favour
-/// the low values are drawn again. Up to 256 values from one byte, more from
-/// two, most significant first.
+/// the low values are drawn again. Up to 256 values from one byte, up to
+/// 65536 from two, and up to 2^32 from four, most significant first.
 int pickBelow(ByteSource source, int n) {
-  if (n <= 0) throw ArgumentError.value(n, 'n');
+  const maxRange = 0x100000000;
+  if (n <= 0 || n > maxRange) throw ArgumentError.value(n, 'n', 'must be between 1 and $maxRange');
   if (n <= 256) {
     final limit = 256 - 256 % n;
     while (true) {
@@ -62,9 +63,16 @@ int pickBelow(ByteSource source, int n) {
       if (b < limit) return b % n;
     }
   }
-  final limit = 65536 - 65536 % n;
+  if (n <= 65536) {
+    final limit = 65536 - 65536 % n;
+    while (true) {
+      final v = (source.nextByte() << 8) | source.nextByte();
+      if (v < limit) return v % n;
+    }
+  }
+  final limit = maxRange - maxRange % n;
   while (true) {
-    final v = (source.nextByte() << 8) | source.nextByte();
+    final v = (source.nextByte() << 24) | (source.nextByte() << 16) | (source.nextByte() << 8) | source.nextByte();
     if (v < limit) return v % n;
   }
 }

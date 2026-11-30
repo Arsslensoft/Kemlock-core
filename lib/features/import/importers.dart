@@ -661,37 +661,47 @@ int _scryptParam(Object? v) {
 
 Future<Object?> _decryptAegis(_Json json, String password) async {
   final header = _object(json['header']);
+  final passwordBytes = Uint8List.fromList(utf8.encode(password));
   Uint8List? masterKey;
-  var tried = 0;
-  for (final slot in _list(header['slots'])) {
-    if (slot is! _Json || slot['type'] != _aegisPasswordSlot || !_sensibleScrypt(slot)) continue;
-    if (++tried > _maxAegisSlots) break;
-    final keyParams = _object(slot['key_params']);
-    try {
-      final derived = await scryptInBackground(
-        utf8.encode(password),
-        _hex(slot['salt']),
-        n: _scryptParam(slot['n']),
-        r: _scryptParam(slot['r']),
-        p: _scryptParam(slot['p']),
-      );
-      masterKey = await _aesGcmDecrypt(derived, _hex(keyParams['nonce']), concatBytes([_hex(slot['key']), _hex(keyParams['tag'])]));
-      break;
-    } catch (_) {
-      // Not this slot's password
-    }
-  }
-  if (masterKey == null) throw const ImportError(ImportErrorCode.badPassword);
-
-  final params = _object(header['params']);
-  Uint8List plain;
+  Uint8List? plain;
   try {
-    final data = concatBytes([_fromBase64(json['db']! as String), _hex(params['tag'])]);
-    plain = await _aesGcmDecrypt(masterKey, _hex(params['nonce']), data);
-  } catch (_) {
-    throw const ImportError(ImportErrorCode.badPassword);
+    var tried = 0;
+    for (final slot in _list(header['slots'])) {
+      if (slot is! _Json || slot['type'] != _aegisPasswordSlot || !_sensibleScrypt(slot)) continue;
+      if (++tried > _maxAegisSlots) break;
+      final keyParams = _object(slot['key_params']);
+      Uint8List? derived;
+      try {
+        derived = await scryptInBackground(
+          passwordBytes,
+          _hex(slot['salt']),
+          n: _scryptParam(slot['n']),
+          r: _scryptParam(slot['r']),
+          p: _scryptParam(slot['p']),
+        );
+        masterKey = await _aesGcmDecrypt(derived, _hex(keyParams['nonce']), concatBytes([_hex(slot['key']), _hex(keyParams['tag'])]));
+        break;
+      } catch (_) {
+        // Not this slot's password
+      } finally {
+        if (derived != null) derived.fillRange(0, derived.length, 0);
+      }
+    }
+    if (masterKey == null) throw const ImportError(ImportErrorCode.badPassword);
+
+    final params = _object(header['params']);
+    try {
+      final data = concatBytes([_fromBase64(json['db']! as String), _hex(params['tag'])]);
+      plain = await _aesGcmDecrypt(masterKey, _hex(params['nonce']), data);
+    } catch (_) {
+      throw const ImportError(ImportErrorCode.badPassword);
+    }
+    return _parseJsonBytes(plain);
+  } finally {
+    passwordBytes.fillRange(0, passwordBytes.length, 0);
+    if (masterKey != null) masterKey.fillRange(0, masterKey.length, 0);
+    if (plain != null) plain.fillRange(0, plain.length, 0);
   }
-  return _parseJsonBytes(plain);
 }
 
 OtpAccount? _aegisAccount(_Json entry, Map<String, String> groups) {
@@ -730,14 +740,22 @@ Future<Object?> _decrypt2fas(String blob, String password) async {
   final parts = blob.split(':');
   if (parts.length != 3) throw const ImportError(ImportErrorCode.unsupported);
   final [data, salt, iv] = parts;
-  Uint8List plain;
+  final passwordBytes = Uint8List.fromList(utf8.encode(password));
+  Uint8List? key;
+  Uint8List? plain;
   try {
-    final key = await pbkdf2Sha256InBackground(utf8.encode(password), _fromBase64(salt), 10000, 32);
-    plain = await _aesGcmDecrypt(key, _fromBase64(iv), _fromBase64(data));
-  } catch (_) {
-    throw const ImportError(ImportErrorCode.badPassword);
+    try {
+      key = await pbkdf2Sha256InBackground(passwordBytes, _fromBase64(salt), 10000, 32);
+      plain = await _aesGcmDecrypt(key, _fromBase64(iv), _fromBase64(data));
+    } catch (_) {
+      throw const ImportError(ImportErrorCode.badPassword);
+    }
+    return _parseJsonBytes(plain);
+  } finally {
+    passwordBytes.fillRange(0, passwordBytes.length, 0);
+    if (key != null) key.fillRange(0, key.length, 0);
+    if (plain != null) plain.fillRange(0, plain.length, 0);
   }
-  return _parseJsonBytes(plain);
 }
 
 OtpAccount? _twoFasAccount(_Json service, Map<String, String> groups) {

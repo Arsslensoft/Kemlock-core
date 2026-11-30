@@ -27,7 +27,10 @@ library;
 
 import 'dart:typed_data';
 
+import '../../../core/public_suffix_list.dart';
 import '../../../crypto/account/encoding.dart';
+import '../vaultwarden/vw_webauthn.dart' show vwKeyRpIdAllowed;
+import 'km_api.dart' show KmError, KmProblem;
 import 'km_auth_api.dart' show KmPasskeyOptions, KmSignInAnswer;
 import 'km_signin.dart';
 
@@ -83,11 +86,24 @@ Map<String, Object?> kmPasskeyCredential(KmPasskeyAssertion assertion) {
   };
 }
 
+/// Whether [rpId] from the server's WebAuthn options is valid for [server]:
+/// [server]'s own host, or a registrable parent domain when [suffixes] is given.
+bool kmPasskeyRpIdAllowed(String rpId, Uri server, {PublicSuffixList? suffixes}) => vwKeyRpIdAllowed(rpId, server, suffixes: suffixes);
+
 /// Signs [signIn] in with a passkey and, when the authenticator gave a PRF output and the server a copy of the root
 /// key for it, opens the account with them. Goes on as [KmSignIn.continueWith] does. [email] is only what the
 /// sign-in remembers for later steps: the request names no account.
-Future<KmSignInStep> kmPasskeySignIn(KmSignIn signIn, KmPasskeyAsserter asserter, String email, Uint8List prfInput) async {
+Future<KmSignInStep> kmPasskeySignIn(
+  KmSignIn signIn,
+  KmPasskeyAsserter asserter,
+  String email,
+  Uint8List prfInput, {
+  PublicSuffixList? suffixes,
+}) async {
   final options = await signIn.auth.passkeyOptions(signIn.server);
+  if (!kmPasskeyRpIdAllowed(options.rpId, signIn.server, suffixes: suffixes)) {
+    throw const KmError(KmProblem.server, message: 'passkey rpId does not match server');
+  }
   final assertion = await asserter.assertion(options, prfInput, signIn.server);
   final prf = assertion.prfOutput;
   try {
@@ -112,8 +128,16 @@ Future<KmSignInStep> kmPasskeySignIn(KmSignIn signIn, KmPasskeyAsserter asserter
 /// ([KmSignIn.securityKeyOptions]), then [asserter] signs them as it does a passkey's, and [KmSignIn.securityKeyStep]
 /// sends the credential. Nothing here opens with a PRF output, so one that [asserter] gives for [prfInput] is wiped
 /// unread. Goes on as [KmSignIn.secondStep] does.
-Future<KmSignInStep> kmSecurityKeySecondStep(KmSignIn signIn, KmPasskeyAsserter asserter, Uint8List prfInput) async {
+Future<KmSignInStep> kmSecurityKeySecondStep(
+  KmSignIn signIn,
+  KmPasskeyAsserter asserter,
+  Uint8List prfInput, {
+  PublicSuffixList? suffixes,
+}) async {
   final options = await signIn.securityKeyOptions();
+  if (!kmPasskeyRpIdAllowed(options.rpId, signIn.server, suffixes: suffixes)) {
+    throw const KmError(KmProblem.server, message: 'security key rpId does not match server');
+  }
   final assertion = await asserter.assertion(options, prfInput, signIn.server);
   final prf = assertion.prfOutput;
   try {

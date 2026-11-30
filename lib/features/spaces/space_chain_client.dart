@@ -87,14 +87,16 @@ class SpaceChainClient {
     if (from < 0) {
       throw ArgumentError.value(from, 'from', 'a sequence number from 0');
     }
+    final safeSpace = kmPathSegment(space, label: 'space');
     final query = from == 0 ? null : {'from': '$from'};
-    final raw = await connection.call((token) => _api.callValue('GET', server, '/spaces/$space/chain', token: token, query: query));
+    final raw = await connection.call((token) => _api.callValue('GET', server, '/spaces/$safeSpace/chain', token: token, query: query));
     return parseChain(raw);
   }
 
   /// The seal hashes the record at [seq] committed.
   Future<List<ChainSealHash>> sealHashes(int seq) async {
-    final raw = await connection.call((token) => _api.callValue('GET', server, '/spaces/$space/chain/$seq/seals', token: token));
+    final safeSpace = kmPathSegment(space, label: 'space');
+    final raw = await connection.call((token) => _api.callValue('GET', server, '/spaces/$safeSpace/chain/$seq/seals', token: token));
     if (raw is! List<Object?>) {
       throw const KmError(KmProblem.server, message: 'a seal hash list');
     }
@@ -107,12 +109,12 @@ class SpaceChainClient {
 
   /// Appends [body] (`{records, seals, names, held?}`) and answers the new head. Throws a [ChainAppendError] for a 409
   /// and a 422, and a [KmError] for anything else.
-  Future<ChainAppended> append(Map<String, Object?> body) => _post('/spaces/$space/chain', body);
+  Future<ChainAppended> append(Map<String, Object?> body) => _post('/spaces/${kmPathSegment(space, label: 'space')}/chain', body);
 
   /// Answers pending change [id] with [body], the same as an append. The server applies the change, and a record that
   /// isn't exactly the queued change is a 422 `pending-change-mismatch`.
   Future<ChainAppended> approvePending(String id, Map<String, Object?> body) =>
-      _post('/spaces/$space/chain/pending/${Uri.encodeComponent(id)}', body);
+      _post('/spaces/${kmPathSegment(space, label: 'space')}/chain/pending/${kmPathSegment(id, label: 'pendingId')}', body);
 
   Future<ChainAppended> _post(String route, Map<String, Object?> body) async {
     final records = body['records'];
