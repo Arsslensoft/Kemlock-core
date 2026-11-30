@@ -417,7 +417,8 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
     if (remoteDoc != null && sameDoc(merged.doc, remoteDoc) && _sameAnchors(merged.doc, remoteDoc)) {
       return (doc: merged.doc, known: merged.known, seq: count ?? seen);
     }
-    final next = max(count ?? 0, seen ?? 0) + 1;
+    final base = max(count ?? 0, seen ?? 0);
+    final next = base >= maxSyncSeq ? maxSyncSeq : base + 1;
     try {
       final text = await encryptSyncFile(_counted(merged.doc, next), key, kdf: target.kdf);
       await webDav.writeFile(target.dav, target.file, text, etag: remote?.etag, mustNotExist: remote == null);
