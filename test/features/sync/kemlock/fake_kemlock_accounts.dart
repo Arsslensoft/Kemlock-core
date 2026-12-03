@@ -10,6 +10,7 @@ import 'package:kemlock_core/crypto/account/keys.dart';
 import 'package:kemlock_core/crypto/account/kx1.dart';
 import 'package:kemlock_core/crypto/account/password_wrap.dart';
 import 'package:kemlock_core/crypto/account/private_keys.dart';
+import 'package:kemlock_core/crypto/account/secret_key.dart';
 import 'package:kemlock_core/crypto/account/sig1.dart';
 import 'package:kemlock_core/crypto/bytes.dart';
 import 'package:kemlock_core/crypto/opaque/opaque_client.dart';
@@ -170,6 +171,10 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   var memoryKib = 65536;
   var iterations = 3;
   var parallelism = 4;
+  var secretKeyVersion = 0;
+  var opaqueEpoch = 1;
+  int? rekeyOpaqueEpoch;
+  final epochRekeys = <Map<String, Object?>>[];
 
   /// The Bitwarden API's prelogin answer for the account (`/identity/accounts/prelogin`).
   Map<String, Object?>? bitwarden;
@@ -280,6 +285,23 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
     material = account.material(wrappedRoot: await account.wrapFor(password));
   }
 
+  /// Registers [password] + [secretKey] (`v2` 2SKD) for [account] over OPAQUE.
+  Future<void> registerOpaqueV2(String password, KmSecretKey secretKey, KmTestAccount account) async {
+    secretKeyVersion = 1;
+    final master = await deriveMasterKey(password, fakeSalt, runner: cheapArgon2);
+    final authSecret = derive2skdAuthSecret(passwordKey: master, secretKey: secretKey.bytes, salt: fakeSalt);
+    opaqueRecord = FakeKmOpaque.record(authSecret);
+    final wrapped = await wrapRootWithPasswordV2(
+      passwordKey: master,
+      secretKey: secretKey.bytes,
+      exportKey: FakeKmOpaque.exportKey(authSecret),
+      accountId: uuidBytes(account.userId),
+      keyVersion: account.keyVersion,
+      rootKey: account.root,
+    );
+    material = account.material(wrappedRoot: wrapped);
+  }
+
   @override
   Future<http.Response?> otherRoute(http.Request request, String path) async {
     if (path != '/identity/accounts/prelogin') return null;
@@ -294,6 +316,8 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
     preloginCalls++;
     return answer({
       'kdf': {'memoryKib': memoryKib, 'iterations': iterations, 'parallelism': parallelism, 'salt': b64urlEncode(fakeSalt)},
+      'secretKeyVersion': secretKeyVersion,
+      'opaqueEpoch': opaqueEpoch,
     });
   }
 
@@ -340,7 +364,7 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
         final space = ssoRequiredSpace;
         if (space != null) return problem(403, 'sso-required', extra: {'spaceId': space});
         devicesSeen.add(body['device']! as Map<String, Object?>);
-        return _signedIn(jkt);
+        return _signedIn(jkt, extra: {if (rekeyOpaqueEpoch != null) 'rekeyOpaqueEpoch': rekeyOpaqueEpoch});
       case '/auth/bitwarden/start':
         bitwardenHashes.add(body['masterPasswordHash']! as String);
         // An account that has OPAQUE or keys is a 409, as the contract says, which is how a wrong password looks here
@@ -636,6 +660,18 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
       case 'POST /devices/sign-out':
         signedOut.add((jsonDecode(request.body) as Map<String, Object?>)['deviceId']! as String);
         return answer({}, status: 204);
+      case 'POST /account/opaque-epoch/start':
+        final targetEpoch = rekeyOpaqueEpoch ?? opaqueEpoch;
+        return answer({'epoch': targetEpoch, 'response': b64urlEncode(Uint8List(32)), 'ticket': 'epoch-ticket-1'});
+      case 'PUT /account/opaque-epoch/finish':
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        if (body['ticket'] != 'epoch-ticket-1') return problem(400, 'invalid-request');
+        epochRekeys.add(body);
+        opaqueRecord = b64urlDecode(body['upload']! as String);
+        material = {...material, 'wrappedRootKey': body['wrappedRootKey']};
+        opaqueEpoch = rekeyOpaqueEpoch ?? opaqueEpoch;
+        rekeyOpaqueEpoch = null;
+        return answer({'epoch': opaqueEpoch});
     }
     return null;
   }

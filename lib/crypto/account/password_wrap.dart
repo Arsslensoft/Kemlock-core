@@ -21,6 +21,7 @@ import '../bytes.dart';
 import '../hkdf.dart';
 import 'encoding.dart';
 import 'keys.dart';
+import 'secret_key.dart';
 
 /// The length of a wrapped root key: nonce, 64-byte root and tag.
 const wrappedRootLength = 12 + rootKeyLength + 16;
@@ -85,4 +86,84 @@ Uint8List _passwordWrapKey(Uint8List masterKey, Uint8List exportKey) {
 Uint8List _rootWrapAad(List<int> accountId, int keyVersion) {
   requireLength(accountId, 16, 'an account id');
   return concatBytes([label('kemlock/v1/root-wrap'), accountId, u32be(keyVersion)]);
+}
+
+// ─── v2 (2SKD: Master Password + 128-bit Client Secret Key) ────────────────
+
+const _minSaltLength = 16;
+const _maxSaltLength = 64;
+
+/// Derives the 32-byte OPAQUE authentication secret for `v2` (2SKD) accounts:
+/// `HKDF-SHA256(ikm = passwordKey(32) || secretKey(16), salt = salt, info = "kemlock/v2/2skd-auth", L = 32)`.
+Uint8List derive2skdAuthSecret({required Uint8List passwordKey, required Uint8List secretKey, required List<int> salt}) {
+  requireLength(passwordKey, _masterKeyLength, 'the password key');
+  requireLength(secretKey, secretKeyLength, 'the client Secret Key');
+  if (salt.length < _minSaltLength || salt.length > _maxSaltLength) {
+    throw MalformedException('a 2SKD salt is $_minSaltLength..$_maxSaltLength bytes, not ${salt.length}');
+  }
+  final ikm = concatBytes([passwordKey, secretKey]);
+  try {
+    return hkdfSha256(ikm, salt: salt, info: label('kemlock/v2/2skd-auth'), length: 32);
+  } finally {
+    wipe(ikm);
+  }
+}
+
+/// Wraps [rootKey] under [passwordKey], [secretKey], and OPAQUE [exportKey] (`v2`, 92 bytes).
+Future<Uint8List> wrapRootWithPasswordV2({
+  required Uint8List passwordKey,
+  required Uint8List secretKey,
+  required Uint8List exportKey,
+  required List<int> accountId,
+  required int keyVersion,
+  required List<int> rootKey,
+  Uint8List? nonce,
+}) async {
+  requireLength(rootKey, rootKeyLength, 'the root key');
+  final wrapKey = _passwordWrapKeyV2(passwordKey, secretKey, exportKey);
+  try {
+    final sealed = await aesGcmEncrypt(wrapKey, rootKey, nonce: nonce, aad: _rootWrapAadV2(accountId, keyVersion));
+    return concatBytes([sealed.nonce, sealed.ct]);
+  } finally {
+    wipe(wrapKey);
+  }
+}
+
+/// Unwraps a `v2` (2SKD) wrapped root key. Fails with [CorruptedException] if any of
+/// [passwordKey], [secretKey], [exportKey], [accountId], or [keyVersion] is wrong, or if a `v1`
+/// wrap is supplied.
+Future<Uint8List> unwrapRootWithPasswordV2({
+  required Uint8List passwordKey,
+  required Uint8List secretKey,
+  required Uint8List exportKey,
+  required List<int> accountId,
+  required int keyVersion,
+  required List<int> wrapped,
+}) async {
+  requireLength(wrapped, wrappedRootLength, 'a wrapped root key');
+  final wrapKey = _passwordWrapKeyV2(passwordKey, secretKey, exportKey);
+  try {
+    return await aesGcmDecrypt(wrapKey, wrapped.sublist(0, 12), wrapped.sublist(12), aad: _rootWrapAadV2(accountId, keyVersion));
+  } on AesGcmAuthError {
+    throw const CorruptedException();
+  } finally {
+    wipe(wrapKey);
+  }
+}
+
+Uint8List _passwordWrapKeyV2(Uint8List passwordKey, Uint8List secretKey, Uint8List exportKey) {
+  requireLength(passwordKey, _masterKeyLength, 'the password key');
+  requireLength(secretKey, secretKeyLength, 'the client Secret Key');
+  requireLength(exportKey, _exportKeyLength, 'the export key');
+  final ikm = concatBytes([passwordKey, secretKey, exportKey]);
+  try {
+    return hkdfSha256(ikm, salt: const [], info: label('kemlock/v2/password-wrap'), length: 32);
+  } finally {
+    wipe(ikm);
+  }
+}
+
+Uint8List _rootWrapAadV2(List<int> accountId, int keyVersion) {
+  requireLength(accountId, 16, 'an account id');
+  return concatBytes([label('kemlock/v2/root-wrap'), accountId, u32be(keyVersion)]);
 }

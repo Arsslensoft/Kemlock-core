@@ -47,6 +47,7 @@ import '../../../crypto/account/kx1.dart';
 import '../../../crypto/account/password_wrap.dart';
 import '../../../crypto/account/prf_wrap.dart';
 import '../../../crypto/account/private_keys.dart';
+import '../../../crypto/account/secret_key.dart';
 import '../../../crypto/account/sig1.dart';
 import '../../../crypto/bitwarden.dart';
 import '../../../crypto/bytes.dart' show randomBytes;
@@ -98,6 +99,10 @@ enum KmSignInIssue {
   /// A space the account belongs to requires single sign-on, and the server said so once the person had proved who
   /// they are, whichever way they signed in: "Sign in with SSO instead." [KmSignInError.detail] names the space.
   ssoRequired,
+
+  /// The account uses 2SKD (`secretKeyVersion >= 1`), and this device does not yet hold the `KL1-...` Secret Key:
+  /// prompt the user to enter or scan their Secret Key from their Emergency Sheet.
+  secretKeyRequired,
 }
 
 /// What a sheet or a test makes of [error]: a server's `sso-required` answer as the [KmSignInIssue.ssoRequired] it
@@ -277,6 +282,9 @@ class KmSignIn {
     this.deviceKey,
     this.opaqueSeen = false,
     this.rememberOpaque,
+    this.secretKey,
+    this.minSecretKeyVersion = 0,
+    this.rememberSecretKeyVersion,
     this.argon2 = isolateArgon2id,
     this.bitwardenKey = bwMasterKey,
     this.clock = DateTime.now,
@@ -299,6 +307,17 @@ class KmSignIn {
   /// Called once OPAQUE has been seen to work (a sign-in whose server proof verified, or a registration), so
   /// the host records it before anything else can fail.
   final Future<void> Function()? rememberOpaque;
+
+  /// Optional 128-bit client Secret Key (`sk1`) held on this device for 2SKD (`v2`) accounts.
+  final KmSecretKey? secretKey;
+
+  /// Highest `secretKeyVersion` this device has previously verified for `(server, email)`. Any lower version in
+  /// `prelogin` is refused with [KmSignInIssue.downgrade] before Argon2id runs.
+  final int minSecretKeyVersion;
+
+  /// Called once a `v2` (2SKD) OPAQUE server proof verifies, pinning `minSecretKeyVersion` locally.
+  final Future<void> Function(int version)? rememberSecretKeyVersion;
+
   final Argon2idRunner argon2;
 
   /// Bitwarden's master key, `bwMasterKey` unless a test gives a cheaper one.
@@ -310,6 +329,10 @@ class KmSignIn {
   String? _password;
   String? _challenge;
   Uint8List? _masterKey;
+  Uint8List? _authSecret;
+  Uint8List? _activeSecretKeyBytes;
+  int _secretKeyVersion = 0;
+  int? _rekeyOpaqueEpoch;
   Uint8List? _exportKey;
   _Enrolment? _enrolment;
   Set<String>? _features;
@@ -354,20 +377,51 @@ class KmSignIn {
   /// account enrolled in OPAQUE; otherwise it refuses ([KmSignInIssue.downgrade]: a wrong password, or a server
   /// that isn't the one set up, and the phone can't tell which), before the Bitwarden cost is read or anything
   /// derived from the password is made.
-  Future<KmSignInStep> password(String email, String password) async {
+  Future<KmSignInStep> password(String email, String password, {KmSecretKey? secretKey}) async {
     _email = email.trim();
     _password = password;
     final prelogin = await auth.prelogin(server, _email!);
+    if (prelogin.secretKeyVersion < minSecretKeyVersion) {
+      throw const KmSignInError(KmSignInIssue.downgrade, detail: 'server downgraded secretKeyVersion');
+    }
+    if (prelogin.secretKeyVersion > 1) {
+      throw KmSignInError(KmSignInIssue.unsupported, detail: 'unknown secretKeyVersion ${prelogin.secretKeyVersion}');
+    }
     final settings = prelogin.settings;
     final salt = prelogin.salt;
     if (settings != null && salt != null) {
       checkArgon2Bounds(settings, salt);
+      final chosenSk = secretKey ?? this.secretKey;
+      if (prelogin.secretKeyVersion >= 1 && chosenSk == null) {
+        throw const KmSignInError(KmSignInIssue.secretKeyRequired);
+      }
       final masterKey = await deriveMasterKey(password, salt, settings: settings, runner: argon2);
       if (_masterKey != null) wipe(_masterKey!);
       _masterKey = masterKey;
+      _secretKeyVersion = prelogin.secretKeyVersion;
+      if (_activeSecretKeyBytes != null) wipe(_activeSecretKeyBytes!);
+      _activeSecretKeyBytes = prelogin.secretKeyVersion >= 1 ? Uint8List.fromList(chosenSk!.bytes) : null;
+
+      final Uint8List opaqueSecret;
+      if (prelogin.secretKeyVersion >= 1) {
+        final derived = derive2skdAuthSecret(passwordKey: masterKey, secretKey: _activeSecretKeyBytes!, salt: salt);
+        if (_authSecret != null) wipe(_authSecret!);
+        _authSecret = derived;
+        opaqueSecret = derived;
+      } else {
+        opaqueSecret = masterKey;
+      }
       try {
-        return await _opaqueWith(masterKey);
+        final step = await _opaqueWith(opaqueSecret);
+        if (prelogin.secretKeyVersion >= 1) {
+          await rememberSecretKeyVersion?.call(prelogin.secretKeyVersion);
+        }
+        return step;
       } on _NoOpaqueRecord {
+        if (prelogin.secretKeyVersion >= 1) {
+          // A 2SKD account never falls back to Bitwarden-hash enrolment
+          throw const KmSignInError(KmSignInIssue.wrongPassword);
+        }
         // Fall through to the Bitwarden route, if this phone may
       }
     }
@@ -615,6 +669,7 @@ class KmSignIn {
   Future<KmSignInStep> _afterAnswer(KmSignInAnswer answer) async {
     _newAccount = answer.newAccount;
     _mfaViaSso = answer.mfaViaSso;
+    _rekeyOpaqueEpoch = answer.rekeyOpaqueEpoch;
     final grant = answer.grant;
     if (grant != null) return _afterGrant(grant);
     // Whatever the server listed (nothing at all, with mail off and no other method), the recovery code answers
@@ -654,22 +709,81 @@ class KmSignIn {
     if (wrapped == null) throw const KmSignInError(KmSignInIssue.unreadable, detail: 'no wrapped root key');
     final Uint8List root;
     try {
-      root = await unwrapRootWithPassword(
-        masterKey: _masterKey!,
-        exportKey: _exportKey!,
-        accountId: uuidBytes(session.userId),
-        keyVersion: material.keyVersion,
-        wrapped: wrapped,
-      );
+      if (_secretKeyVersion >= 1) {
+        root = await unwrapRootWithPasswordV2(
+          passwordKey: _masterKey!,
+          secretKey: _activeSecretKeyBytes!,
+          exportKey: _exportKey!,
+          accountId: uuidBytes(session.userId),
+          keyVersion: material.keyVersion,
+          wrapped: wrapped,
+        );
+      } else {
+        root = await unwrapRootWithPassword(
+          masterKey: _masterKey!,
+          exportKey: _exportKey!,
+          accountId: uuidBytes(session.userId),
+          keyVersion: material.keyVersion,
+          wrapped: wrapped,
+        );
+      }
     } on CorruptedException {
       throw const KmSignInError(KmSignInIssue.unreadable, detail: 'the root key doesn’t open');
     } on MalformedException catch (e) {
       throw KmSignInError(KmSignInIssue.unreadable, detail: e.message);
     }
     try {
+      if (_rekeyOpaqueEpoch != null && _has('opaque-epochs')) {
+        await _rekeyEpochIfNeeded(session, root, material.keyVersion);
+      }
       return await _open(session.userId, root, material, opaqueEnrolled: true);
     } finally {
       wipe(root);
+    }
+  }
+
+  Future<void> _rekeyEpochIfNeeded(KmSession session, Uint8List root, int keyVersion) async {
+    final secret = _secretKeyVersion >= 1 ? _authSecret : _masterKey;
+    if (secret == null) return;
+    final reg = opaque.registerStart(secret);
+    try {
+      final started = await auth.opaqueEpochStart(server, session.tokens.access, reg.request);
+      final finished = opaque.registerFinish(reg.state, started.response);
+      final exportKey = finished.exportKey;
+      final Uint8List rewrapped;
+      try {
+        if (_secretKeyVersion >= 1) {
+          rewrapped = await wrapRootWithPasswordV2(
+            passwordKey: _masterKey!,
+            secretKey: _activeSecretKeyBytes!,
+            exportKey: exportKey,
+            accountId: uuidBytes(session.userId),
+            keyVersion: keyVersion,
+            rootKey: root,
+          );
+        } else {
+          rewrapped = await wrapRootWithPassword(
+            masterKey: _masterKey!,
+            exportKey: exportKey,
+            accountId: uuidBytes(session.userId),
+            keyVersion: keyVersion,
+            rootKey: root,
+          );
+        }
+      } finally {
+        wipe(exportKey);
+      }
+      await auth.opaqueEpochFinish(
+        server,
+        session.tokens.access,
+        upload: finished.upload,
+        wrappedRootKey: rewrapped,
+        ticket: started.ticket,
+      );
+    } on Object {
+      // Lazy OPRF epoch migration is best-effort during sign-in; failure never blocks vault unlock.
+    } finally {
+      _disposeOpaqueState(reg.state);
     }
   }
 
@@ -879,10 +993,14 @@ class KmSignIn {
 
   /// Wipes the master key and export key, and forgets the password. Called when the sign-in ends, however it does.
   void close() {
-    for (final key in [_masterKey, _exportKey]) {
+    for (final key in [_masterKey, _authSecret, _activeSecretKeyBytes, _exportKey]) {
       if (key != null) wipe(key);
     }
     _masterKey = null;
+    _authSecret = null;
+    _activeSecretKeyBytes = null;
+    _secretKeyVersion = 0;
+    _rekeyOpaqueEpoch = null;
     _exportKey = null;
     _password = null;
     _challenge = null;

@@ -86,7 +86,7 @@ class KmMethods {
 /// What `POST /auth/prelogin` says: the Argon2id settings and salt for OPAQUE (`crypto.md` "Master key"), the same
 /// shape for an unknown email.
 class KmPrelogin {
-  const KmPrelogin({this.settings, this.salt});
+  const KmPrelogin({this.settings, this.salt, this.secretKeyVersion = 0, this.opaqueEpoch = 1});
 
   factory KmPrelogin.fromJson(Map<String, Object?> json) {
     final kdf = json['kdf'];
@@ -107,12 +107,20 @@ class KmPrelogin {
       }
       settings = Argon2idSettings(memoryKiB: memory, iterations: iterations, parallelism: parallelism);
     }
-    return KmPrelogin(settings: settings, salt: salt);
+    final skVersion = asInt(json['secretKeyVersion']) ?? 0;
+    final epoch = asInt(json['opaqueEpoch']) ?? 1;
+    return KmPrelogin(settings: settings, salt: salt, secretKeyVersion: skVersion, opaqueEpoch: epoch);
   }
 
   /// The Argon2id settings OPAQUE's master key takes, or null when the account has no OPAQUE record.
   final Argon2idSettings? settings;
   final Uint8List? salt;
+
+  /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1` Secret Key + password).
+  final int secretKeyVersion;
+
+  /// Server OPRF epoch (`opaque_epochs.epoch`).
+  final int opaqueEpoch;
 
   /// Whether the server says this account signs in through OPAQUE.
   bool get opaque => settings != null;
@@ -151,16 +159,25 @@ class KmBitwardenStart {
 
 /// A sign-in's answer: tokens, or the second step the account owes (`status` `signed_in` or `two_factor_required`).
 class KmSignInAnswer {
-  const KmSignInAnswer({this.grant, this.challenge, this.methods = const [], this.newAccount = false, this.mfaViaSso = false});
+  const KmSignInAnswer({
+    this.grant,
+    this.challenge,
+    this.methods = const [],
+    this.newAccount = false,
+    this.mfaViaSso = false,
+    this.rekeyOpaqueEpoch,
+  });
 
   factory KmSignInAnswer.fromJson(Map<String, Object?> json, int now) {
     final status = json['status'];
     final tokens = json['tokens'];
+    final rekeyEpoch = asInt(json['rekeyOpaqueEpoch']);
     if (status == 'signed_in' && tokens is Map<String, Object?>) {
       return KmSignInAnswer(
         grant: KmGrant.fromJson(tokens, now),
         newAccount: json['newAccount'] == true,
         mfaViaSso: json['mfaViaSso'] == true,
+        rekeyOpaqueEpoch: rekeyEpoch,
       );
     }
     final challenge = json['challenge'];
@@ -170,6 +187,7 @@ class KmSignInAnswer {
         methods: asStrings(json['methods']) ?? const [],
         newAccount: json['newAccount'] == true,
         mfaViaSso: json['mfaViaSso'] == true,
+        rekeyOpaqueEpoch: rekeyEpoch,
       );
     }
     throw FormatException('a sign-in answer with status $status');
@@ -189,6 +207,9 @@ class KmSignInAnswer {
 
   /// The provider did multi-factor authentication, so Kemlock's own second step was skipped.
   final bool mfaViaSso;
+
+  /// Target active OPRF epoch when the account's `opaque_record` needs background migration.
+  final int? rekeyOpaqueEpoch;
 
   bool get needsSecondStep => grant == null;
 }
@@ -863,6 +884,65 @@ class KmAuthApi {
   /// Ends [deviceId]'s session and deletes its key copy.
   Future<void> signOutDevice(Uri server, String token, String deviceId) async {
     await api.call('POST', server, '/devices/sign-out', token: token, body: {'deviceId': deviceId});
+  }
+
+  // ─── Post-breach resilience (OPRF epoch re-key, Compatible -> KemlockOnly upgrade, passwordless) ──
+
+  /// `POST /kem/v1/account/opaque-epoch/start`: starts lazy OPAQUE re-registration under the server's active epoch.
+  Future<({int epoch, Uint8List response, String ticket})> opaqueEpochStart(Uri server, String token, Uint8List request) async {
+    final json = (await api.call('POST', server, '/account/opaque-epoch/start', token: token, body: {'request': b64urlEncode(request)}))!;
+    final epoch = asInt(json['epoch']);
+    final response = json['response'];
+    final ticket = json['ticket'];
+    if (epoch == null || response is! String || ticket is! String) {
+      throw const KmError(KmProblem.server, message: 'an opaque-epoch start answer');
+    }
+    return (epoch: epoch, response: _bytes(response), ticket: ticket);
+  }
+
+  /// `PUT /kem/v1/account/opaque-epoch/finish`: commits the re-keyed OPAQUE record and wrapped root key.
+  Future<int> opaqueEpochFinish(
+    Uri server,
+    String token, {
+    required Uint8List upload,
+    required Uint8List wrappedRootKey,
+    required String ticket,
+  }) async {
+    final json = (await api.call(
+      'PUT',
+      server,
+      '/account/opaque-epoch/finish',
+      token: token,
+      body: {'upload': b64urlEncode(upload), 'wrappedRootKey': b64urlEncode(wrappedRootKey), 'ticket': ticket},
+    ))!;
+    final epoch = asInt(json['epoch']);
+    if (epoch == null) throw const KmError(KmProblem.server, message: 'an opaque-epoch finish answer');
+    return epoch;
+  }
+
+  /// `POST /kem/v1/account/upgrade-mode/start`: starts `Compatible -> KemlockOnly` OPAQUE enrolment.
+  Future<({Uint8List response, String ticket})> upgradeModeStart(Uri server, String token, Uint8List request) async {
+    final json = (await api.call('POST', server, '/account/upgrade-mode/start', token: token, body: {'request': b64urlEncode(request)}))!;
+    final response = json['response'];
+    final ticket = json['ticket'];
+    if (response is! String || ticket is! String) throw const KmError(KmProblem.server, message: 'an upgrade-mode start answer');
+    return (response: _bytes(response), ticket: ticket);
+  }
+
+  /// `POST /kem/v1/account/upgrade-mode`: atomically rotates the root key, enrols 2SKD, and switches to `KemlockOnly`.
+  Future<({int keyVersion, KmGrant? grant})> upgradeModeFinish(Uri server, String token, Map<String, Object?> body) async {
+    final json = (await api.call('POST', server, '/account/upgrade-mode', token: token, body: body))!;
+    final keyVersion = asInt(json['keyVersion']);
+    if (keyVersion == null) throw const KmError(KmProblem.server, message: 'an upgrade-mode finish answer');
+    final tokens = json['tokens'];
+    return (keyVersion: keyVersion, grant: tokens is Map<String, Object?> ? _grant(tokens) : null);
+  }
+
+  /// `DELETE /kem/v1/account/password`: removes the master password (requires 2+ PRF passkeys and a current Recovery Kit).
+  Future<KmGrant?> removePassword(Uri server, String token, Map<String, Object?> body) async {
+    final json = (await api.call('DELETE', server, '/account/password', token: token, body: body))!;
+    final tokens = json['tokens'];
+    return tokens is Map<String, Object?> ? _grant(tokens) : null;
   }
 
   KmSignInAnswer _answer(Map<String, Object?> json) {
