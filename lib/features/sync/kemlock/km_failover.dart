@@ -28,6 +28,7 @@ import 'dart:typed_data';
 
 import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/sig1.dart';
+import '../../../crypto/account/sig2.dart';
 import '../../../crypto/bytes.dart' show concatBytes;
 import '../../../security_key/cbor.dart';
 import 'km_api.dart';
@@ -283,8 +284,10 @@ class KmPromotion {
     }
     final body = outer[0];
     final signature = outer[1];
-    if (body is! Uint8List || signature is! Uint8List || signature.length != Sig1.signatureLength) {
-      throw const FormatException('a record is a body and a signature of 3,373 bytes');
+    if (body is! Uint8List ||
+        signature is! Uint8List ||
+        (signature.length != Sig1.signatureLength && signature.length != Sig2.signatureLength)) {
+      throw const FormatException('a record is a body and a sig1/sig2 signature');
     }
     if (inner is! Map<Object, Object?> || inner.length != 7 || inner[0] != 1) {
       throw const FormatException('a promotion body, version 1');
@@ -349,7 +352,7 @@ class KmPromotion {
 typedef KmVerifyPromotion = Future<bool> Function(Uint8List identityKey, Uint8List body, Uint8List signature);
 
 Future<bool> sig1VerifyPromotion(Uint8List identityKey, Uint8List body, Uint8List signature) =>
-    Sig1.verify(identityKey, body, signature, context: promotionContext);
+    DualSig.verify(identityKey, body, signature, context: promotionContext);
 
 /// Why a new server list was refused. The names are the ends of the `kemlock.failover.list.*` message ids.
 enum KmListIssue {

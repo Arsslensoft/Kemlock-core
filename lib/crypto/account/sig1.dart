@@ -39,6 +39,9 @@ abstract final class SignContext {
   // server: to confirm
   // crypto.md doesn't list this context yet.
   static const spaceChain = 'space-chain';
+
+  /// An `opaque2` server static `kx1` public key pinned by the server's `sig2` identity key.
+  static const opaque2ServerKey = 'opaque2-server-key';
 }
 
 abstract final class Sig1 {

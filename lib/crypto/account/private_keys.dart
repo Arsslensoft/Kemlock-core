@@ -19,9 +19,13 @@ import '../bytes.dart';
 import 'encoding.dart';
 import 'kx1.dart';
 import 'sig1.dart';
+import 'sig2.dart';
 
-/// The version byte at the start of the plaintext.
+/// The version byte at the start of a `v1` (`sig1`) plaintext.
 const privateKeysVersion = 1;
+
+/// The version byte at the start of a `v2` (`sig2`) plaintext.
+const privateKeysVersionV2 = 2;
 
 /// The plaintext's length: the version byte and both private keys.
 const privateKeysPlaintextLength = 1 + Kx1.privateKeyLength + Sig1.privateKeyLength;
@@ -87,6 +91,64 @@ Future<PrivateKeys> openPrivateKeys({
     return (
       kx1PrivateKey: Uint8List.fromList(plaintext.sublist(1, 1 + Kx1.privateKeyLength)),
       sig1PrivateKey: Uint8List.fromList(plaintext.sublist(1 + Kx1.privateKeyLength)),
+    );
+  } finally {
+    wipe(plaintext);
+  }
+}
+
+/// The two private keys an account holds (`v1` `sig1` or `v2` `sig2`).
+typedef DualPrivateKeys = ({SigSuite sigSuite, Uint8List kx1PrivateKey, Uint8List sigPrivateKey});
+
+/// Seals the 96-byte [kx1PrivateKey] and the 64-byte [sigPrivateKey] under
+/// [privateKeysKey] with version byte `1` (`sig1`) or `2` (`sig2`).
+Future<Uint8List> sealDualPrivateKeys({
+  required Uint8List privateKeysKey,
+  required List<int> accountId,
+  required int keyVersion,
+  required List<int> kx1PrivateKey,
+  required List<int> sigPrivateKey,
+  required SigSuite sigSuite,
+  Uint8List? nonce,
+}) async {
+  requireLength(privateKeysKey, _keyLength, 'the private-keys key');
+  requireLength(kx1PrivateKey, Kx1.privateKeyLength, 'a kx1 private key');
+  requireLength(sigPrivateKey, Sig2.privateKeyLength, 'a signing private key');
+  final aad = _aad(accountId, keyVersion);
+  final plaintext = concatBytes([u8(sigSuite.version), kx1PrivateKey, sigPrivateKey]);
+  try {
+    final sealed = await aesGcmEncrypt(privateKeysKey, plaintext, nonce: nonce, aad: aad);
+    return concatBytes([sealed.nonce, sealed.ct]);
+  } finally {
+    wipe(plaintext);
+  }
+}
+
+/// Opens a sealed pair of either `v1` (`sig1`, `u8(1)`) or `v2` (`sig2`, `u8(2)`).
+Future<DualPrivateKeys> openDualPrivateKeys({
+  required Uint8List privateKeysKey,
+  required List<int> accountId,
+  required int keyVersion,
+  required List<int> sealed,
+}) async {
+  requireLength(privateKeysKey, _keyLength, 'the private-keys key');
+  requireLength(sealed, sealedPrivateKeysLength, 'sealed private keys');
+  final aad = _aad(accountId, keyVersion);
+  final Uint8List plaintext;
+  try {
+    plaintext = await aesGcmDecrypt(privateKeysKey, sealed.sublist(0, 12), sealed.sublist(12), aad: aad);
+  } on AesGcmAuthError {
+    throw const CorruptedException();
+  }
+  try {
+    if (plaintext.length != privateKeysPlaintextLength) {
+      throw MalformedException('private keys are $privateKeysPlaintextLength bytes, not ${plaintext.length}');
+    }
+    final suite = SigSuite.fromVersion(plaintext[0]);
+    return (
+      sigSuite: suite,
+      kx1PrivateKey: Uint8List.fromList(plaintext.sublist(1, 1 + Kx1.privateKeyLength)),
+      sigPrivateKey: Uint8List.fromList(plaintext.sublist(1 + Kx1.privateKeyLength)),
     );
   } finally {
     wipe(plaintext);

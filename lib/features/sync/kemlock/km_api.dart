@@ -33,6 +33,8 @@ import '../../../core/network/answers.dart' show AnswerTooLarge, readAnswer;
 import '../../../core/network/tls_failure.dart';
 import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/kem1.dart';
+import '../../../crypto/account/sig1.dart' show Sig1;
+import '../../../crypto/account/sig2.dart' show Sig2;
 import '../../../models/json.dart';
 import 'km_models.dart' show KemlockServer;
 import 'km_session.dart';
@@ -251,6 +253,7 @@ class KmConfig {
     required this.features,
     required this.setup,
     this.vaults = const [],
+    this.opaque2IdentityKey,
   });
 
   final String serverId;
@@ -266,6 +269,9 @@ class KmConfig {
   /// The servers of each federated vault asked for with `?vault=`, as this server holds them. A vault that isn't
   /// federated there is left out, and so is one this version can't read.
   final List<KmVaultServers> vaults;
+
+  /// Optional 2,624-byte `sig2` public key advertised by the server to authenticate `opaque2` `serverKx1Public` keys.
+  final Uint8List? opaque2IdentityKey;
 }
 
 /// One server a federated vault is held on, as `/config` lists it (the server's `ServerEntryDto`).
@@ -293,8 +299,8 @@ class KmServerEntry {
     }
     try {
       final identityKey = b64urlDecode(key);
-      if (identityKey.length != 1984) {
-        throw const FormatException('an identity key is 1,984 bytes');
+      if (identityKey.length != Sig1.publicKeyLength && identityKey.length != Sig2.publicKeyLength) {
+        throw const FormatException('an identity key is 1,984 or 2,624 bytes');
       }
       return KmServerEntry(serverId: id, address: kmServerUrl(address).toString(), identityKey: identityKey, role: role);
     } on MalformedException catch (e) {
@@ -620,6 +626,16 @@ class KmApi {
       throw KmError(KmProblem.address, status: res.statusCode);
     }
     final listed = json['vaults'];
+    Uint8List? opaque2IdentityKey;
+    final rawOpaque2Key = json['opaque2IdentityKey'];
+    if (rawOpaque2Key is String) {
+      try {
+        final decoded = b64urlDecode(rawOpaque2Key);
+        if (decoded.length == Sig2.publicKeyLength) opaque2IdentityKey = decoded;
+      } on MalformedException {
+        opaque2IdentityKey = null;
+      }
+    }
     return KmConfig(
       serverId: asString(json['serverId']),
       domain: asString(json['domain']),
@@ -630,6 +646,7 @@ class KmApi {
         if (listed is List<Object?>)
           for (final vault in listed) ?_vaultOrNull(vault),
       ],
+      opaque2IdentityKey: opaque2IdentityKey,
     );
   }
 

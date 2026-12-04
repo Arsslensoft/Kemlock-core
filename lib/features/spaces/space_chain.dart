@@ -43,6 +43,7 @@ import '../../crypto/account/encoding.dart';
 import '../../crypto/account/jcs.dart';
 import '../../crypto/account/kx1.dart' show Kx1;
 import '../../crypto/account/sig1.dart';
+import '../../crypto/account/sig2.dart';
 import '../../crypto/bytes.dart' show concatBytes, constantTimeEquals;
 import 'chain_body.dart' show validateBody;
 import 'chain_json.dart';
@@ -204,8 +205,8 @@ final class SpaceChainEntry {
 /// [cosignature] of the bundle it installs, and no other kind does ([SignedChainEntry.fromJson] refuses the rest).
 final class SignedChainEntry {
   SignedChainEntry(this.entry, List<int> signature, {List<int>? cosignature})
-    : signature = copyBytes(requireLength(signature, Sig1.signatureLength, 'a chain entry signature')),
-      cosignature = cosignature == null ? null : copyBytes(requireLength(cosignature, Sig1.signatureLength, 'a chain entry cosignature'));
+    : signature = _requireSigBytes(signature, 'a chain entry signature'),
+      cosignature = cosignature == null ? null : _requireSigBytes(cosignature, 'a chain entry cosignature');
 
   /// Reads `{"entry": <base64url of the entry's bytes>, "signature": <base64url>}`, with a `"cosignature"` as a
   /// third member for a `rekey` and only for it. The bytes must be the entry's canonical ones.
@@ -273,13 +274,13 @@ List<SignedChainEntry> parseChain(Object? json) {
   return signed;
 }
 
-/// Signs [entry] with the signer's `sig1` private key under the context "space-chain".
-Future<SignedChainEntry> signChainEntry(SpaceChainEntry entry, Uint8List sig1PrivateKey) async =>
-    SignedChainEntry(entry, await Sig1.sign(sig1PrivateKey, entry.bytes, context: SignContext.spaceChain));
+/// Signs [entry] with the signer's `sig1`/`sig2` private key under the context "space-chain".
+Future<SignedChainEntry> signChainEntry(SpaceChainEntry entry, Uint8List sig1PrivateKey, {SigSuite suite = SigSuite.sig1}) async =>
+    SignedChainEntry(entry, await DualSig.sign(sig1PrivateKey, entry.bytes, context: SignContext.spaceChain, suite: suite));
 
 /// Whether [signed]'s signature is by [signerPublicKey] under the context "space-chain", and no other.
 Future<bool> verifyChainEntry(SignedChainEntry signed, Uint8List signerPublicKey) =>
-    Sig1.verify(signerPublicKey, signed.entry.bytes, signed.signature, context: SignContext.spaceChain);
+    DualSig.verify(signerPublicKey, signed.entry.bytes, signed.signature, context: SignContext.spaceChain);
 
 /// The signature checks a chain's verification makes, so a test can put cheap signatures in place of `sig1`'s,
 /// which are slow in pure Dart. [RealChainCrypto] is the production one.
@@ -304,7 +305,7 @@ final class RealChainCrypto implements ChainCrypto {
 
   @override
   Future<bool> checkEntry(Uint8List signerPublicKey, Uint8List entryBytes, Uint8List signature) =>
-      Sig1.verify(signerPublicKey, entryBytes, signature, context: SignContext.spaceChain);
+      DualSig.verify(signerPublicKey, entryBytes, signature, context: SignContext.spaceChain);
 
   @override
   Future<bool> checkBundle(KeyBundle bundle, Uint8List signature) => verifyBundle(bundle, signature);
@@ -331,4 +332,11 @@ final class RealChainCrypto implements ChainCrypto {
       return false;
     }
   }
+}
+
+Uint8List _requireSigBytes(List<int> bytes, String what) {
+  if (bytes.length != Sig1.signatureLength && bytes.length != Sig2.signatureLength) {
+    throw MalformedException('$what is ${Sig1.signatureLength} or ${Sig2.signatureLength} bytes, not ${bytes.length}');
+  }
+  return copyBytes(bytes);
 }
