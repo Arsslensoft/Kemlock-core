@@ -18,6 +18,7 @@ import 'package:crypto/crypto.dart' as hash;
 import '../bytes.dart';
 import 'encoding.dart';
 import 'sig1.dart';
+import 'sig2.dart';
 
 const _manifestLabel = 'kemlock/v1/manifest';
 
@@ -117,18 +118,16 @@ final class Manifest {
   }
 }
 
-/// The signature of [manifest] by the `sig1` private key of its writer, under
+/// The signature of [manifest] by the `sig1`/`sig2` private key of its writer, under
 /// the context "manifest".
-Future<Uint8List> signManifest(Manifest manifest, Uint8List sig1PrivateKey) =>
-    Sig1.sign(sig1PrivateKey, manifest.bytes, context: SignContext.manifest);
+Future<Uint8List> signManifest(Manifest manifest, Uint8List sig1PrivateKey, {SigSuite suite = SigSuite.sig1}) =>
+    DualSig.sign(sig1PrivateKey, manifest.bytes, context: SignContext.manifest, suite: suite);
 
 /// Reads [manifestBytes] and returns the manifest only when [signature] is a
-/// valid `sig1` signature of it by [signerPublicKey]. A manifest that is
-/// malformed is a [MalformedException]; one whose signature is bad is a
-/// [CorruptedException], so a device keeps the manifest it had.
+/// valid signature of it by [signerPublicKey] (strictly matching [signerPublicKey]'s suite).
 Future<Manifest> verifyManifest(List<int> manifestBytes, Uint8List signature, Uint8List signerPublicKey) async {
   final manifest = Manifest.parse(manifestBytes);
-  if (!await Sig1.verify(signerPublicKey, manifestBytes, signature, context: SignContext.manifest)) {
+  if (!await DualSig.verify(signerPublicKey, manifestBytes, signature, context: SignContext.manifest)) {
     throw const CorruptedException('the manifest signature does not verify');
   }
   return manifest;

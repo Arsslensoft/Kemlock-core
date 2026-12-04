@@ -66,6 +66,23 @@ const defaultPbkdf2Iterations = 600000;
 
 Never _refuse(String oid) => throw KeyFormatException(KeyProblem.unsupportedCipher, _refusedNames[oid] ?? oid);
 
+const _prfNames = {
+  _oidHmacSha1: 'HMAC-SHA-1',
+  '1.2.840.113549.2.8': 'HMAC-SHA-224',
+  _oidHmacSha256: 'HMAC-SHA-256',
+  '1.2.840.113549.2.10': 'HMAC-SHA-384',
+  '1.2.840.113549.2.11': 'HMAC-SHA-512',
+};
+
+const _cipherDisplayNames = {
+  '2.16.840.1.101.3.4.1.2': 'AES-128-CBC',
+  '2.16.840.1.101.3.4.1.22': 'AES-192-CBC',
+  _oidAes256Cbc: 'AES-256-CBC',
+};
+
+/// Decrypted PKCS#8 `PrivateKeyInfo` and the PBES2 parameters that protected it.
+typedef DecryptedPkcs8 = ({Uint8List pkcs8, String cipher, String prf, int iterations});
+
 /// The PKCS#8 `PrivateKeyInfo` inside an `EncryptedPrivateKeyInfo`,
 /// decrypted with [passphrase] (UTF-8, as OpenSSL takes it).
 ///
@@ -73,7 +90,11 @@ Never _refuse(String oid) => throw KeyFormatException(KeyProblem.unsupportedCiph
 /// passphrase, [KeyProblem.wrongPassphrase] when the padding or the
 /// decrypted structure is wrong, [KeyProblem.unsupportedCipher] with the
 /// scheme's name, or [KeyProblem.damaged].
-Uint8List decryptPkcs8(Uint8List der, String? passphrase) {
+Uint8List decryptPkcs8(Uint8List der, String? passphrase) => decryptPkcs8WithInfo(der, passphrase).pkcs8;
+
+/// [decryptPkcs8], together with the cipher, PRF and round count of the
+/// PBES2 header so callers can warn on weak parameters.
+DecryptedPkcs8 decryptPkcs8WithInfo(Uint8List der, String? passphrase) {
   checkSize(der.length);
   final r = readSequence(der);
   final scheme = r.sequence();
@@ -130,7 +151,12 @@ Uint8List decryptPkcs8(Uint8List der, String? passphrase) {
   } on KeyFormatException {
     throw const KeyFormatException(KeyProblem.wrongPassphrase);
   }
-  return Uint8List.fromList(pkcs8);
+  return (
+    pkcs8: Uint8List.fromList(pkcs8),
+    cipher: _cipherDisplayNames[cipherOid] ?? cipherOid,
+    prf: _prfNames[prfOid] ?? prfOid,
+    iterations: iterations,
+  );
 }
 
 /// [pkcs8] as an `EncryptedPrivateKeyInfo`: PBES2 with

@@ -86,7 +86,16 @@ class KmMethods {
 /// What `POST /auth/prelogin` says: the Argon2id settings and salt for OPAQUE (`crypto.md` "Master key"), the same
 /// shape for an unknown email.
 class KmPrelogin {
-  const KmPrelogin({this.settings, this.salt, this.secretKeyVersion = 0, this.opaqueEpoch = 1});
+  const KmPrelogin({
+    this.settings,
+    this.salt,
+    this.secretKeyVersion = 0,
+    this.opaqueEpoch = 1,
+    this.authProtocolVersion = 1,
+    this.oprfSuite,
+    this.serverKx1Public,
+    this.serverKx1Sig,
+  });
 
   factory KmPrelogin.fromJson(Map<String, Object?> json) {
     final kdf = json['kdf'];
@@ -107,20 +116,54 @@ class KmPrelogin {
       }
       settings = Argon2idSettings(memoryKiB: memory, iterations: iterations, parallelism: parallelism);
     }
+    Uint8List? optBytes(String key) {
+      final raw = json[key];
+      if (raw == null) return null;
+      if (raw is! String) throw FormatException('$key must be base64url');
+      try {
+        return b64urlDecode(raw);
+      } on MalformedException catch (e) {
+        throw FormatException(e.message);
+      }
+    }
+
     final skVersion = asInt(json['secretKeyVersion']) ?? 0;
     final epoch = asInt(json['opaqueEpoch']) ?? 1;
-    return KmPrelogin(settings: settings, salt: salt, secretKeyVersion: skVersion, opaqueEpoch: epoch);
+    final authVersion = asInt(json['authProtocolVersion']) ?? 1;
+    final oprfSuite = asInt(json['oprfSuite']);
+    return KmPrelogin(
+      settings: settings,
+      salt: salt,
+      secretKeyVersion: skVersion,
+      opaqueEpoch: epoch,
+      authProtocolVersion: authVersion,
+      oprfSuite: oprfSuite,
+      serverKx1Public: optBytes('serverKx1Public'),
+      serverKx1Sig: optBytes('serverKx1Sig'),
+    );
   }
 
   /// The Argon2id settings OPAQUE's master key takes, or null when the account has no OPAQUE record.
   final Argon2idSettings? settings;
   final Uint8List? salt;
 
-  /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1` Secret Key + password).
+  /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1`), `2` = `v3` PQ 2SKD (`sk2`).
   final int secretKeyVersion;
 
-  /// Server OPRF epoch (`opaque_epochs.epoch`).
+  /// Server OPRF / `opaque2` epoch (`opaque_epochs.epoch`).
   final int opaqueEpoch;
+
+  /// `1` = `opaque1` (OPAQUE-3DH), `2` = `opaque2` (3-KEM PQ AKE + tunneled OPRF).
+  final int authProtocolVersion;
+
+  /// OPRF suite id (`1` = `ristretto255-SHA512`) when `authProtocolVersion == 2`.
+  final int? oprfSuite;
+
+  /// Server static `kx1` public key (`1,600` B) for the active `opaqueEpoch` when `authProtocolVersion == 2`.
+  final Uint8List? serverKx1Public;
+
+  /// `sig2` signature (`4,691` B) pinning `(opaqueEpoch, serverKx1Public)` under `"opaque2-server-key"`.
+  final Uint8List? serverKx1Sig;
 
   /// Whether the server says this account signs in through OPAQUE.
   bool get opaque => settings != null;
@@ -566,6 +609,66 @@ class KmAuthApi {
       server,
       '/auth/opaque/finish',
       body: {'email': email.trim(), 'loginState': loginState, 'finalization': b64urlEncode(finalization), 'device': device.toJson()},
+    ))!;
+    return _answer(json);
+  }
+
+  // ─── opaque2 (`/kem/v2/auth/*`) ─────────────────────────────────────────
+
+  /// `POST /kem/v2/auth/register/start`: tunneled `opaque2` registration request (`1,664` bytes).
+  Future<({Uint8List response, String registrationState})> opaque2RegisterStart(Uri server, String email, Uint8List request) async {
+    final json = (await api.call(
+      'POST',
+      server,
+      '/kem/v2/auth/register/start',
+      body: {'email': email.trim(), 'request': b64urlEncode(request)},
+      root: true,
+    ))!;
+    final response = json['response'];
+    final state = json['registrationState'];
+    if (response is! String || state is! String) {
+      throw const KmError(KmProblem.server, message: 'an opaque2 register start answer');
+    }
+    return (response: _bytes(response), registrationState: state);
+  }
+
+  /// `POST /kem/v2/auth/register/finish`: commits the `1,854`-byte `opaque2_record` and account keys.
+  Future<KmGrant> opaque2RegisterFinish(Uri server, Map<String, Object?> body) async {
+    final json = (await api.call('POST', server, '/kem/v2/auth/register/finish', body: body, root: true))!;
+    return _grant(json);
+  }
+
+  /// `POST /kem/v2/auth/login/start`: 3-KEM AKE Msg 1 (`3,296` bytes) in, `{response, loginState}` out.
+  Future<({Uint8List response, String loginState})> opaque2LoginStart(Uri server, String email, Uint8List request) async {
+    final json = (await api.call(
+      'POST',
+      server,
+      '/kem/v2/auth/login/start',
+      body: {'email': email.trim(), 'request': b64urlEncode(request)},
+      root: true,
+    ))!;
+    final response = json['response'];
+    final state = json['loginState'];
+    if (response is! String || state is! String) {
+      throw const KmError(KmProblem.server, message: 'an opaque2 login start answer');
+    }
+    return (response: _bytes(response), loginState: state);
+  }
+
+  /// `POST /kem/v2/auth/login/finish`: 64-byte `clientMac` (`finalization`) + device info.
+  Future<KmSignInAnswer> opaque2LoginFinish(
+    Uri server,
+    String email,
+    String loginState,
+    Uint8List finalization,
+    KmDeviceInfo device,
+  ) async {
+    final json = (await api.call(
+      'POST',
+      server,
+      '/kem/v2/auth/login/finish',
+      body: {'email': email.trim(), 'loginState': loginState, 'finalization': b64urlEncode(finalization), 'device': device.toJson()},
+      root: true,
     ))!;
     return _answer(json);
   }

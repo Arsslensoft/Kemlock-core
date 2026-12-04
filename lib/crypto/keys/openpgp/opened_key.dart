@@ -87,7 +87,9 @@ Uint8List _material(KeyPacket key, PgpSecret secret) => switch (secret) {
   X25519Secret(:final secret) => key.algorithm == 25 ? Uint8List.fromList(secret) : mpiOfBytes(secret.reversed.toList()),
   // RFC 9980's two seeds of each key
   MlDsaEd25519Secret(:final ed25519Seed, :final mlDsaSeed) => Uint8List.fromList([...ed25519Seed, ...mlDsaSeed]),
+  MlDsaEd448Secret(:final ed448Seed, :final mlDsaSeed) => Uint8List.fromList([...ed448Seed, ...mlDsaSeed]),
   MlKemX25519Secret(:final x25519, :final mlKemSeed) => Uint8List.fromList([...x25519, ...mlKemSeed]),
+  MlKemX448Secret(:final x448, :final mlKemSeed) => Uint8List.fromList([...x448, ...mlKemSeed]),
   // The ECC secret as an MPI, X25519's reversed, then the ML-KEM key with
   // a 4-byte count
   KyberSecret(:final ecc, :final mlKemSecretKey) => Uint8List.fromList([

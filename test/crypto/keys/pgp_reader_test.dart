@@ -173,6 +173,7 @@ void main() {
       ('a1', 6, 'ed25519', 'mlk768'),
       ('a2', 4, 'ed25519', 'mlk768'),
       ('a3', 6, 'mld65', 'mlk768'),
+      ('a4', 6, 'mld87', 'mlk1024'),
     ]) {
       test('${section.toUpperCase()}: names, fingerprints, flags and user ID as the RFC prints them', () async {
         final key = await readPrivateKey(keyFixtureText('rfc9980/$section-secret.asc'));
@@ -195,10 +196,9 @@ void main() {
     }
 
     for (final (section, primaryName, subkeyName, subkeyUsable) in [
-      ('a4', 'mld87', 'mlk1024', false),
       ('a5', 'SLH-DSA-SHAKE-128s', 'mlk768', true),
       ('a6', 'SLH-DSA-SHAKE-128f', 'mlk768', true),
-      ('a7', 'SLH-DSA-SHAKE-256s', 'mlk1024', false),
+      ('a7', 'SLH-DSA-SHAKE-256s', 'mlk1024', true),
     ]) {
       test('${section.toUpperCase()}: read and named, and not of use', () async {
         final info = (await readPrivateKey(keyFixtureText('rfc9980/$section-secret.asc'))).pgp!;

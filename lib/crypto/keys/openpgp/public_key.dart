@@ -22,9 +22,9 @@ Never _failsChecks() => throw const KeyFormatException(KeyProblem.damaged, pgpFa
 
 /// The name of a primary key algorithm whose signatures this app cannot
 /// check, for [KeyProblem.unsupportedKeyType]; null when it can: RSA,
-/// EdDSA over Ed25519, and Ed25519.
+/// EdDSA over Ed25519, Ed25519, ML-DSA-65+Ed25519, and ML-DSA-87+Ed448.
 String? _uncheckable(KeyPacket primary) => switch (primary.algorithm) {
-  1 || 3 || 27 => null,
+  1 || 3 || 27 || 30 || 31 => null,
   22 when primary.name == 'ed25519' => null,
   19 => 'ECDSA (${primary.name})',
   17 => 'DSA',

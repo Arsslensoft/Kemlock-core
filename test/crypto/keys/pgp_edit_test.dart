@@ -524,13 +524,14 @@ void main() {
         'kemlock/pgp-pq-standard.secret.asc',
         'sequoia/pqc/standard.secret.asc',
         'rfc9980/a3-secret.asc',
+        'rfc9980/a4-secret.asc',
         'rfc9580/v6-secret.asc',
       ]) {
         expect(editRefusal(_key(path)), isNull, reason: path);
       }
-      // RFC 9980's ML-DSA-87 key is of a kind Kemlock does not sign with
-      final a4 = editRefusal(_key('rfc9980/a4-secret.asc'));
-      expect((a4?.block, a4?.detail), (PgpEditBlock.algorithm, 'mld87'));
+      // RFC 9980's SLH-DSA key is of a kind Kemlock does not sign with
+      final a5 = editRefusal(_key('rfc9980/a5-secret.asc'));
+      expect((a5?.block, a5?.detail), (PgpEditBlock.algorithm, 'SLH-DSA-SHAKE-128s'));
     });
 
     test('a new expiry for the key and its subkey: a direct-key signature, a certification and a binding, each composite', () async {

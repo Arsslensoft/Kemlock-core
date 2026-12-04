@@ -21,6 +21,7 @@ import '../../crypto/account/bundle.dart';
 import '../../crypto/account/confirm.dart';
 import '../../crypto/account/encoding.dart';
 import '../../crypto/account/jcs.dart';
+import '../../crypto/account/sig2.dart' show SigSuite;
 import '../../crypto/bytes.dart' show constantTimeEquals;
 import 'chain_body.dart';
 import 'space_chain.dart';
@@ -708,6 +709,9 @@ final class SpaceState {
     if (target.isConfirmed && (known == null || bundle.keyVersion <= known.keyVersion)) {
       _invalid('${body.member} is confirmed already, and this bundle is not of a newer key version');
     }
+    if (known != null && known.sigSuite == SigSuite.sig2 && bundle.sigSuite == SigSuite.sig1) {
+      _invalid('cannot downgrade a sig2 member bundle back to sig1');
+    }
     final ConfirmStatement statement;
     try {
       statement = ConfirmStatement.parse(body.statement);
@@ -743,6 +747,9 @@ final class SpaceState {
     }
     if (bundle.keyVersion <= known.keyVersion) {
       _invalid('a rekey is of a newer key version than ${known.keyVersion}');
+    }
+    if (known.sigSuite == SigSuite.sig2 && bundle.sigSuite == SigSuite.sig1) {
+      _invalid('cannot downgrade a sig2 member bundle back to sig1');
     }
     _members = {
       ..._members,

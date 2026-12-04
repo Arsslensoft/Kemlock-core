@@ -12,6 +12,7 @@ import 'package:crypto/crypto.dart' as hash;
 import 'package:cryptography/cryptography.dart' as c;
 
 import '../../bytes.dart';
+import '../../curve448.dart';
 import '../../keccak.dart';
 import '../../ml_dsa.dart';
 import '../algorithms.dart';
@@ -38,13 +39,17 @@ final _hashes = <int, (List<int> Function(List<int>), String)>{
 const hashSha512 = 10;
 
 /// The hashes a composite signature may be made over: RFC 9980 section
-/// 5.2.3 asks for a digest of 256 bits or more.
+/// 5.2.3 asks for a digest of 256 bits or more for ML-DSA-65+Ed25519, and
+/// 512 bits for ML-DSA-87+Ed448.
 const pqSignatureHashes = {8, 9, 10, 12, 14};
+const pq87SignatureHashes = {10, 14};
 
-/// The sizes of a composite ML-DSA-65+Ed25519 key and signature: the
-/// Ed25519 part first, then the ML-DSA-65 part.
+/// The sizes of composite ML-DSA-65+Ed25519 and ML-DSA-87+Ed448 keys and
+/// signatures: the Edwards curve part first, then the ML-DSA part.
 const _compositePublicLength = 32 + MlDsa65.publicKeyLength;
 const _compositeSignatureLength = 64 + MlDsa65.signatureLength;
+const _composite87PublicLength = 57 + MlDsa87.publicKeyLength;
+const _composite87SignatureLength = 114 + MlDsa87.signatureLength;
 
 /// A key packet as it goes into a signature: 0x99 and a 2-byte length for
 /// version 4, 0x9a or 0x9b and a 4-byte length for versions 5 and 6, then
@@ -92,7 +97,7 @@ Future<bool> verifyDigest(PgpSignature signature, KeyPacket signer, List<int> di
   final prefixAt = signature.body.length - signature.material.length - 2 - (signature.salt == null ? 0 : signature.salt!.length + 1);
   if (signature.body[prefixAt] != digest[0] || signature.body[prefixAt + 1] != digest[1]) return false;
   final matches = switch ((signature.publicKeyAlgorithm, signer.algorithm)) {
-    (22, 22) || (27, 27) || (19, 19) || (30, 30) || (1 || 3, 1 || 2 || 3) => true,
+    (22, 22) || (27, 27) || (19, 19) || (30, 30) || (31, 31) || (1 || 3, 1 || 2 || 3) => true,
     _ => false,
   };
   if (!matches) return false;
@@ -149,6 +154,8 @@ Future<bool> verifySignatureMaterial(KeyPacket signer, int hashAlgorithm, List<i
         return ecdsaVerifyDigest(EcPublicHalf(curve, point), digest, r, s);
       case 30:
         return await verifyComposite(signer.publicMaterial, material, digest, hashAlgorithm: hashAlgorithm);
+      case 31:
+        return verifyComposite87(signer.publicMaterial, material, digest, hashAlgorithm: hashAlgorithm);
       default:
         return false;
     }
@@ -174,6 +181,18 @@ Future<bool> verifyComposite(Uint8List public, Uint8List material, List<int> dig
   );
   final mlDsa = MlDsa65.verify(Uint8List.sublistView(public, 32), digest, Uint8List.sublistView(material, 64));
   return ed25519 && mlDsa;
+}
+
+/// Whether [material], a composite ML-DSA-87+Ed448 signature (the 114 bytes
+/// of Ed448, then ML-DSA-87's), signs [digest] under [public], the 2649-byte
+/// composite public key, over [hashAlgorithm] (SHA-512 or SHA3-512, RFC 9980
+/// section 5.2.3). Both parts must verify with empty context.
+bool verifyComposite87(Uint8List public, Uint8List material, List<int> digest, {required int hashAlgorithm}) {
+  if (!pq87SignatureHashes.contains(hashAlgorithm)) return false;
+  if (public.length != _composite87PublicLength || material.length != _composite87SignatureLength) return false;
+  final ed448 = ed448Verify(Uint8List.sublistView(public, 0, 57), digest, Uint8List.sublistView(material, 0, 114));
+  final mlDsa = MlDsa87.verify(Uint8List.sublistView(public, 57), digest, Uint8List.sublistView(material, 114));
+  return ed448 && mlDsa;
 }
 
 /// The Ed25519 public key of an EdDSA (legacy, 0x40-prefixed) or Ed25519
@@ -330,6 +349,14 @@ Future<List<int>> signComposite(Uint8List ed25519Seed, Uint8List mlDsaSecretKey,
   final ed25519 = await algorithm.sign(digest, keyPair: await algorithm.newKeyPairFromSeed(ed25519Seed));
   return [...ed25519.bytes, ...MlDsa65.sign(mlDsaSecretKey, digest, randomness: randomness)];
 }
+
+/// A composite ML-DSA-87+Ed448 signature of [digest] (RFC 9980 section
+/// 5.2.2): the 114-byte Ed448 signature by [ed448Seed], then the 4627-byte
+/// ML-DSA-87 signature by [mlDsaSecretKey], both with empty context.
+Future<List<int>> signComposite87(Uint8List ed448Seed, Uint8List mlDsaSecretKey, List<int> digest, {Uint8List? randomness}) async => [
+  ...ed448Sign(ed448Seed, digest),
+  ...MlDsa87.sign(mlDsaSecretKey, digest, randomness: randomness),
+];
 
 /// One signature subpacket: its length, [type] (with the critical bit when
 /// [critical]), and [data], the length in the shortest form that holds it.

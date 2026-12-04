@@ -41,7 +41,7 @@ void main() {
           expect(key.private, pkcs8);
           expect(key.public, spki);
           expect(publicKeyPem(key), keyFixtureText('openssl/${k.name}.spki.pem'));
-          expect(key.hasSshForm, isFalse);
+          expect(key.hasSshForm, k.kind == KeyKind.signing);
         });
 
         test('writes the ${form.name} form as OpenSSL does, from the seed', () {

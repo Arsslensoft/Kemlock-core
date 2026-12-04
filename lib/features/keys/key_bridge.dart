@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import '../../crypto/background.dart';
 import '../../crypto/bytes.dart';
 import '../../crypto/keys/keys.dart' as crypto;
+import '../../models/contact.dart';
 import '../../models/vault_key.dart';
 
 /// [key] as the vault keeps it, under [id] and [name].
@@ -73,6 +74,8 @@ String algorithmLabel(String algorithm, [int? bits]) => switch (algorithm) {
   'ml-kem-768' => 'ML-KEM-768',
   'ml-kem-1024' => 'ML-KEM-1024',
   'ml-dsa-65' => 'ML-DSA-65',
+  'ml-dsa-87' => 'ML-DSA-87',
+  'mldsa44-ed25519' => 'ML-DSA-44 + Ed25519',
   'pgp' => 'OpenPGP',
   _ => algorithm,
 };
@@ -100,6 +103,8 @@ String pgpAlgorithmLabel(crypto.PgpKey key) {
   return switch (key.algorithm) {
     'ed25519' => 'Ed25519',
     'ed448' => 'Ed448',
+    'mld65' => 'ML-DSA-65 + Ed25519',
+    'mld87' => 'ML-DSA-87 + Ed448',
     'nistp256' => 'NIST P-256',
     'nistp384' => 'NIST P-384',
     'nistp521' => 'NIST P-521',
@@ -316,3 +321,37 @@ List<(String, String)> pgpCannotMessages(crypto.PgpKeyInfo info) => [
   for (final subkey in info.subkeys.where((k) => k.canEncrypt && !k.usable).take(1))
     ('keys.pgp.cannotEncrypt', pgpKeyAlgorithmName(subkey.algorithm)),
 ];
+
+/// The i18n message id of a [crypto.CryptoWarningKind].
+String cryptoWarningMessageId(crypto.CryptoWarningKind kind) => switch (kind) {
+  crypto.CryptoWarningKind.weakRsa => 'keys.warning.weakRsa',
+  crypto.CryptoWarningKind.legacyAlgorithm => 'keys.warning.legacyAlgorithm',
+  crypto.CryptoWarningKind.notPostQuantum => 'keys.warning.notPostQuantum',
+  crypto.CryptoWarningKind.pgpPartialPostQuantum => 'keys.warning.pgpPartialPostQuantum',
+  crypto.CryptoWarningKind.weakCipher => 'keys.warning.weakCipher',
+  crypto.CryptoWarningKind.weakKdf => 'keys.warning.weakKdf',
+  crypto.CryptoWarningKind.weakHash => 'keys.warning.weakHash',
+};
+
+/// Cryptographic warnings for a stored [VaultKey].
+List<crypto.CryptoWarning> keyWarningsOf(VaultKey key, {DateTime? now}) {
+  try {
+    return crypto.warningsForParsedKey(parsedKeyOf(key), now: now);
+  } on FormatException {
+    return const [];
+  }
+}
+
+/// Cryptographic warnings for a stored [Contact]'s OpenPGP public key.
+List<crypto.CryptoWarning> contactWarningsOf(Contact contact, {DateTime? now}) {
+  if (!contact.hasKey) return const [];
+  try {
+    final bytes = unb64(contact.publicKey);
+    final info = crypto.readPgpKeyInfo(bytes);
+    return crypto.warningsForPgpInfo(info, transferableKey: bytes, now: now);
+  } on crypto.KeyFormatException {
+    return const [];
+  } on FormatException {
+    return const [];
+  }
+}

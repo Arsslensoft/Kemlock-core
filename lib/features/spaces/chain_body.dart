@@ -14,15 +14,18 @@ library;
 
 import 'dart:typed_data';
 
+import '../../crypto/account/bundle.dart' show bundleV1Length, bundleV2Length;
 import '../../crypto/account/encoding.dart';
 import '../../crypto/account/kx1.dart' show Kx1;
 import '../../crypto/account/sig1.dart' show Sig1;
+import '../../crypto/account/sig2.dart' show Sig2;
 import 'chain_json.dart';
 import 'chain_kind.dart';
 import 'space_types.dart';
 
-/// The length of a public-key bundle, 3621 bytes.
-const chainBundleLength = 3621;
+/// The length of a `v1` public-key bundle, 3621 bytes (`v2` is 4261 bytes).
+const chainBundleLength = bundleV1Length;
+const chainBundleV2Length = bundleV2Length;
 
 /// The length of a member confirmation statement, 134 bytes.
 const chainStatementLength = 134;
@@ -144,8 +147,8 @@ CreateBody readCreate(Map<String, Object?> body) {
   final f = _Fields(body, required: {'bundle', 'bundleSignature', 'collection', 'member', 'nameHash', 'seals'});
   final first = _Fields(f.map['collection'], required: {'id', 'nameHash'});
   return (
-    bundle: f.bytes('bundle', chainBundleLength),
-    bundleSignature: f.bytes('bundleSignature', Sig1.signatureLength),
+    bundle: f.bundleBytes('bundle'),
+    bundleSignature: f.sigBytes('bundleSignature'),
     collection: first.uuid('id'),
     collectionNameHash: first.bytes('nameHash', 32),
     member: f.uuid('member'),
@@ -170,17 +173,17 @@ InviteBody readInvite(Map<String, Object?> body) {
 ConfirmBody readConfirm(Map<String, Object?> body) {
   final f = _Fields(body, required: {'bundle', 'bundleSignature', 'member', 'statement', 'statementSignature'});
   return (
-    bundle: f.bytes('bundle', chainBundleLength),
-    bundleSignature: f.bytes('bundleSignature', Sig1.signatureLength),
+    bundle: f.bundleBytes('bundle'),
+    bundleSignature: f.sigBytes('bundleSignature'),
     member: f.uuid('member'),
     statement: f.bytes('statement', chainStatementLength),
-    statementSignature: f.bytes('statementSignature', Sig1.signatureLength),
+    statementSignature: f.sigBytes('statementSignature'),
   );
 }
 
 RekeyBody readRekey(Map<String, Object?> body) {
   final f = _Fields(body, required: {'bundle', 'bundleSignature'});
-  return (bundle: f.bytes('bundle', chainBundleLength), bundleSignature: f.bytes('bundleSignature', Sig1.signatureLength));
+  return (bundle: f.bundleBytes('bundle'), bundleSignature: f.sigBytes('bundleSignature'));
 }
 
 RoleBody readRole(Map<String, Object?> body) {
@@ -397,6 +400,22 @@ final class _Fields {
   Uint8List bytes(String name, [int? length]) {
     final decoded = b64urlDecode(string(name));
     return length == null ? decoded : requireLength(decoded, length, name);
+  }
+
+  Uint8List bundleBytes(String name) {
+    final decoded = b64urlDecode(string(name));
+    if (decoded.length != chainBundleLength && decoded.length != chainBundleV2Length) {
+      throw MalformedException('$name is $chainBundleLength or $chainBundleV2Length bytes, not ${decoded.length}');
+    }
+    return decoded;
+  }
+
+  Uint8List sigBytes(String name) {
+    final decoded = b64urlDecode(string(name));
+    if (decoded.length != Sig1.signatureLength && decoded.length != Sig2.signatureLength) {
+      throw MalformedException('$name is ${Sig1.signatureLength} or ${Sig2.signatureLength} bytes, not ${decoded.length}');
+    }
+    return decoded;
   }
 
   /// A list of at least [min] and at most [max] elements: fewer than [min] is malformed, more than [max] too large.

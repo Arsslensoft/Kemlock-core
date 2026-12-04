@@ -49,8 +49,10 @@ import '../../../crypto/account/prf_wrap.dart';
 import '../../../crypto/account/private_keys.dart';
 import '../../../crypto/account/secret_key.dart';
 import '../../../crypto/account/sig1.dart';
+import '../../../crypto/account/sig2.dart';
 import '../../../crypto/bitwarden.dart';
-import '../../../crypto/bytes.dart' show randomBytes;
+import '../../../crypto/bytes.dart' show constantTimeEquals, randomBytes;
+import '../../../crypto/opaque/opaque2_client.dart';
 import '../../../crypto/opaque/opaque_client.dart';
 import '../../../crypto/opaque/opaque_messages.dart';
 import 'km_account.dart';
@@ -185,6 +187,79 @@ class OpaqueKmOpaque implements KmOpaque {
   }
 }
 
+/// The `opaque2` messages as bytes, allowing tests to inject fakes or run [Opaque2Client].
+abstract interface class KmOpaque2 {
+  Future<({Uint8List request, Object state})> start(
+    Uint8List authSecret, {
+    required Uint8List credentialId,
+    required int epoch,
+    required Uint8List serverKx1Public,
+  });
+
+  Future<({Uint8List finalization, Uint8List exportKey})> finish(Object state, Uint8List authSecret, Uint8List response);
+
+  Future<({Uint8List request, Object state})> registerStart(
+    Uint8List authSecret, {
+    required Uint8List credentialId,
+    required int epoch,
+    required Uint8List serverKx1Public,
+  });
+
+  Future<({Uint8List upload, Uint8List exportKey})> registerFinish(Object state, Uint8List authSecret, Uint8List response);
+}
+
+/// [KmOpaque2] over `lib/crypto/opaque/opaque2_client.dart`.
+class Opaque2KmOpaque2 implements KmOpaque2 {
+  const Opaque2KmOpaque2([this._client = const Opaque2Client()]);
+
+  final Opaque2Client _client;
+
+  @override
+  Future<({Uint8List request, Object state})> start(
+    Uint8List authSecret, {
+    required Uint8List credentialId,
+    required int epoch,
+    required Uint8List serverKx1Public,
+  }) async {
+    final res = await _client.loginStart(
+      authSecret: authSecret,
+      credentialId: credentialId,
+      epoch: epoch,
+      serverKx1Public: serverKx1Public,
+    );
+    return (request: res.request, state: res.state);
+  }
+
+  @override
+  Future<({Uint8List finalization, Uint8List exportKey})> finish(Object state, Uint8List authSecret, Uint8List response) async {
+    final res = await _client.loginFinish(state: state as Opaque2LoginState, authSecret: authSecret, response: response);
+    wipe(res.sessionKey);
+    return (finalization: res.clientMac, exportKey: res.exportKey);
+  }
+
+  @override
+  Future<({Uint8List request, Object state})> registerStart(
+    Uint8List authSecret, {
+    required Uint8List credentialId,
+    required int epoch,
+    required Uint8List serverKx1Public,
+  }) async {
+    final res = await _client.registrationStart(
+      authSecret: authSecret,
+      credentialId: credentialId,
+      epoch: epoch,
+      serverKx1Public: serverKx1Public,
+    );
+    return (request: res.request, state: res.state);
+  }
+
+  @override
+  Future<({Uint8List upload, Uint8List exportKey})> registerFinish(Object state, Uint8List authSecret, Uint8List response) async {
+    final res = await _client.registrationFinish(state: state as Opaque2RegistrationState, authSecret: authSecret, response: response);
+    return (upload: res.record, exportKey: res.exportKey);
+  }
+}
+
 /// The fixed bounds the server's Argon2id settings are held to before any work (Amethystora's, in the design):
 /// 2 to 10 passes, 16 to 1,024 MiB and 1 to 16 lanes, over a 16-byte salt.
 void checkArgon2Bounds(Argon2idSettings settings, Uint8List salt) {
@@ -279,12 +354,18 @@ class KmSignIn {
     required this.server,
     required this.device,
     required this.opaque,
+    this.opaque2 = const Opaque2KmOpaque2(),
     this.deviceKey,
     this.opaqueSeen = false,
     this.rememberOpaque,
     this.secretKey,
+    this.secretKeyV2,
     this.minSecretKeyVersion = 0,
     this.rememberSecretKeyVersion,
+    this.minAuthProtocolVersion = 1,
+    this.rememberAuthProtocolVersion,
+    this.pinnedOpaque2ServerKey,
+    this.rememberOpaque2ServerKey,
     this.argon2 = isolateArgon2id,
     this.bitwardenKey = bwMasterKey,
     this.clock = DateTime.now,
@@ -297,6 +378,7 @@ class KmSignIn {
   /// What this device says about itself, with the Vaultwarden device identifier when there is one.
   final KmDeviceInfo device;
   final KmOpaque opaque;
+  final KmOpaque2 opaque2;
 
   /// How the session finds the device key again (`DeviceKeyChoice.reference`).
   final Map<String, Object?>? deviceKey;
@@ -311,12 +393,28 @@ class KmSignIn {
   /// Optional 128-bit client Secret Key (`sk1`) held on this device for 2SKD (`v2`) accounts.
   final KmSecretKey? secretKey;
 
+  /// Optional 256-bit client Secret Key (`sk2`) held on this device for PQ 2SKD (`v3`) accounts.
+  final KmSecretKeyV2? secretKeyV2;
+
   /// Highest `secretKeyVersion` this device has previously verified for `(server, email)`. Any lower version in
   /// `prelogin` is refused with [KmSignInIssue.downgrade] before Argon2id runs.
   final int minSecretKeyVersion;
 
-  /// Called once a `v2` (2SKD) OPAQUE server proof verifies, pinning `minSecretKeyVersion` locally.
+  /// Called once a `v2`/`v3` (2SKD) OPAQUE server proof verifies, pinning `minSecretKeyVersion` locally.
   final Future<void> Function(int version)? rememberSecretKeyVersion;
+
+  /// Highest `authProtocolVersion` (`1` = `opaque1`, `2` = `opaque2`) verified for `(server, email)`.
+  /// Any lower version in `prelogin` is refused with [KmSignInIssue.downgrade] before Argon2id runs.
+  final int minAuthProtocolVersion;
+
+  /// Called once an `opaque2` server proof verifies, pinning `minAuthProtocolVersion` locally.
+  final Future<void> Function(int version)? rememberAuthProtocolVersion;
+
+  /// Locally pinned 2,624-byte `sig2` server identity public key for `opaque2`, if previously seen.
+  final Uint8List? pinnedOpaque2ServerKey;
+
+  /// Called once `serverKx1Sig` and `opaque2` login succeed, pinning the server's `sig2` identity key.
+  final Future<void> Function(Uint8List identityKey)? rememberOpaque2ServerKey;
 
   final Argon2idRunner argon2;
 
@@ -332,8 +430,10 @@ class KmSignIn {
   Uint8List? _authSecret;
   Uint8List? _activeSecretKeyBytes;
   int _secretKeyVersion = 0;
+  int _authProtocolVersion = 1;
   int? _rekeyOpaqueEpoch;
   Uint8List? _exportKey;
+  Uint8List? _configOpaque2IdentityKey;
   _Enrolment? _enrolment;
   Set<String>? _features;
   String? _domain;
@@ -357,6 +457,7 @@ class KmSignIn {
     final config = await api.config(server);
     _features = config.features.toSet();
     _domain = config.domain;
+    _configOpaque2IdentityKey = config.opaque2IdentityKey;
     return auth.methods(server, email);
   }
 
@@ -377,33 +478,89 @@ class KmSignIn {
   /// account enrolled in OPAQUE; otherwise it refuses ([KmSignInIssue.downgrade]: a wrong password, or a server
   /// that isn't the one set up, and the phone can't tell which), before the Bitwarden cost is read or anything
   /// derived from the password is made.
-  Future<KmSignInStep> password(String email, String password, {KmSecretKey? secretKey}) async {
+  Future<KmSignInStep> password(String email, String password, {KmSecretKey? secretKey, KmSecretKeyV2? secretKeyV2}) async {
     _email = email.trim();
     _password = password;
     final prelogin = await auth.prelogin(server, _email!);
+    if (prelogin.authProtocolVersion < minAuthProtocolVersion) {
+      throw const KmSignInError(KmSignInIssue.downgrade, detail: 'server downgraded authProtocolVersion');
+    }
+    if (prelogin.authProtocolVersion < 1 || prelogin.authProtocolVersion > 2) {
+      throw KmSignInError(KmSignInIssue.unsupported, detail: 'unknown authProtocolVersion ${prelogin.authProtocolVersion}');
+    }
     if (prelogin.secretKeyVersion < minSecretKeyVersion) {
       throw const KmSignInError(KmSignInIssue.downgrade, detail: 'server downgraded secretKeyVersion');
     }
-    if (prelogin.secretKeyVersion > 1) {
+    if (prelogin.secretKeyVersion > 2) {
       throw KmSignInError(KmSignInIssue.unsupported, detail: 'unknown secretKeyVersion ${prelogin.secretKeyVersion}');
     }
+
+    Uint8List? verifiedIdentityKey;
+    if (prelogin.authProtocolVersion == 2) {
+      final serverKx1Pk = prelogin.serverKx1Public;
+      final serverKx1Sig = prelogin.serverKx1Sig;
+      if (serverKx1Pk == null ||
+          serverKx1Sig == null ||
+          serverKx1Pk.length != Kx1.publicKeyLength ||
+          serverKx1Sig.length != Sig2.signatureLength) {
+        throw const KmSignInError(KmSignInIssue.downgrade, detail: 'missing or malformed opaque2 server key in prelogin');
+      }
+      if (pinnedOpaque2ServerKey == null && _configOpaque2IdentityKey == null) {
+        final cfg = await api.config(server);
+        _configOpaque2IdentityKey = cfg.opaque2IdentityKey;
+      }
+      final pinned = pinnedOpaque2ServerKey;
+      final advertised = _configOpaque2IdentityKey;
+      if (pinned != null && advertised != null && !constantTimeEquals(pinned, advertised)) {
+        throw const KmSignInError(KmSignInIssue.downgrade, detail: 'opaque2 server identity key changed');
+      }
+      final idKey = pinned ?? advertised;
+      if (idKey == null || idKey.length != Sig2.publicKeyLength) {
+        throw const KmSignInError(KmSignInIssue.downgrade, detail: 'missing opaque2 server sig2 identity key');
+      }
+      final sigOk = await verifyOpaque2ServerKey(
+        epoch: prelogin.opaqueEpoch,
+        serverKx1Public: serverKx1Pk,
+        signature: serverKx1Sig,
+        identityPublicKey: idKey,
+      );
+      if (!sigOk) {
+        throw const KmSignInError(KmSignInIssue.downgrade, detail: 'opaque2 serverKx1Sig verification failed');
+      }
+      verifiedIdentityKey = idKey;
+    }
+
     final settings = prelogin.settings;
     final salt = prelogin.salt;
     if (settings != null && salt != null) {
       checkArgon2Bounds(settings, salt);
-      final chosenSk = secretKey ?? this.secretKey;
-      if (prelogin.secretKeyVersion >= 1 && chosenSk == null) {
+      final chosenSk1 = secretKey ?? this.secretKey;
+      final chosenSk2 = secretKeyV2 ?? this.secretKeyV2;
+      if (prelogin.secretKeyVersion == 1 && chosenSk1 == null) {
+        throw const KmSignInError(KmSignInIssue.secretKeyRequired);
+      }
+      if (prelogin.secretKeyVersion == 2 && chosenSk2 == null) {
         throw const KmSignInError(KmSignInIssue.secretKeyRequired);
       }
       final masterKey = await deriveMasterKey(password, salt, settings: settings, runner: argon2);
       if (_masterKey != null) wipe(_masterKey!);
       _masterKey = masterKey;
       _secretKeyVersion = prelogin.secretKeyVersion;
+      _authProtocolVersion = prelogin.authProtocolVersion;
       if (_activeSecretKeyBytes != null) wipe(_activeSecretKeyBytes!);
-      _activeSecretKeyBytes = prelogin.secretKeyVersion >= 1 ? Uint8List.fromList(chosenSk!.bytes) : null;
+      _activeSecretKeyBytes = switch (prelogin.secretKeyVersion) {
+        1 => Uint8List.fromList(chosenSk1!.bytes),
+        2 => Uint8List.fromList(chosenSk2!.bytes),
+        _ => null,
+      };
 
       final Uint8List opaqueSecret;
-      if (prelogin.secretKeyVersion >= 1) {
+      if (prelogin.secretKeyVersion == 2) {
+        final derived = derive2skdAuthSecretV3(passwordKey: masterKey, secretKey: _activeSecretKeyBytes!, salt: salt);
+        if (_authSecret != null) wipe(_authSecret!);
+        _authSecret = derived;
+        opaqueSecret = derived;
+      } else if (prelogin.secretKeyVersion == 1) {
         final derived = derive2skdAuthSecret(passwordKey: masterKey, secretKey: _activeSecretKeyBytes!, salt: salt);
         if (_authSecret != null) wipe(_authSecret!);
         _authSecret = derived;
@@ -412,18 +569,28 @@ class KmSignIn {
         opaqueSecret = masterKey;
       }
       try {
-        final step = await _opaqueWith(opaqueSecret);
+        final step = prelogin.authProtocolVersion == 2
+            ? await _opaque2With(
+                opaqueSecret,
+                epoch: prelogin.opaqueEpoch,
+                serverKx1Public: prelogin.serverKx1Public!,
+                verifiedIdentityKey: verifiedIdentityKey!,
+              )
+            : await _opaqueWith(opaqueSecret);
         if (prelogin.secretKeyVersion >= 1) {
           await rememberSecretKeyVersion?.call(prelogin.secretKeyVersion);
         }
         return step;
       } on _NoOpaqueRecord {
-        if (prelogin.secretKeyVersion >= 1) {
-          // A 2SKD account never falls back to Bitwarden-hash enrolment
+        if (prelogin.secretKeyVersion >= 1 || prelogin.authProtocolVersion >= 2) {
+          // A 2SKD or opaque2 account never falls back to Bitwarden-hash enrolment
           throw const KmSignInError(KmSignInIssue.wrongPassword);
         }
         // Fall through to the Bitwarden route, if this phone may
       }
+    }
+    if (prelogin.authProtocolVersion >= 2) {
+      throw const KmSignInError(KmSignInIssue.wrongPassword);
     }
     return _bitwardenEnrol();
   }
@@ -454,6 +621,45 @@ class KmSignIn {
     final KmSignInAnswer answer;
     try {
       answer = await auth.opaqueFinish(server, email, first.loginState, finished.finalization, device);
+    } on KmError catch (e) {
+      if (e.problem == KmProblem.auth) throw const KmSignInError(KmSignInIssue.wrongPassword);
+      rethrow;
+    }
+    return _afterAnswer(answer);
+  }
+
+  /// `opaque2` 3-KEM AKE + tunneled OPRF login (`/kem/v2/auth/login/{start,finish}`).
+  Future<KmSignInStep> _opaque2With(
+    Uint8List authSecret, {
+    required int epoch,
+    required Uint8List serverKx1Public,
+    required Uint8List verifiedIdentityKey,
+  }) async {
+    final email = _email!;
+    final credId = opaque2CredentialId(email);
+    final started = await opaque2.start(authSecret, credentialId: credId, epoch: epoch, serverKx1Public: serverKx1Public);
+    final ({Uint8List finalization, Uint8List exportKey}) finished;
+    final ({String loginState, Uint8List response}) first;
+    try {
+      first = await auth.opaque2LoginStart(server, email, started.request);
+      try {
+        finished = await opaque2.finish(started.state, authSecret, first.response);
+      } on OpaqueException catch (e) {
+        if (e.failure == OpaqueFailure.authentication) throw const _NoOpaqueRecord();
+        throw KmSignInError(KmSignInIssue.unsupported, detail: e.message);
+      }
+    } finally {
+      _disposeOpaqueState(started.state);
+    }
+    if (_exportKey != null) wipe(_exportKey!);
+    _exportKey = finished.exportKey;
+    await _markOpaque();
+    await rememberAuthProtocolVersion?.call(2);
+    await rememberOpaque2ServerKey?.call(verifiedIdentityKey);
+    _route = _Route.opaque;
+    final KmSignInAnswer answer;
+    try {
+      answer = await auth.opaque2LoginFinish(server, email, first.loginState, finished.finalization, device);
     } on KmError catch (e) {
       if (e.problem == KmProblem.auth) throw const KmSignInError(KmSignInIssue.wrongPassword);
       rethrow;
@@ -709,7 +915,16 @@ class KmSignIn {
     if (wrapped == null) throw const KmSignInError(KmSignInIssue.unreadable, detail: 'no wrapped root key');
     final Uint8List root;
     try {
-      if (_secretKeyVersion >= 1) {
+      if (_secretKeyVersion == 2) {
+        root = await unwrapRootWithPasswordV3(
+          passwordKey: _masterKey!,
+          secretKey: _activeSecretKeyBytes!,
+          exportKey: _exportKey!,
+          accountId: uuidBytes(session.userId),
+          keyVersion: material.keyVersion,
+          wrapped: wrapped,
+        );
+      } else if (_secretKeyVersion == 1) {
         root = await unwrapRootWithPasswordV2(
           passwordKey: _masterKey!,
           secretKey: _activeSecretKeyBytes!,
@@ -733,7 +948,7 @@ class KmSignIn {
       throw KmSignInError(KmSignInIssue.unreadable, detail: e.message);
     }
     try {
-      if (_rekeyOpaqueEpoch != null && _has('opaque-epochs')) {
+      if (_rekeyOpaqueEpoch != null && _authProtocolVersion == 1 && _has('opaque-epochs')) {
         await _rekeyEpochIfNeeded(session, root, material.keyVersion);
       }
       return await _open(session.userId, root, material, opaqueEnrolled: true);
@@ -1000,6 +1215,7 @@ class KmSignIn {
     _authSecret = null;
     _activeSecretKeyBytes = null;
     _secretKeyVersion = 0;
+    _authProtocolVersion = 1;
     _rekeyOpaqueEpoch = null;
     _exportKey = null;
     _password = null;
@@ -1017,6 +1233,10 @@ void _disposeOpaqueState(Object state) {
   if (state is OpaqueLoginState) {
     state.dispose();
   } else if (state is OpaqueRegistrationState) {
+    state.dispose();
+  } else if (state is Opaque2LoginState) {
+    state.dispose();
+  } else if (state is Opaque2RegistrationState) {
     state.dispose();
   }
 }

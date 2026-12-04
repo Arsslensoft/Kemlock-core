@@ -130,6 +130,17 @@ void main() {
       expect(readTransferableKey(trimmed).info.version, 6);
     });
 
+    test('RFC 9980 ML-DSA-65+Ed25519 and ML-DSA-87+Ed448 public keys are accepted, while SLH-DSA is refused', () async {
+      for (final (path, alg) in [('rfc9980/a3-public.asc', 'mld65'), ('rfc9980/a4-public.asc', 'mld87')]) {
+        final keys = await readPublicKeys(keyFixtureText(path));
+        expect(keys.single.info.primary.algorithm, alg);
+      }
+      await expectLater(
+        readPublicKeys(keyFixtureText('rfc9980/a5-public.asc')),
+        throwsKeyProblem(KeyProblem.unsupportedKeyType, 'SLH-DSA-SHAKE-128s'),
+      );
+    });
+
     test('a secret key is never trimmed into a public one', () async {
       await expectLater(trimPublicKey(_armored('gnupg/ed25519.secret.asc')), throwsKeyProblem(KeyProblem.privateKeyGiven));
     });

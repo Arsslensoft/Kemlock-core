@@ -15,6 +15,7 @@ import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/kem1.dart';
 import '../../../crypto/account/manifest.dart';
 import '../../../crypto/account/session.dart';
+import '../../../crypto/account/sig2.dart';
 import 'km_dedup.dart' show KmDedupKeys;
 
 /// A sealed item as it goes on the wire: the ciphertext and the wrapped item key.
@@ -129,8 +130,10 @@ class AccountItemCrypto implements KmItemCrypto, KmDedupKeys {
   }
 
   @override
-  Future<KmSignedManifest> signManifest(Manifest manifest) async =>
-      KmSignedManifest(manifest.bytes, await signManifestBytes(manifest, session.sig1PrivateKey));
+  Future<KmSignedManifest> signManifest(Manifest manifest) async => KmSignedManifest(
+    manifest.bytes,
+    await signManifestBytes(manifest, session.sig1PrivateKey, suite: SigSuite.fromPublicKeyLength(sig1PublicKey.length)),
+  );
 
   @override
   Future<Manifest> verifyManifest(Uint8List bytes, Uint8List signature) async {
@@ -141,7 +144,8 @@ class AccountItemCrypto implements KmItemCrypto, KmDedupKeys {
 }
 
 /// `signManifest` of `add-account-crypto`, named apart from [KmItemCrypto.signManifest].
-Future<Uint8List> signManifestBytes(Manifest manifest, Uint8List sig1PrivateKey) => signManifest(manifest, sig1PrivateKey);
+Future<Uint8List> signManifestBytes(Manifest manifest, Uint8List sig1PrivateKey, {SigSuite suite = SigSuite.sig1}) =>
+    signManifest(manifest, sig1PrivateKey, suite: suite);
 
 /// `verifyManifest` of `add-account-crypto`, named apart from [KmItemCrypto.verifyManifest].
 Future<Manifest> verifyManifestBytes(List<int> bytes, Uint8List signature, Uint8List publicKey) =>

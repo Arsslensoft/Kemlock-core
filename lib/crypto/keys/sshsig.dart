@@ -15,11 +15,14 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as hash;
 import 'package:cryptography/cryptography.dart' as c;
 
+import '../ml_dsa.dart';
 import 'algorithms.dart';
 import 'der.dart';
 import 'key_error.dart';
 import 'openssh.dart';
 import 'pem.dart';
+
+export 'key_warnings.dart' show CryptoWarning, CryptoWarningKind, CryptoWarningSeverity, warningsForSshSignature;
 
 const sshsigPemLabel = 'SSH SIGNATURE';
 
@@ -200,6 +203,15 @@ PublicHalf? _readPublicKey(String type, Uint8List blob) {
       final key = r.string();
       check(key.length == 32, 'SSHSIG: Ed25519 key length');
       half = RawPublicHalf(KeyAlgorithm.ed25519, Uint8List.fromList(key));
+    case 'ssh-mldsa44-ed25519':
+      final key = r.string();
+      check(key.length == Mldsa44Ed25519Material.publicKeyLength, 'SSHSIG: MLDSA44-Ed25519 key length');
+      half = RawPublicHalf(KeyAlgorithm.mldsa44Ed25519, Uint8List.fromList(key));
+    case 'ssh-mldsa-65' || 'ssh-mldsa-87':
+      final pq = type == 'ssh-mldsa-65' ? PqParameters.mlDsa65 : PqParameters.mlDsa87;
+      final key = r.string();
+      check(key.length == pq.publicKeyLength, 'SSHSIG: ML-DSA key length');
+      half = RawPublicHalf(pq.algorithm, Uint8List.fromList(key));
     case 'ssh-rsa':
       final e = r.mpint();
       final n = r.mpint();
@@ -269,12 +281,29 @@ Future<SshsigResult> sshsigVerify(SshSignature signature, String namespace, List
   final bool good;
   try {
     switch (key) {
-      case RawPublicHalf(:final bytes):
+      case RawPublicHalf(algorithm: KeyAlgorithm.ed25519, :final bytes):
         if (signature.algorithm != 'ssh-ed25519' || signature.signature.length != 64) return const SshsigResult(SshsigVerdict.bad);
         good = await c.Ed25519().verify(
           data,
           signature: c.Signature(signature.signature, publicKey: c.SimplePublicKey(bytes, type: c.KeyPairType.ed25519)),
         );
+      case RawPublicHalf(algorithm: KeyAlgorithm.mldsa44Ed25519, :final bytes):
+        if (signature.algorithm != 'ssh-mldsa44-ed25519' || signature.signature.length != Mldsa44Ed25519Material.signatureLength) {
+          return const SshsigResult(SshsigVerdict.bad);
+        }
+        good = await mldsa44Ed25519Verify(bytes, data, signature.signature);
+      case RawPublicHalf(algorithm: KeyAlgorithm.mlDsa65, :final bytes):
+        if (signature.algorithm != 'ssh-mldsa-65' || signature.signature.length != MlDsa65.signatureLength) {
+          return const SshsigResult(SshsigVerdict.bad);
+        }
+        good = MlDsa65.verify(bytes, data, signature.signature);
+      case RawPublicHalf(algorithm: KeyAlgorithm.mlDsa87, :final bytes):
+        if (signature.algorithm != 'ssh-mldsa-87' || signature.signature.length != MlDsa87.signatureLength) {
+          return const SshsigResult(SshsigVerdict.bad);
+        }
+        good = MlDsa87.verify(bytes, data, signature.signature);
+      case RawPublicHalf():
+        return SshsigResult(SshsigVerdict.unsupported, signature.keyType);
       case RsaPublicHalf(:final n):
         if (signature.algorithm == 'ssh-rsa') return const SshsigResult(SshsigVerdict.weak);
         final rsaHash = switch (signature.algorithm) {
@@ -327,6 +356,15 @@ Future<String> sshsigSign(KeyMaterial material, String namespace, List<int> mess
       final ed25519 = c.Ed25519();
       algorithm = 'ssh-ed25519';
       signature = (await ed25519.sign(data, keyPair: await ed25519.newKeyPairFromSeed(seed))).bytes;
+    case Mldsa44Ed25519Material():
+      algorithm = 'ssh-mldsa44-ed25519';
+      signature = await mldsa44Ed25519Sign(material, data);
+    case PqMaterial(parameters: PqParameters.mlDsa65, :final expanded):
+      algorithm = 'ssh-mldsa-65';
+      signature = MlDsa65.sign(expanded, data);
+    case PqMaterial(parameters: PqParameters.mlDsa87, :final expanded):
+      algorithm = 'ssh-mldsa-87';
+      signature = MlDsa87.sign(expanded, data);
     case RsaMaterial():
       algorithm = 'rsa-sha2-512';
       final s = rsaSignPkcs1(material, oidSha512, hash.sha512.convert(data).bytes);

@@ -31,6 +31,7 @@ import 'openpgp/stream.dart';
 import 'openpgp/stream_files.dart';
 import 'openpgp/usable_keys.dart';
 
+export 'key_warnings.dart' show CryptoWarning, CryptoWarningKind, CryptoWarningSeverity, warningsForPgpDecrypted, warningsForPgpSignature;
 export 'openpgp/data_signature.dart' show SignatureResult, SignatureVerdict;
 export 'openpgp/key_info.dart' show PgpKey, PgpKeyInfo;
 export 'openpgp/message.dart' show EncryptedForm, MessageRandom;

@@ -131,7 +131,7 @@ class PgpCertificate {
   String? get unsupportedKind {
     final packet = primary.packet;
     final checkable = switch (packet.algorithm) {
-      1 || 2 || 3 || 27 || 30 => true,
+      1 || 2 || 3 || 27 || 30 || 31 => true,
       22 => packet.name == 'ed25519',
       19 => packet.name == 'nistp256' || packet.name == 'nistp384',
       _ => false,
@@ -185,7 +185,7 @@ class PgpCertificate {
         } on PgpException catch (e) {
           throw PgpException(e.problem, detail: e.detail, fingerprint: fingerprintHex);
         }
-      case 25 || 35:
+      case 25 || 35 || 36:
         break;
       case 8 when KyberCurve.ofKey(packet.name) != null:
         break;
@@ -212,7 +212,7 @@ class PgpCertificate {
         if ((packet.bits ?? 0) < minRsaBitsToWrite) throw _unusable(PgpKeyTrouble.weak);
       case 22 when packet.name == 'ed25519':
         break;
-      case 27 || 30:
+      case 27 || 30 || 31:
         break;
       case 19 when packet.name == 'nistp256' || packet.name == 'nistp384':
         // Only a key on a card signs so: Kemlock keeps no NIST secret

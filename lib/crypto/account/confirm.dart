@@ -24,6 +24,7 @@ import '../bytes.dart';
 import 'bundle.dart';
 import 'encoding.dart';
 import 'sig1.dart';
+import 'sig2.dart';
 
 const _confirmLabel = 'kemlock/v1/confirm';
 
@@ -87,16 +88,15 @@ final class ConfirmStatement {
       fingerprintsMatch(fingerprint, bundle.fingerprint);
 }
 
-/// The confirmer's signature of [statement] with their `sig1` private key, under the context "confirm".
-Future<Uint8List> signConfirmation(ConfirmStatement statement, Uint8List confirmerSig1PrivateKey) =>
-    Sig1.sign(confirmerSig1PrivateKey, statement.bytes, context: SignContext.confirm);
+/// The confirmer's signature of [statement] with their `sig1`/`sig2` private key, under the context "confirm".
+Future<Uint8List> signConfirmation(ConfirmStatement statement, Uint8List confirmerSig1PrivateKey, {SigSuite suite = SigSuite.sig1}) =>
+    DualSig.sign(confirmerSig1PrivateKey, statement.bytes, context: SignContext.confirm, suite: suite);
 
-/// Reads [statementBytes] and returns the statement only when [signature] is a valid `sig1` signature of it
-/// by [confirmerPublicKey] under the context "confirm". A statement that is malformed is a
-/// [MalformedException]; one whose signature does not verify is a [CorruptedException].
+/// Reads [statementBytes] and returns the statement only when [signature] is a valid signature of it
+/// by [confirmerPublicKey] under the context "confirm" (strictly matching [confirmerPublicKey]'s suite).
 Future<ConfirmStatement> verifyConfirmation(List<int> statementBytes, Uint8List signature, Uint8List confirmerPublicKey) async {
   final statement = ConfirmStatement.parse(statementBytes);
-  if (!await Sig1.verify(confirmerPublicKey, statementBytes, signature, context: SignContext.confirm)) {
+  if (!await DualSig.verify(confirmerPublicKey, statementBytes, signature, context: SignContext.confirm)) {
     throw const CorruptedException('the confirmation signature does not verify');
   }
   return statement;

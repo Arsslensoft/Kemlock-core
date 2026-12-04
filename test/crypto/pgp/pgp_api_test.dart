@@ -215,7 +215,8 @@ void main() {
       expect((await pgpKeyTrouble(expiry('revoked'), fixtureNow))!.reason, PgpKeyTrouble.revoked);
       // A version 6 key is written to since add-post-quantum-pgp; one of an algorithm Kemlock does not use is named
       expect(await pgpKeyTrouble(Keys.v6Public, fixtureNow), isNull);
-      expect((await pgpKeyTrouble(binaryKey('keys/rfc9980/a4-public.asc'), fixtureNow))!.detail, 'mld87');
+      expect(await pgpKeyTrouble(binaryKey('keys/rfc9980/a4-public.asc'), fixtureNow), isNull);
+      expect((await pgpKeyTrouble(binaryKey('keys/rfc9980/a5-public.asc'), fixtureNow))!.detail, 'SLH-DSA-SHAKE-128s');
       // To sign, a public key has no secret
       expect((await pgpKeyTrouble(Keys.edPublic, fixtureNow, toSign: true))!.problem, PgpProblem.noSecretHere);
       expect(await pgpKeyTrouble(Keys.ed, fixtureNow, toSign: true), isNull);

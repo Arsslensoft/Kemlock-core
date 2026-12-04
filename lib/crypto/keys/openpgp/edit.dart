@@ -95,7 +95,7 @@ PgpEditRefusal? editRefusal(Uint8List key) {
 /// Whether this app makes signatures with [key]: RSA, EdDSA or Ed25519,
 /// and RFC 9980's ML-DSA-65+Ed25519.
 bool _signs(KeyPacket key) => switch (key.algorithm) {
-  1 || 3 || 27 || 30 => true,
+  1 || 3 || 27 || 30 || 31 => true,
   22 => key.name == 'ed25519',
   _ => false,
 };
@@ -174,6 +174,8 @@ Future<List<int>> signDigest(KeyPacket key, PgpSecret secret, List<int> digest) 
       return signEdDsa(seed, digest);
     case MlDsaEd25519Secret(:final ed25519Seed, :final mlDsaSecretKey):
       return signComposite(ed25519Seed, mlDsaSecretKey, digest);
+    case MlDsaEd448Secret(:final ed448Seed, :final mlDsaSecretKey):
+      return signComposite87(ed448Seed, mlDsaSecretKey, digest);
     case X25519Secret():
       throw PgpException(PgpProblem.unsupported, detail: key.name);
     // A key on an OpenPGP card (openspec: add-openpgp-card) signs no change

@@ -19,6 +19,7 @@ import 'dart:typed_data';
 import '../aes_gcm.dart';
 import '../bytes.dart';
 import '../hkdf.dart';
+import '../opaque/hkdf_sha512.dart';
 import 'encoding.dart';
 import 'keys.dart';
 import 'secret_key.dart';
@@ -166,4 +167,83 @@ Uint8List _passwordWrapKeyV2(Uint8List passwordKey, Uint8List secretKey, Uint8Li
 Uint8List _rootWrapAadV2(List<int> accountId, int keyVersion) {
   requireLength(accountId, 16, 'an account id');
   return concatBytes([label('kemlock/v2/root-wrap'), accountId, u32be(keyVersion)]);
+}
+
+// ─── v3 (Post-Quantum 2SKD: Master Password + 256-bit `sk2` Secret Key, HKDF-SHA512) ──
+
+/// Derives the 32-byte `opaque2` authentication secret for `v3` (`sk2`) accounts:
+/// `HKDF-SHA512(ikm = passwordKey(32) || secretKey(32), salt = salt, info = "kemlock/v3/2skd-auth", L = 32)`.
+Uint8List derive2skdAuthSecretV3({required Uint8List passwordKey, required Uint8List secretKey, required List<int> salt}) {
+  requireLength(passwordKey, _masterKeyLength, 'the password key');
+  requireLength(secretKey, secretKeyV2Length, 'the v2 client Secret Key');
+  if (salt.length < _minSaltLength || salt.length > _maxSaltLength) {
+    throw MalformedException('a 2SKD salt is $_minSaltLength..$_maxSaltLength bytes, not ${salt.length}');
+  }
+  final ikm = concatBytes([passwordKey, secretKey]);
+  final prk = hkdfExtractSha512(salt, ikm);
+  try {
+    return hkdfExpandSha512(prk, label('kemlock/v3/2skd-auth'), 32);
+  } finally {
+    wipe(ikm);
+    wipe(prk);
+  }
+}
+
+/// Wraps [rootKey] under [passwordKey], 32-byte [secretKey] (`sk2`), and `opaque2` [exportKey] (`v3`, 92 bytes).
+Future<Uint8List> wrapRootWithPasswordV3({
+  required Uint8List passwordKey,
+  required Uint8List secretKey,
+  required Uint8List exportKey,
+  required List<int> accountId,
+  required int keyVersion,
+  required List<int> rootKey,
+  Uint8List? nonce,
+}) async {
+  requireLength(rootKey, rootKeyLength, 'the root key');
+  final wrapKey = _passwordWrapKeyV3(passwordKey, secretKey, exportKey);
+  try {
+    final sealed = await aesGcmEncrypt(wrapKey, rootKey, nonce: nonce, aad: _rootWrapAadV3(accountId, keyVersion));
+    return concatBytes([sealed.nonce, sealed.ct]);
+  } finally {
+    wipe(wrapKey);
+  }
+}
+
+/// Unwraps a `v3` (`sk2` 2SKD) wrapped root key.
+Future<Uint8List> unwrapRootWithPasswordV3({
+  required Uint8List passwordKey,
+  required Uint8List secretKey,
+  required Uint8List exportKey,
+  required List<int> accountId,
+  required int keyVersion,
+  required List<int> wrapped,
+}) async {
+  requireLength(wrapped, wrappedRootLength, 'a wrapped root key');
+  final wrapKey = _passwordWrapKeyV3(passwordKey, secretKey, exportKey);
+  try {
+    return await aesGcmDecrypt(wrapKey, wrapped.sublist(0, 12), wrapped.sublist(12), aad: _rootWrapAadV3(accountId, keyVersion));
+  } on AesGcmAuthError {
+    throw const CorruptedException();
+  } finally {
+    wipe(wrapKey);
+  }
+}
+
+Uint8List _passwordWrapKeyV3(Uint8List passwordKey, Uint8List secretKey, Uint8List exportKey) {
+  requireLength(passwordKey, _masterKeyLength, 'the password key');
+  requireLength(secretKey, secretKeyV2Length, 'the v2 client Secret Key');
+  requireLength(exportKey, _exportKeyLength, 'the export key');
+  final ikm = concatBytes([passwordKey, secretKey, exportKey]);
+  final prk = hkdfExtractSha512(const [], ikm);
+  try {
+    return hkdfExpandSha512(prk, label('kemlock/v3/password-wrap'), 32);
+  } finally {
+    wipe(ikm);
+    wipe(prk);
+  }
+}
+
+Uint8List _rootWrapAadV3(List<int> accountId, int keyVersion) {
+  requireLength(accountId, 16, 'an account id');
+  return concatBytes([label('kemlock/v3/root-wrap'), accountId, u32be(keyVersion)]);
 }

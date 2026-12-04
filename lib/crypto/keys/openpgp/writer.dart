@@ -30,6 +30,7 @@ import 'package:crypto/crypto.dart' as hash;
 import 'package:pointycastle/export.dart' as pc;
 
 import '../../bytes.dart';
+import '../../curve448.dart';
 import '../../ml_dsa.dart';
 import '../../ml_kem.dart';
 import '../algorithms.dart';
@@ -51,10 +52,15 @@ enum PgpKeyType {
   /// RSA 4096 for the primary key and the subkey.
   rsa4096,
 
-  /// RFC 9980's: a version 6 ML-DSA-65+Ed25519 primary key with an
-  /// ML-KEM-768+X25519 subkey. Read by Sequoia and the other programs that
-  /// follow RFC 9980.
+  /// RFC 9980's Category 3 post-quantum key: a version 6 ML-DSA-65+Ed25519
+  /// primary key with an ML-KEM-768+X25519 subkey. Read by Sequoia and the
+  /// other programs that follow RFC 9980.
   pqStandard,
+
+  /// RFC 9980's Category 5 post-quantum key: a version 6 ML-DSA-87+Ed448
+  /// primary key with an ML-KEM-1024+X448 subkey, the strongest standardized
+  /// OpenPGP post-quantum suite.
+  pqCat5,
 
   /// LibrePGP's, as GnuPG 2.5 reads it: the Ed25519 primary key with a
   /// version 5 Kyber-768 with X25519 subkey. Its signatures stay Ed25519.
@@ -85,6 +91,7 @@ Future<Uint8List> generatePgpKey({
   final time = ((created ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000);
   if (expirySeconds != null && expirySeconds <= 0) throw ArgumentError.value(expirySeconds, 'expirySeconds', 'must be positive');
   if (type == PgpKeyType.pqStandard) return _generateStandard(userId, time, expirySeconds, bytes);
+  if (type == PgpKeyType.pqCat5) return _generateCat5(userId, time, expirySeconds, bytes);
   final header = [
     4,
     ...[time >>> 24, time >>> 16, time >>> 8, time].map((b) => b & 0xff),
@@ -138,7 +145,7 @@ Future<Uint8List> generatePgpKey({
       subPublic = [...header, 1, ...mpi(sub.n), ...mpi(sub.e)];
       subSecret = _rsaSecret(sub);
       sign = (digest) async => signRsa(primary, digest);
-    case PgpKeyType.pqStandard:
+    case PgpKeyType.pqStandard || PgpKeyType.pqCat5:
       throw StateError('made above');
   }
 
@@ -271,6 +278,75 @@ Future<Uint8List> _generateStandard(String userId, int time, int? expirySeconds,
   ]);
 }
 
+/// RFC 9980's Category 5 standard key: version 6 ML-DSA-87+Ed448 primary key
+/// (algorithm 31) and ML-KEM-1024+X448 encryption subkey (algorithm 36),
+/// signed over SHA-512 with 32-byte salts.
+Future<Uint8List> _generateCat5(String userId, int time, int? expirySeconds, Uint8List Function(int length) bytes) async {
+  final created = _be32(time);
+  List<int> keyBody(int algorithm, List<int> material) => [6, ...created, algorithm, ..._be32(material.length), ...material];
+
+  final ed448Seed = bytes(57);
+  final mlDsaSeed = bytes(MlDsa87.seedLength);
+  final edPub = ed448Public(ed448Seed);
+  final mlDsa = MlDsa87.keygen(mlDsaSeed);
+  final primaryPublic = keyBody(31, [...edPub, ...mlDsa.publicKey]);
+
+  final x448Secret = bytes(56);
+  final mlKemSeed = bytes(64);
+  final xPub = x448Public(x448Secret);
+  final mlKem = MlKem1024.keygen(mlKemSeed);
+  final subPublic = keyBody(36, [...xPub, ...mlKem.publicKey]);
+
+  final primaryKey = parseKeyPacket(readPackets(writePacket(PgpTag.publicKey, primaryPublic)).single);
+  final subKey = parseKeyPacket(readPackets(writePacket(PgpTag.publicSubkey, subPublic)).single);
+  final uid = utf8.encode(userId);
+  final timeSubpacket = subpacket(2, created);
+  final issuer = subpacket(33, [6, ...primaryKey.fingerprint]);
+  final expiry = expirySeconds == null ? const <int>[] : subpacket(9, _be32(expirySeconds));
+  Future<List<int>> sign(List<int> digest) => signComposite87(ed448Seed, mlDsa.secretKey, digest);
+  Future<Uint8List> signature(int type, List<int> data, List<int> hashed) =>
+      makeSignature(type: type, signer: primaryKey, data: data, hashed: hashed, sign: sign, salt: bytes(32));
+
+  final direct = await signature(0x1f, hashedKey(primaryKey), [
+    ...timeSubpacket,
+    ...issuer,
+    ...subpacket(27, [PgpKeyFlag.certify | PgpKeyFlag.sign]),
+    ...expiry,
+    ...subpacket(30, [0x01 | 0x08]), // features: SEIPD versions 1 and 2
+    ...subpacket(11, [9, 7]), // AES-256, AES-128
+    ...subpacket(39, [9, 2]), // AEAD: AES-256 with OCB
+    ...subpacket(21, [10, 14]), // SHA-512, SHA3-512 (512-bit digests for ML-DSA-87+Ed448)
+  ]);
+  final certification = await signature(
+    0x13,
+    [...hashedKey(primaryKey), ...hashedUserId(uid)],
+    [
+      ...timeSubpacket,
+      ...issuer,
+      ...subpacket(25, [1]), // the primary user ID
+    ],
+  );
+  final binding = await signature(
+    0x18,
+    [...hashedKey(primaryKey), ...hashedKey(subKey)],
+    [
+      ...timeSubpacket,
+      ...issuer,
+      ...subpacket(27, [PgpKeyFlag.encryptCommunications | PgpKeyFlag.encryptStorage]),
+      ...expiry,
+    ],
+  );
+
+  return concatBytes([
+    writePacket(PgpTag.secretKey, [...primaryPublic, 0, ...ed448Seed, ...mlDsaSeed]),
+    writePacket(PgpTag.signature, direct),
+    writePacket(PgpTag.userId, uid),
+    writePacket(PgpTag.signature, certification),
+    writePacket(PgpTag.secretSubkey, [...subPublic, 0, ...x448Secret, ...mlKemSeed]),
+    writePacket(PgpTag.signature, binding),
+  ]);
+}
+
 List<int> _be32(int v) => [v >>> 24 & 0xff, v >>> 16 & 0xff, v >>> 8 & 0xff, v & 0xff];
 
 /// The self-signatures of a new key: the positive certification of
@@ -352,8 +428,10 @@ Future<({List<int> public, List<int> secret, Future<List<int>> Function(List<int
   required int time,
   int version = 4,
 }) async {
-  if (version == 6 && type != PgpKeyType.pqStandard) throw ArgumentError.value(type, 'type', 'a version 6 key takes version 6 subkeys');
-  if (signs && (type == PgpKeyType.pqGnupg || (type == PgpKeyType.pqStandard && version != 6))) {
+  if (version == 6 && type != PgpKeyType.pqStandard && type != PgpKeyType.pqCat5) {
+    throw ArgumentError.value(type, 'type', 'a version 6 key takes version 6 subkeys');
+  }
+  if (signs && (type == PgpKeyType.pqGnupg || ((type == PgpKeyType.pqStandard || type == PgpKeyType.pqCat5) && version != 6))) {
     throw ArgumentError.value(type, 'type', 'does not sign on a version $version key');
   }
   Future<List<int>> Function(List<int> digest) notSigning() =>
@@ -380,6 +458,27 @@ Future<({List<int> public, List<int> secret, Future<List<int>> Function(List<int
       // Version 6 has no checksum after unprotected material
       return (
         public: body(35, [...x.publicKey, ...mlKem.publicKey]),
+        secret: version == 6 ? [0, ...secret] : [0, ...secret, ..._checksum(secret)],
+        sign: notSigning(),
+      );
+    case PgpKeyType.pqCat5 when signs:
+      final ed448Seed = randomBytes(57);
+      final mlDsaSeed = randomBytes(MlDsa87.seedLength);
+      final edPub = ed448Public(ed448Seed);
+      final mlDsa = MlDsa87.keygen(mlDsaSeed);
+      return (
+        public: body(31, [...edPub, ...mlDsa.publicKey]),
+        secret: [0, ...ed448Seed, ...mlDsaSeed],
+        sign: (List<int> digest) => signComposite87(ed448Seed, mlDsa.secretKey, digest),
+      );
+    case PgpKeyType.pqCat5:
+      final x448Secret = randomBytes(56);
+      final mlKemSeed = randomBytes(64);
+      final xPub = x448Public(x448Secret);
+      final mlKem = MlKem1024.keygen(mlKemSeed);
+      final secret = [...x448Secret, ...mlKemSeed];
+      return (
+        public: body(36, [...xPub, ...mlKem.publicKey]),
         secret: version == 6 ? [0, ...secret] : [0, ...secret, ..._checksum(secret)],
         sign: notSigning(),
       );
@@ -432,7 +531,7 @@ Future<({List<int> public, List<int> secret, Future<List<int>> Function(List<int
       public = [...header, 1, ...mpi(rsa.n), ...mpi(rsa.e)];
       secret = _rsaSecret(rsa);
       if (signs) sign = (digest) async => signRsa(rsa, digest);
-    case PgpKeyType.pqStandard || PgpKeyType.pqGnupg:
+    case PgpKeyType.pqStandard || PgpKeyType.pqCat5 || PgpKeyType.pqGnupg:
       throw StateError('made above');
   }
   return (public: public, secret: [0, ...secret, ..._checksum(secret)], sign: sign);

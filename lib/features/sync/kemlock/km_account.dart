@@ -17,6 +17,7 @@ import '../../../crypto/account/kx1.dart';
 import '../../../crypto/account/private_keys.dart';
 import '../../../crypto/account/session.dart';
 import '../../../crypto/account/sig1.dart';
+import '../../../crypto/account/sig2.dart';
 import '../../../crypto/bytes.dart' show constantTimeEquals;
 import '../../../models/json.dart';
 import 'km_auth_api.dart' show KmAccountMaterial;
@@ -57,6 +58,16 @@ class KmAccount {
       return decoded;
     }
 
+    Uint8List sigPubBytes(String name) {
+      final value = json[name];
+      if (value is! String) throw FormatException('$name is missing');
+      final decoded = b64urlDecode(value);
+      if (decoded.length != Sig1.publicKeyLength && decoded.length != Sig2.publicKeyLength) {
+        throw FormatException('$name is ${Sig1.publicKeyLength} or ${Sig2.publicKeyLength} bytes');
+      }
+      return decoded;
+    }
+
     final accountId = json['accountId'];
     if (accountId is! String || !isUuidText(accountId)) throw const FormatException('the account id is a UUID');
     return KmAccount(
@@ -66,7 +77,7 @@ class KmAccount {
       kx1PrivateKey: bytes('kx1PrivateKey', Kx1.privateKeyLength),
       sig1PrivateKey: bytes('sig1PrivateKey', Sig1.privateKeyLength),
       kx1PublicKey: bytes('kx1PublicKey', Kx1.publicKeyLength),
-      sig1PublicKey: bytes('sig1PublicKey', Sig1.publicKeyLength),
+      sig1PublicKey: sigPubBytes('sig1PublicKey'),
       opaqueEnrolled: json['opaqueEnrolled'] == true,
       extra: extraKeys(json, _known),
     );
@@ -172,16 +183,17 @@ Future<KmAccount> openKmAccount({
     if (uuidText(bundle.accountId) != accountId) throw const KmAccountUnreadable('the keys belong to another account');
     if (bundle.keyVersion != material.keyVersion) throw const KmAccountUnreadable('the key version differs');
     if (!await verifyBundle(bundle, signature)) throw const KmAccountUnreadable('the key bundle isn’t signed by the account’s own key');
-    final privateKeys = await openPrivateKeys(
+    final privateKeys = await openDualPrivateKeys(
       privateKeysKey: keys.privateKeysKey,
       accountId: uuidBytes(accountId),
       keyVersion: bundle.keyVersion,
       sealed: sealed,
     );
-    if (!constantTimeEquals(await Kx1.publicKeyOf(privateKeys.kx1PrivateKey), bundle.kx1PublicKey) ||
-        !constantTimeEquals(await Sig1.publicKeyOf(privateKeys.sig1PrivateKey), bundle.sig1PublicKey)) {
+    if (privateKeys.sigSuite != bundle.sigSuite ||
+        !constantTimeEquals(await Kx1.publicKeyOf(privateKeys.kx1PrivateKey), bundle.kx1PublicKey) ||
+        !constantTimeEquals(await DualSig.publicKeyOf(privateKeys.sigPrivateKey, privateKeys.sigSuite), bundle.sigPublicKey)) {
       wipe(privateKeys.kx1PrivateKey);
-      wipe(privateKeys.sig1PrivateKey);
+      wipe(privateKeys.sigPrivateKey);
       throw const KmAccountUnreadable('the private keys don’t match the bundle');
     }
     return KmAccount(
@@ -189,9 +201,9 @@ Future<KmAccount> openKmAccount({
       keyVersion: bundle.keyVersion,
       rootKey: copyBytes(rootKey),
       kx1PrivateKey: privateKeys.kx1PrivateKey,
-      sig1PrivateKey: privateKeys.sig1PrivateKey,
+      sig1PrivateKey: privateKeys.sigPrivateKey,
       kx1PublicKey: bundle.kx1PublicKey,
-      sig1PublicKey: bundle.sig1PublicKey,
+      sig1PublicKey: bundle.sigPublicKey,
       opaqueEnrolled: opaqueEnrolled,
     );
   } on MalformedException catch (e) {

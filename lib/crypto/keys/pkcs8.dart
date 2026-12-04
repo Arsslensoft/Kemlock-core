@@ -61,6 +61,10 @@ Future<KeyMaterial> readPkcs8(Uint8List der) async {
     case oidX25519:
       _checkNoParameters(parameters);
       return x25519Material(_curvePrivateKey(privateKey), publicKey);
+    case oidMldsa44Ed25519:
+      _checkNoParameters(parameters);
+      final raw = privateKey.length == Mldsa44Ed25519Material.seedLength ? privateKey : _curvePrivateKey(privateKey);
+      return mldsa44Ed25519Material(raw, publicKey);
     default:
       final pq = PqParameters.byOid(oid);
       if (pq == null) return OtherMaterial(oid);
@@ -170,6 +174,7 @@ Uint8List writePkcs8(KeyMaterial m, {PqForm pqForm = PqForm.both}) => switch (m)
   ),
   Ed25519Material() => _privateKeyInfo(_algorithm(oidEd25519), derOctetString(m.seed)),
   X25519Material() => _privateKeyInfo(_algorithm(oidX25519), derOctetString(m.privateKey)),
+  Mldsa44Ed25519Material() => _privateKeyInfo(_algorithm(oidMldsa44Ed25519), m.compositeSeed),
   PqMaterial(:final parameters, :final seed, :final expanded) => _privateKeyInfo(_algorithm(parameters.oid), switch (seed == null
       ? PqForm.expanded
       : pqForm) {
@@ -216,6 +221,7 @@ Uint8List writeSpki(PublicHalf half) => switch (half) {
 String _rawOid(KeyAlgorithm algorithm) => switch (algorithm) {
   KeyAlgorithm.ed25519 => oidEd25519,
   KeyAlgorithm.x25519 => oidX25519,
+  KeyAlgorithm.mldsa44Ed25519 => oidMldsa44Ed25519,
   _ => PqParameters.byAlgorithm(algorithm)?.oid ?? (throw ArgumentError.value(algorithm, 'algorithm', 'has no raw public key')),
 };
 
@@ -246,6 +252,9 @@ PublicHalf? readSpki(Uint8List der) {
     case oidEd25519 || oidX25519:
       check(bits.length == 32, 'SPKI: key length');
       return RawPublicHalf(oid == oidEd25519 ? KeyAlgorithm.ed25519 : KeyAlgorithm.x25519, Uint8List.fromList(bits));
+    case oidMldsa44Ed25519:
+      check(parameters == null && bits.length == Mldsa44Ed25519Material.publicKeyLength, 'SPKI: key length');
+      return RawPublicHalf(KeyAlgorithm.mldsa44Ed25519, Uint8List.fromList(bits));
     default:
       final pq = PqParameters.byOid(oid);
       if (pq == null) return null;

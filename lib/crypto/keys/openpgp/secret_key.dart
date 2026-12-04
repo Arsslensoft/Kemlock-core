@@ -84,6 +84,30 @@ final class MlKemX25519Secret extends PgpSecret {
   late final Uint8List mlKemSecretKey = MlKem768.keygen(mlKemSeed).secretKey;
 }
 
+/// ML-DSA-87+Ed448 (31): the 57-byte Ed448 seed and the 32-byte ML-DSA-87
+/// seed, from which the expanded ML-DSA-87 key is made again.
+final class MlDsaEd448Secret extends PgpSecret {
+  MlDsaEd448Secret(this.ed448Seed, this.mlDsaSeed);
+
+  final Uint8List ed448Seed;
+  final Uint8List mlDsaSeed;
+
+  /// The expanded ML-DSA-87 secret key the seed gives.
+  late final Uint8List mlDsaSecretKey = MlDsa87.keygen(mlDsaSeed).secretKey;
+}
+
+/// ML-KEM-1024+X448 (36): the 56-byte X448 secret and the 64-byte
+/// ML-KEM-1024 seed d || z.
+final class MlKemX448Secret extends PgpSecret {
+  MlKemX448Secret(this.x448, this.mlKemSeed);
+
+  final Uint8List x448;
+  final Uint8List mlKemSeed;
+
+  /// The expanded ML-KEM-1024 decapsulation key the seed gives.
+  late final Uint8List mlKemSecretKey = MlKem1024.keygen(mlKemSeed).secretKey;
+}
+
 /// LibrePGP's Kyber (8): the ECC secret, X25519's in its own byte order or
 /// a brainpool scalar big-endian, and the expanded ML-KEM decapsulation
 /// key of 2400 (Kyber-768) or 3168 (Kyber-1024) bytes.
@@ -170,8 +194,12 @@ PgpSecret parseSecretMaterial(KeyPacket key, Uint8List plain) {
       secret = Ed25519Secret(Uint8List.fromList(r.bytes(32)));
     case 30:
       secret = MlDsaEd25519Secret(Uint8List.fromList(r.bytes(32)), Uint8List.fromList(r.bytes(MlDsa65.seedLength)));
+    case 31:
+      secret = MlDsaEd448Secret(Uint8List.fromList(r.bytes(57)), Uint8List.fromList(r.bytes(MlDsa87.seedLength)));
     case 35:
       secret = MlKemX25519Secret(Uint8List.fromList(r.bytes(32)), Uint8List.fromList(r.bytes(64)));
+    case 36:
+      secret = MlKemX448Secret(Uint8List.fromList(r.bytes(56)), Uint8List.fromList(r.bytes(64)));
     case 8 when _kyberScalarLength(key.name) != null:
       // An MPI of the ECC secret, then the ML-KEM key with a 4-byte count;
       // X25519's is stored reversed, as for algorithm 18
@@ -348,7 +376,7 @@ PgpSecret _unlock(KeyPacket key, {String? passphrase, Uint8List? argon2Key}) {
 /// passphrase is asked for.
 void checkSecretKeyKind(KeyPacket key) {
   final known = switch (key.algorithm) {
-    1 || 2 || 3 || 25 || 27 || 30 || 35 => true,
+    1 || 2 || 3 || 25 || 27 || 30 || 31 || 35 || 36 => true,
     22 => key.name == 'ed25519',
     18 => key.name == 'cv25519',
     8 => _kyberScalarLength(key.name) != null,

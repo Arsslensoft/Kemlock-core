@@ -175,6 +175,24 @@ Future<SessionKey> openPkesk(Pkesk pkesk, KeyPacket key, PgpSecret secret) async
         mlKemCipherText: cipherText,
       );
       return SessionKey(cipher, aesKeyUnwrap(kek, r.bytes(length)));
+    case (36, final MlKemX448Secret secret):
+      final ephemeral = r.bytes(56);
+      final cipherText = r.bytes(1568);
+      var length = r.byte();
+      int? cipher;
+      if (pkesk.version == 3) {
+        cipher = r.byte();
+        length--;
+        cipherKeyLength(cipher);
+      }
+      final kek = await mlKemX448Decapsulate(
+        public: key.publicMaterial,
+        x448Secret: secret.x448,
+        mlKemSecretKey: secret.mlKemSecretKey,
+        ephemeral: ephemeral,
+        mlKemCipherText: cipherText,
+      );
+      return SessionKey(cipher, aesKeyUnwrap(kek, r.bytes(length)));
     case (8, final KyberSecret secret) when pkesk.version == 3:
       final public = KyberPublic.of(key);
       final point = r.bytes((r.uint16() + 7) >> 3);
@@ -214,6 +232,7 @@ Future<SessionKey> openPkesk(Pkesk pkesk, KeyPacket key, PgpSecret secret) async
 int pkeskRandomLength(KeyPacket recipient, int keyLength) => switch (recipient.algorithm) {
   1 || 2 => rsaPaddingLength(_rsaPublic(recipient).$1, keyLength + 3),
   35 => 64,
+  36 => 88,
   8 => (KyberPublic.of(recipient).curve == KyberCurve.brainpoolP384r1 ? 48 : 32) + 32,
   // A NIST curve's scalar is drawn from 8 more bytes than its size
   18 => switch (EcdhPublic.of(recipient).curve) {
@@ -258,6 +277,14 @@ Future<Uint8List> writePkesk3(KeyPacket recipient, int cipher, Uint8List session
         recipient.publicMaterial,
         ephemeralSecret: Uint8List.sublistView(random, 0, 32),
         mlKemMessage: Uint8List.sublistView(random, 32, 64),
+      );
+      final wrapped = aesKeyWrap(kek, sessionKey);
+      return Uint8List.fromList([...head, ...eccCipherText, ...mlKemCipherText, 1 + wrapped.length, cipher, ...wrapped]);
+    case 36:
+      final (:kek, :eccCipherText, :mlKemCipherText) = await mlKemX448Encapsulate(
+        recipient.publicMaterial,
+        ephemeralSecret: Uint8List.sublistView(random, 0, 56),
+        mlKemMessage: Uint8List.sublistView(random, 56, 88),
       );
       final wrapped = aesKeyWrap(kek, sessionKey);
       return Uint8List.fromList([...head, ...eccCipherText, ...mlKemCipherText, 1 + wrapped.length, cipher, ...wrapped]);
@@ -343,6 +370,14 @@ Future<Uint8List> writePkesk6(KeyPacket recipient, Uint8List sessionKey, Uint8Li
         recipient.publicMaterial,
         ephemeralSecret: Uint8List.sublistView(random, 0, 32),
         mlKemMessage: Uint8List.sublistView(random, 32, 64),
+      );
+      final wrapped = aesKeyWrap(kek, sessionKey);
+      return Uint8List.fromList([...head, ...eccCipherText, ...mlKemCipherText, wrapped.length, ...wrapped]);
+    case 36:
+      final (:kek, :eccCipherText, :mlKemCipherText) = await mlKemX448Encapsulate(
+        recipient.publicMaterial,
+        ephemeralSecret: Uint8List.sublistView(random, 0, 56),
+        mlKemMessage: Uint8List.sublistView(random, 56, 88),
       );
       final wrapped = aesKeyWrap(kek, sessionKey);
       return Uint8List.fromList([...head, ...eccCipherText, ...mlKemCipherText, wrapped.length, ...wrapped]);

@@ -40,12 +40,15 @@ const _ciphers = {
 /// uses 16, and `-a 100` is the most its manual suggests).
 const maxBcryptRounds = 1000;
 
-/// An OpenSSH private key: its parts and the comment stored with it.
+/// An OpenSSH private key: its parts, the comment stored with it, and how
+/// the file protected it when encrypted.
 class OpenSshKey {
-  const OpenSshKey(this.material, this.comment);
+  const OpenSshKey(this.material, this.comment, {this.cipher, this.bcryptRounds});
 
   final KeyMaterial material;
   final String comment;
+  final String? cipher;
+  final int? bcryptRounds;
 }
 
 /// Reads an `openssh-key-v1` blob (the base64 of an `OPENSSH PRIVATE KEY`
@@ -75,6 +78,7 @@ Future<OpenSshKey> readOpenSsh(Uint8List blob, String? passphrase) async {
   if (!_types.contains(type)) throw KeyFormatException(KeyProblem.unsupportedKeyType, type);
 
   final Uint8List private;
+  int? bcryptRounds;
   if (cipherSpec == null) {
     check(kdf == 'none' && kdfOptions.isEmpty, 'OpenSSH: KDF without a cipher');
     private = encrypted;
@@ -82,6 +86,7 @@ Future<OpenSshKey> readOpenSsh(Uint8List blob, String? passphrase) async {
     if (kdf != 'bcrypt') throw KeyFormatException(KeyProblem.unsupportedCipher, kdf);
     final salt = kdfOptions.string();
     final rounds = kdfOptions.uint32();
+    bcryptRounds = rounds;
     kdfOptions.done();
     check(salt.isNotEmpty && rounds >= 1, 'OpenSSH: bcrypt options');
     if (rounds > maxBcryptRounds) throw KeyFormatException(KeyProblem.unsupportedCipher, 'bcrypt with $rounds rounds');
@@ -111,6 +116,33 @@ Future<OpenSshKey> readOpenSsh(Uint8List blob, String? passphrase) async {
       check(public.length == 32 && both.length == 64, 'OpenSSH: Ed25519 lengths');
       check(_equal(Uint8List.sublistView(both, 32), public), 'OpenSSH: Ed25519 public keys differ');
       material = await ed25519Material(Uint8List.sublistView(both, 0, 32), public);
+    case 'ssh-mldsa44-ed25519':
+      final public = p.string();
+      final secret = p.string();
+      check(
+        public.length == Mldsa44Ed25519Material.publicKeyLength && secret.length == Mldsa44Ed25519Material.seedLength,
+        'OpenSSH: MLDSA44-Ed25519 lengths',
+      );
+      material = await mldsa44Ed25519Material(secret, public);
+    case 'ssh-mldsa-65' || 'ssh-mldsa-87':
+      final pq = type == 'ssh-mldsa-65' ? PqParameters.mlDsa65 : PqParameters.mlDsa87;
+      final public = p.string();
+      final secret = p.string();
+      check(public.length == pq.publicKeyLength, 'OpenSSH: ML-DSA public key length');
+      if (secret.length == pq.seedLength) {
+        material = pqMaterial(pq, seed: secret, publicKey: public);
+      } else if (secret.length == pq.expandedLength) {
+        material = pqMaterial(pq, expanded: secret, publicKey: public);
+      } else if (secret.length == pq.seedLength + pq.expandedLength) {
+        material = pqMaterial(
+          pq,
+          seed: Uint8List.sublistView(secret, 0, pq.seedLength),
+          expanded: Uint8List.sublistView(secret, pq.seedLength),
+          publicKey: public,
+        );
+      } else {
+        throw const KeyFormatException(KeyProblem.damaged, 'OpenSSH: ML-DSA secret key length');
+      }
     case 'ssh-rsa':
       final n = p.mpint();
       final e = p.mpint();
@@ -133,10 +165,18 @@ Future<OpenSshKey> readOpenSsh(Uint8List blob, String? passphrase) async {
     check(p.byte() == i, 'OpenSSH: padding');
   }
   check(_equal(sshPublicBlob(material.publicHalf!), publicBlob), 'OpenSSH: public key differs from the private key');
-  return OpenSshKey(material, comment);
+  return OpenSshKey(material, comment, cipher: cipher == 'none' ? null : cipher, bcryptRounds: bcryptRounds);
 }
 
-const _types = {'ssh-ed25519', 'ssh-rsa', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384'};
+const _types = {
+  'ssh-ed25519',
+  'ssh-mldsa44-ed25519',
+  'ssh-mldsa-65',
+  'ssh-mldsa-87',
+  'ssh-rsa',
+  'ecdsa-sha2-nistp256',
+  'ecdsa-sha2-nistp384',
+};
 
 /// [material] as an `OPENSSH PRIVATE KEY` PEM block, as `ssh-keygen`
 /// writes it: with a [passphrase], encrypted with `aes256-ctr` under
@@ -154,6 +194,15 @@ String writeOpenSsh(KeyMaterial material, {String comment = '', String? passphra
       w
         ..string(publicKey)
         ..string(concatBytes([seed, publicKey]));
+    case Mldsa44Ed25519Material(:final publicKey, :final compositeSeed):
+      w
+        ..string(publicKey)
+        ..string(compositeSeed);
+    case PqMaterial(:final parameters, :final seed, :final expanded, :final publicKey)
+        when parameters == PqParameters.mlDsa65 || parameters == PqParameters.mlDsa87:
+      w
+        ..string(publicKey)
+        ..string(seed ?? expanded);
     case EcMaterial(:final curve, :final d, :final point):
       w
         ..text(curve.sshName)
@@ -206,6 +255,9 @@ String _sshType(PublicHalf half) => switch (half) {
   RsaPublicHalf() => 'ssh-rsa',
   EcPublicHalf(:final curve) => 'ecdsa-sha2-${curve.sshName}',
   RawPublicHalf(algorithm: KeyAlgorithm.ed25519) => 'ssh-ed25519',
+  RawPublicHalf(algorithm: KeyAlgorithm.mldsa44Ed25519) => 'ssh-mldsa44-ed25519',
+  RawPublicHalf(algorithm: KeyAlgorithm.mlDsa65) => 'ssh-mldsa-65',
+  RawPublicHalf(algorithm: KeyAlgorithm.mlDsa87) => 'ssh-mldsa-87',
   RawPublicHalf() => throw ArgumentError.value(half.algorithm, 'algorithm', 'has no OpenSSH form'),
 };
 
