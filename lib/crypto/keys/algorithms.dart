@@ -5,6 +5,7 @@
 
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as hash;
 import 'package:cryptography/cryptography.dart' as c;
 import 'package:pointycastle/export.dart' as pc;
 
@@ -21,6 +22,8 @@ const oidX25519 = '1.3.101.110';
 const oidMlKem768 = '2.16.840.1.101.3.4.4.2';
 const oidMlKem1024 = '2.16.840.1.101.3.4.4.3';
 const oidMlDsa65 = '2.16.840.1.101.3.4.3.18';
+const oidMlDsa87 = '2.16.840.1.101.3.4.3.19';
+const oidMldsa44Ed25519 = '1.3.6.1.5.5.7.6.39';
 
 /// An algorithm the vault knows, by the name `VaultKey.algorithm` stores
 /// (design decision 1). A key of any other algorithm is kept as "other",
@@ -33,7 +36,9 @@ enum KeyAlgorithm {
   rsa('rsa'),
   mlKem768('ml-kem-768'),
   mlKem1024('ml-kem-1024'),
-  mlDsa65('ml-dsa-65');
+  mlDsa65('ml-dsa-65'),
+  mlDsa87('ml-dsa-87'),
+  mldsa44Ed25519('mldsa44-ed25519');
 
   const KeyAlgorithm(this.id);
 
@@ -41,10 +46,20 @@ enum KeyAlgorithm {
   final String id;
 
   /// Whether OpenSSH has a key type for it.
-  bool get hasSshForm => this == ed25519 || this == ecdsaP256 || this == ecdsaP384 || this == rsa;
+  bool get hasSshForm =>
+      this == ed25519 ||
+      this == ecdsaP256 ||
+      this == ecdsaP384 ||
+      this == rsa ||
+      this == mldsa44Ed25519 ||
+      this == mlDsa65 ||
+      this == mlDsa87;
 
   /// Whether it is a key exchange (X25519, ML-KEM) rather than a signature.
   bool get isExchange => this == x25519 || this == mlKem768 || this == mlKem1024;
+
+  /// Whether it resists quantum attacks (ML-KEM, ML-DSA, or composite ML-DSA).
+  bool get isPostQuantum => this == mlKem768 || this == mlKem1024 || this == mlDsa65 || this == mlDsa87 || this == mldsa44Ed25519;
 }
 
 /// The sizes of a post-quantum algorithm's seed, expanded private key and
@@ -52,7 +67,8 @@ enum KeyAlgorithm {
 enum PqParameters {
   mlKem768(KeyAlgorithm.mlKem768, oidMlKem768, 64, MlKem768.secretKeyLength, MlKem768.publicKeyLength),
   mlKem1024(KeyAlgorithm.mlKem1024, oidMlKem1024, 64, MlKem1024.secretKeyLength, MlKem1024.publicKeyLength),
-  mlDsa65(KeyAlgorithm.mlDsa65, oidMlDsa65, MlDsa65.seedLength, MlDsa65.secretKeyLength, MlDsa65.publicKeyLength);
+  mlDsa65(KeyAlgorithm.mlDsa65, oidMlDsa65, MlDsa65.seedLength, MlDsa65.secretKeyLength, MlDsa65.publicKeyLength),
+  mlDsa87(KeyAlgorithm.mlDsa87, oidMlDsa87, MlDsa87.seedLength, MlDsa87.secretKeyLength, MlDsa87.publicKeyLength);
 
   const PqParameters(this.algorithm, this.oid, this.seedLength, this.expandedLength, this.publicKeyLength);
 
@@ -71,6 +87,7 @@ enum PqParameters {
     mlKem768 => MlKem768.keygen(seed),
     mlKem1024 => MlKem1024.keygen(seed),
     mlDsa65 => MlDsa65.keygen(seed),
+    mlDsa87 => MlDsa87.keygen(seed),
   };
 }
 
@@ -265,6 +282,27 @@ final class PqMaterial extends KeyMaterial {
   RawPublicHalf get publicHalf => RawPublicHalf(parameters.algorithm, publicKey);
 }
 
+/// OpenSSH 10.6+ / RFC 10073 composite ML-DSA-44 + Ed25519 key: its two
+/// 32-byte seeds, the expanded ML-DSA-44 secret key, and the 1344-byte
+/// composite public key (`mlDsa44Public || ed25519Public`).
+final class Mldsa44Ed25519Material extends KeyMaterial {
+  const Mldsa44Ed25519Material(this.mlDsaSeed, this.ed25519Seed, this.mlDsaSecretKey, this.publicKey);
+
+  static const publicKeyLength = MlDsa44.publicKeyLength + 32; // 1344
+  static const seedLength = 64; // 32 + 32
+  static const signatureLength = MlDsa44.signatureLength + 64; // 2484
+
+  final Uint8List mlDsaSeed;
+  final Uint8List ed25519Seed;
+  final Uint8List mlDsaSecretKey;
+  final Uint8List publicKey;
+
+  Uint8List get compositeSeed => concatBytes([mlDsaSeed, ed25519Seed]);
+
+  @override
+  RawPublicHalf get publicHalf => RawPublicHalf(KeyAlgorithm.mldsa44Ed25519, publicKey);
+}
+
 /// A PKCS#8 key of an algorithm the vault doesn't know.
 final class OtherMaterial extends KeyMaterial {
   const OtherMaterial(this.oid);
@@ -339,11 +377,26 @@ PqMaterial pqMaterial(PqParameters parameters, {Uint8List? seed, Uint8List? expa
   return PqMaterial(parameters, seed == null ? null : Uint8List.fromList(seed), secret, public);
 }
 
+/// The composite ML-DSA-44 + Ed25519 key from its 64-byte [compositeSeed]
+/// (`mlDsaSeed || ed25519Seed`), checked against [publicKey] when given.
+Future<Mldsa44Ed25519Material> mldsa44Ed25519Material(Uint8List compositeSeed, [Uint8List? publicKey]) async {
+  check(compositeSeed.length == Mldsa44Ed25519Material.seedLength, 'MLDSA44-Ed25519: seed length');
+  final mlSeed = Uint8List.fromList(Uint8List.sublistView(compositeSeed, 0, 32));
+  final edSeed = Uint8List.fromList(Uint8List.sublistView(compositeSeed, 32, 64));
+  final mlPair = MlDsa44.keygen(mlSeed);
+  final ed = await ed25519Material(edSeed);
+  final derived = concatBytes([mlPair.publicKey, ed.publicKey]);
+  check(publicKey == null || _equal(publicKey, derived), 'MLDSA44-Ed25519: public key does not match');
+  return Mldsa44Ed25519Material(mlSeed, edSeed, mlPair.secretKey, derived);
+}
+
 Uint8List _publicFromExpanded(PqParameters parameters, Uint8List expanded) {
   try {
     switch (parameters) {
       case PqParameters.mlDsa65:
         return MlDsa65.publicKeyOf(expanded);
+      case PqParameters.mlDsa87:
+        return MlDsa87.publicKeyOf(expanded);
       case PqParameters.mlKem768 || PqParameters.mlKem1024:
         // dk = dk_PKE || ek || H(ek) || z, with dk_PKE 384 * k bytes.
         final pkeLength = parameters.expandedLength - parameters.publicKeyLength - 64;
@@ -487,6 +540,52 @@ bool _equal(List<int> a, List<int> b) {
     diff |= a[i] ^ b[i];
   }
   return diff == 0;
+}
+
+const _compsigPrefix = [
+  0x43, 0x6f, 0x6d, 0x70, 0x6f, 0x73, 0x69, 0x74, 0x65, 0x41, 0x6c, 0x67, 0x6f, 0x72, 0x69, 0x74,
+  0x68, 0x6d, 0x53, 0x69, 0x67, 0x6e, 0x61, 0x74, 0x75, 0x72, 0x65, 0x73, 0x32, 0x30, 0x32, 0x35, // "CompositeAlgorithmSignatures2025"
+];
+const _compsigMldsa44Ed25519Domain = [
+  0x43, 0x4f, 0x4d, 0x50, 0x53, 0x49, 0x47, 0x2d, 0x4d, 0x4c, 0x44, 0x53, 0x41, 0x34, 0x34, 0x2d,
+  0x45, 0x64, 0x32, 0x35, 0x35, 0x31, 0x39, 0x2d, 0x53, 0x48, 0x41, 0x35, 0x31, 0x32, // "COMPSIG-MLDSA44-Ed25519-SHA512"
+];
+
+Uint8List _compsigMPrime(List<int> message) =>
+    Uint8List.fromList([..._compsigPrefix, ..._compsigMldsa44Ed25519Domain, 0, ...hash.sha512.convert(message).bytes]);
+
+/// Composite ML-DSA-44 + Ed25519 signature (`COMPSIG-MLDSA44-Ed25519-SHA512`,
+/// 2484 bytes) over [message], matching OpenSSH 10.6+ (`ssh-mldsa44-ed25519`).
+Future<Uint8List> mldsa44Ed25519Sign(Mldsa44Ed25519Material key, List<int> message, {Uint8List? randomness}) async {
+  final mPrime = _compsigMPrime(message);
+  final mlSig = MlDsa44.sign(key.mlDsaSecretKey, mPrime, context: _compsigMldsa44Ed25519Domain, randomness: randomness);
+  final ed = c.Ed25519();
+  final edSig = await ed.sign(mPrime, keyPair: await ed.newKeyPairFromSeed(key.ed25519Seed));
+  return concatBytes([mlSig, edSig.bytes]);
+}
+
+/// Verifies a 2484-byte `COMPSIG-MLDSA44-Ed25519-SHA512` signature over
+/// [message] under the 1344-byte composite [publicKey]; both halves must
+/// verify.
+Future<bool> mldsa44Ed25519Verify(Uint8List publicKey, List<int> message, Uint8List signature) async {
+  if (publicKey.length != Mldsa44Ed25519Material.publicKeyLength || signature.length != Mldsa44Ed25519Material.signatureLength) {
+    return false;
+  }
+  final mPrime = _compsigMPrime(message);
+  final mlOk = MlDsa44.verify(
+    Uint8List.sublistView(publicKey, 0, MlDsa44.publicKeyLength),
+    mPrime,
+    Uint8List.sublistView(signature, 0, MlDsa44.signatureLength),
+    context: _compsigMldsa44Ed25519Domain,
+  );
+  if (!mlOk) return false;
+  return c.Ed25519().verify(
+    mPrime,
+    signature: c.Signature(
+      Uint8List.sublistView(signature, MlDsa44.signatureLength),
+      publicKey: c.SimplePublicKey(Uint8List.sublistView(publicKey, MlDsa44.publicKeyLength), type: c.KeyPairType.ed25519),
+    ),
+  );
 }
 
 /// An RSA key of [bits] with e = 65537, from pointycastle's generator fed

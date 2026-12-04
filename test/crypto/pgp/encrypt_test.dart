@@ -334,7 +334,7 @@ void main() {
       broken[broken.length - 3] ^= 1;
       await expectLater(to([broken]), throwsA(isA<PgpException>().having((e) => e.reason, 'reason', PgpKeyTrouble.invalid)));
       // A version 6 key is written to since add-post-quantum-pgp; one Kemlock cannot write to is named
-      await expectLater(to([binaryKey('keys/rfc9980/a4-public.asc')]), throwsProblem(PgpProblem.unsupported, detail: 'mld87'));
+      await expectLater(to([binaryKey('keys/rfc9980/a5-public.asc')]), throwsProblem(PgpProblem.unsupported, detail: 'SLH-DSA-SHAKE-128s'));
       await expectLater(to([Keys.brainpool]), throwsProblem(PgpProblem.unsupported, detail: 'brainpoolP256r1'));
     });
 

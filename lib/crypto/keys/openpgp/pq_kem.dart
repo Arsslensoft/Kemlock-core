@@ -23,6 +23,7 @@ import 'dart:typed_data';
 import 'package:pointycastle/export.dart' as pc;
 
 import '../../bytes.dart';
+import '../../curve448.dart';
 import '../../keccak.dart';
 import '../../ml_kem.dart';
 import '../algorithms.dart' show pointOnCurve;
@@ -94,6 +95,63 @@ Future<Uint8List> mlKemX25519Decapsulate({
     ecdhKeyShare: ecdh,
     ecdhCipherText: ephemeral,
     ecdhPublicKey: Uint8List.sublistView(public, 0, 32),
+  );
+}
+
+// ─── RFC 9980: ML-KEM-1024+X448 ───────────────────────────────────────────────
+
+/// Encapsulates to the ML-KEM-1024+X448 public key [public] (56 bytes of
+/// X448, then 1568 of ML-KEM-1024). [ephemeralSecret] (56 bytes) and
+/// [mlKemMessage] (32) stand in for fresh random bytes, for known answers.
+Future<PqEncapsulation> mlKemX448Encapsulate(Uint8List public, {Uint8List? ephemeralSecret, Uint8List? mlKemMessage}) async {
+  pgpCheck(public.length == 56 + MlKem1024.publicKeyLength, 'ML-KEM-1024+X448: public key length');
+  final x448 = Uint8List.sublistView(public, 0, 56);
+  final secret = ephemeralSecret ?? randomBytes(56);
+  final ephemeral = x448Public(secret);
+  final Uint8List ecdh;
+  try {
+    ecdh = x448Shared(secret, x448);
+  } on ArgumentError {
+    throw _failed;
+  }
+  final mlKem = asPgpError(() => MlKem1024.encapsulate(Uint8List.sublistView(public, 56), mlKemMessage));
+  final kek = mlKemX25519Combine(
+    mlKemKeyShare: mlKem.sharedSecret,
+    ecdhKeyShare: ecdh,
+    ecdhCipherText: ephemeral,
+    ecdhPublicKey: x448,
+    algorithm: 36,
+  );
+  return (kek: kek, eccCipherText: ephemeral, mlKemCipherText: mlKem.cipherText);
+}
+
+/// The key-wrapping key for the ciphertexts [ephemeral] (56 bytes) and
+/// [mlKemCipherText] (1568) sent to the ML-KEM-1024+X448 key whose public
+/// key is [public] and whose secrets are [x448Secret] and the expanded
+/// [mlKemSecretKey]. Both halves always run.
+Future<Uint8List> mlKemX448Decapsulate({
+  required Uint8List public,
+  required Uint8List x448Secret,
+  required Uint8List mlKemSecretKey,
+  required Uint8List ephemeral,
+  required Uint8List mlKemCipherText,
+}) async {
+  if (public.length != 56 + MlKem1024.publicKeyLength || ephemeral.length != 56 || mlKemCipherText.length != MlKem1024.cipherTextLength) {
+    throw _failed;
+  }
+  final mlKem = MlKem1024.decapsulate(mlKemCipherText, mlKemSecretKey);
+  final Uint8List ecdh;
+  try {
+    ecdh = x448Shared(x448Secret, ephemeral);
+  } on ArgumentError {
+    throw _failed;
+  }
+  return mlKemX25519Combine(
+    mlKemKeyShare: mlKem,
+    ecdhKeyShare: ecdh,
+    ecdhCipherText: ephemeral,
+    ecdhPublicKey: Uint8List.sublistView(public, 0, 56),
+    algorithm: 36,
   );
 }
 

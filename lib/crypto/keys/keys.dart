@@ -54,6 +54,7 @@ import 'package:crypto/crypto.dart' as hash;
 import 'algorithms.dart';
 import 'der.dart';
 import 'key_error.dart';
+import 'key_warnings.dart';
 import 'openpgp/armor.dart';
 import 'openpgp/key_info.dart';
 import 'openpgp/packets.dart';
@@ -66,6 +67,24 @@ import 'pem.dart';
 import 'pkcs8.dart';
 
 export 'key_error.dart' show KeyFormatException, KeyProblem, maxKeyInputLength;
+export 'key_warnings.dart'
+    show
+        CryptoWarning,
+        CryptoWarningKind,
+        CryptoWarningSeverity,
+        minStrongBcryptRounds,
+        minStrongPbkdf2Iterations,
+        minStrongRsaBits,
+        minStrongS2kBytes,
+        warningsForGeneratedAlgorithm,
+        warningsForOpenSshProtection,
+        warningsForParsedKey,
+        warningsForPgpDecrypted,
+        warningsForPgpInfo,
+        warningsForPgpKeyType,
+        warningsForPgpSignature,
+        warningsForPkcs8Protection,
+        warningsForSshSignature;
 export 'keygen.dart'
     show
         GeneratedAlgorithm,
@@ -113,14 +132,23 @@ enum KeyKind { ssh, signing, exchange, pgp, other }
 
 /// A private key as the vault keeps it.
 class ParsedKey {
-  const ParsedKey({required this.kind, required this.algorithm, this.bits, required this.private, this.public, this.comment, this.pgp});
+  const ParsedKey({
+    required this.kind,
+    required this.algorithm,
+    this.bits,
+    required this.private,
+    this.public,
+    this.comment,
+    this.pgp,
+    this.protectionWarnings = const [],
+  });
 
   final KeyKind kind;
 
   /// `ed25519`, `ecdsa-p256`, `ecdsa-p384`, `rsa`, `x25519`, `ml-kem-768`,
-  /// `ml-kem-1024`, `ml-dsa-65`, `pgp`, or for an unknown algorithm its dotted
-  /// object identifier (for an EC key on a curve other than P-256 and
-  /// P-384, the curve's).
+  /// `ml-kem-1024`, `ml-dsa-65`, `ml-dsa-87`, `mldsa44-ed25519`, `pgp`, or for
+  /// an unknown algorithm its dotted object identifier (for an EC key on a
+  /// curve other than P-256 and P-384, the curve's).
   final String algorithm;
 
   /// The modulus size of an RSA key; null for every other.
@@ -144,11 +172,23 @@ class ParsedKey {
   /// it from [readPgpKeyInfo].
   final PgpKeyInfo? pgp;
 
+  /// Warnings about weak ciphers or key derivation parameters found on the
+  /// encrypted key file this key was read from.
+  final List<CryptoWarning> protectionWarnings;
+
   /// The same key as another [kind]: the import sheet may let a PKCS#8 or
   /// PKCS#1 key that has an SSH form be kept as an SSH key, and the
   /// reverse.
-  ParsedKey withKind(KeyKind kind) =>
-      ParsedKey(kind: kind, algorithm: algorithm, bits: bits, private: private, public: public, comment: comment, pgp: pgp);
+  ParsedKey withKind(KeyKind kind) => ParsedKey(
+    kind: kind,
+    algorithm: algorithm,
+    bits: bits,
+    private: private,
+    public: public,
+    comment: comment,
+    pgp: pgp,
+    protectionWarnings: protectionWarnings,
+  );
 
   /// Whether OpenSSH has a key type for this key's algorithm: Ed25519,
   /// ECDSA P-256 and P-384, and RSA.
@@ -242,7 +282,11 @@ Future<ParsedKey> _readText(String text, String? passphrase) async {
       case 'PRIVATE KEY':
         return _fromPkcs8(der);
       case 'ENCRYPTED PRIVATE KEY':
-        return _fromPkcs8(decryptPkcs8(der, passphrase));
+        final opened = decryptPkcs8WithInfo(der, passphrase);
+        return _fromPkcs8(
+          opened.pkcs8,
+          protectionWarnings: warningsForPkcs8Protection(cipher: opened.cipher, prf: opened.prf, iterations: opened.iterations),
+        );
       case 'RSA PRIVATE KEY':
         return _fromMaterial(readPkcs1(der));
       case 'EC PRIVATE KEY':
@@ -282,7 +326,13 @@ Future<ParsedKey> _readDer(Uint8List der, String? passphrase) async {
     (tagInteger, tagSequence) => await _fromPkcs8(der),
     (tagInteger, tagInteger) => _fromMaterial(readPkcs1(der)),
     (tagInteger, tagOctetString) => _fromSec1(der),
-    (tagSequence, tagOctetString) => await _fromPkcs8(decryptPkcs8(der, passphrase)),
+    (tagSequence, tagOctetString) => await () async {
+      final opened = decryptPkcs8WithInfo(der, passphrase);
+      return _fromPkcs8(
+        opened.pkcs8,
+        protectionWarnings: warningsForPkcs8Protection(cipher: opened.cipher, prf: opened.prf, iterations: opened.iterations),
+      );
+    }(),
     // SPKI, then a certificate or certificate request.
     (tagSequence, tagBitString) || (tagSequence, tagSequence) => throw const KeyFormatException(KeyProblem.publicKeyOnly),
     _ => throw const KeyFormatException(KeyProblem.unrecognized),
@@ -291,7 +341,10 @@ Future<ParsedKey> _readDer(Uint8List der, String? passphrase) async {
 
 Future<ParsedKey> _fromOpenSsh(Uint8List blob, String? passphrase) async {
   final key = await readOpenSsh(blob, passphrase);
-  return _fromMaterial(key.material, kind: KeyKind.ssh, comment: key.comment);
+  final warnings = key.cipher != null && key.bcryptRounds != null
+      ? warningsForOpenSshProtection(key.cipher!, key.bcryptRounds!)
+      : const <CryptoWarning>[];
+  return _fromMaterial(key.material, kind: KeyKind.ssh, comment: key.comment, protectionWarnings: warnings);
 }
 
 /// A transferable secret key: its bytes as given (the first key when the
@@ -428,10 +481,11 @@ Uint8List _publicKeyBlocks(String text) {
   return out.toBytes();
 }
 
-Future<ParsedKey> _fromPkcs8(Uint8List pkcs8) async => _parsed(await readPkcs8(pkcs8), private: pkcs8);
+Future<ParsedKey> _fromPkcs8(Uint8List pkcs8, {List<CryptoWarning> protectionWarnings = const []}) async =>
+    _parsed(await readPkcs8(pkcs8), private: pkcs8, protectionWarnings: protectionWarnings);
 
-ParsedKey _fromMaterial(KeyMaterial material, {KeyKind? kind, String? comment}) =>
-    _parsed(material, private: writePkcs8(material), kind: kind, comment: comment);
+ParsedKey _fromMaterial(KeyMaterial material, {KeyKind? kind, String? comment, List<CryptoWarning> protectionWarnings = const []}) =>
+    _parsed(material, private: writePkcs8(material), kind: kind, comment: comment, protectionWarnings: protectionWarnings);
 
 ParsedKey _fromSec1(Uint8List sec1) {
   final material = readSec1(sec1);
@@ -439,7 +493,13 @@ ParsedKey _fromSec1(Uint8List sec1) {
   return _fromMaterial(material);
 }
 
-ParsedKey _parsed(KeyMaterial material, {required Uint8List private, KeyKind? kind, String? comment}) {
+ParsedKey _parsed(
+  KeyMaterial material, {
+  required Uint8List private,
+  KeyKind? kind,
+  String? comment,
+  List<CryptoWarning> protectionWarnings = const [],
+}) {
   final half = material.publicHalf;
   return ParsedKey(
     kind: kind ?? _kindOf(half?.algorithm),
@@ -448,6 +508,7 @@ ParsedKey _parsed(KeyMaterial material, {required Uint8List private, KeyKind? ki
     private: Uint8List.fromList(private),
     public: half == null ? null : writeSpki(half),
     comment: comment,
+    protectionWarnings: protectionWarnings,
   );
 }
 

@@ -421,7 +421,7 @@ class KeyPacket {
 
   /// Whether the app can do this key's work with it: see [PgpKey.usable].
   bool get usable => switch (algorithm) {
-    31 || 32 || 33 || 34 || 36 => false,
+    32 || 33 || 34 => false,
     8 => name == 'ky768_cv25519' || name == 'ky768_bp256' || name == 'ky1024_bp384',
     _ => !name.startsWith('algorithm '),
   };

@@ -21,6 +21,7 @@ import 'pkcs8.dart';
 
 /// A key type the generate sheet offers.
 enum GeneratedAlgorithm {
+  mldsa44Ed25519(KeyAlgorithm.mldsa44Ed25519),
   ed25519(KeyAlgorithm.ed25519),
   ecdsaP256(KeyAlgorithm.ecdsaP256),
   ecdsaP384(KeyAlgorithm.ecdsaP384),
@@ -29,7 +30,8 @@ enum GeneratedAlgorithm {
   x25519(KeyAlgorithm.x25519),
   mlKem768(KeyAlgorithm.mlKem768),
   mlKem1024(KeyAlgorithm.mlKem1024),
-  mlDsa65(KeyAlgorithm.mlDsa65);
+  mlDsa65(KeyAlgorithm.mlDsa65),
+  mlDsa87(KeyAlgorithm.mlDsa87);
 
   const GeneratedAlgorithm(this._algorithm, [this.bits]);
 
@@ -40,21 +42,32 @@ enum GeneratedAlgorithm {
 
   /// The name `VaultKey.algorithm` stores: `ed25519`, `rsa`, ...
   String get id => _algorithm.id;
+
+  /// Whether this algorithm is post-quantum resistant.
+  bool get isPostQuantum => _algorithm.isPostQuantum;
 }
 
-/// What each kind offers, the default first (the spec's "Generate a key
-/// pair on the phone").
+/// What each kind offers, the strongest post-quantum default first.
 const Map<KeyKind, List<GeneratedAlgorithm>> generatedAlgorithms = {
-  KeyKind.ssh: [GeneratedAlgorithm.ed25519, GeneratedAlgorithm.ecdsaP256, GeneratedAlgorithm.rsa3072, GeneratedAlgorithm.rsa4096],
+  KeyKind.ssh: [
+    GeneratedAlgorithm.mldsa44Ed25519,
+    GeneratedAlgorithm.mlDsa87,
+    GeneratedAlgorithm.mlDsa65,
+    GeneratedAlgorithm.ed25519,
+    GeneratedAlgorithm.ecdsaP256,
+    GeneratedAlgorithm.rsa3072,
+    GeneratedAlgorithm.rsa4096,
+  ],
   KeyKind.signing: [
+    GeneratedAlgorithm.mlDsa87,
+    GeneratedAlgorithm.mlDsa65,
     GeneratedAlgorithm.ed25519,
     GeneratedAlgorithm.ecdsaP256,
     GeneratedAlgorithm.ecdsaP384,
     GeneratedAlgorithm.rsa3072,
     GeneratedAlgorithm.rsa4096,
-    GeneratedAlgorithm.mlDsa65,
   ],
-  KeyKind.exchange: [GeneratedAlgorithm.x25519, GeneratedAlgorithm.mlKem768, GeneratedAlgorithm.mlKem1024],
+  KeyKind.exchange: [GeneratedAlgorithm.mlKem1024, GeneratedAlgorithm.mlKem768, GeneratedAlgorithm.x25519],
 };
 
 /// What to make.
@@ -238,6 +251,8 @@ void _checkRequest(KeyRequest request) {
 
 Future<KeyMaterial> _material(GeneratedAlgorithm algorithm) async {
   switch (algorithm) {
+    case GeneratedAlgorithm.mldsa44Ed25519:
+      return mldsa44Ed25519Material(randomBytes(64));
     case GeneratedAlgorithm.ed25519:
       return ed25519Material(randomBytes(32));
     case GeneratedAlgorithm.x25519:
@@ -253,6 +268,8 @@ Future<KeyMaterial> _material(GeneratedAlgorithm algorithm) async {
       return pqMaterial(PqParameters.mlKem1024, seed: randomBytes(64));
     case GeneratedAlgorithm.mlDsa65:
       return pqMaterial(PqParameters.mlDsa65, seed: randomBytes(32));
+    case GeneratedAlgorithm.mlDsa87:
+      return pqMaterial(PqParameters.mlDsa87, seed: randomBytes(32));
   }
 }
 

@@ -123,6 +123,8 @@ class SignatureResult {
     this.verdict, {
     this.issuer,
     this.signerFingerprint,
+    this.signerAlgorithm,
+    this.hashAlgorithm,
     this.made,
     this.keyExpired = false,
     this.keyExpiredSince = false,
@@ -139,6 +141,14 @@ class SignatureResult {
   /// The primary key fingerprint of the certificate whose key made it,
   /// when that key is at hand.
   final String? signerFingerprint;
+
+  /// The algorithm of the signing key when [verdict] is [SignatureVerdict.good],
+  /// e.g. `mld87`, `mld65`, `ed25519`, `rsa2048`, `rsa3072`, `nistp256`.
+  final String? signerAlgorithm;
+
+  /// The hash algorithm name (`SHA-512`, `SHA-256`, `SHA-224`, ...) when
+  /// [verdict] is [SignatureVerdict.good].
+  final String? hashAlgorithm;
 
   /// When it says it was made.
   final DateTime? made;
@@ -206,6 +216,8 @@ class PendingSignature {
     SignatureResult result(
       SignatureVerdict verdict, {
       String? detail,
+      String? signerAlgorithm,
+      String? hashAlgorithm,
       bool keyExpired = false,
       bool keyExpiredSince = false,
       bool keyRevoked = false,
@@ -213,6 +225,8 @@ class PendingSignature {
       verdict,
       issuer: issuer,
       signerFingerprint: certificate?.fingerprintHex,
+      signerAlgorithm: signerAlgorithm,
+      hashAlgorithm: hashAlgorithm,
       made: made,
       detail: detail,
       keyExpired: keyExpired,
@@ -236,7 +250,7 @@ class PendingSignature {
 
     final key = entry.packet;
     final checkable = switch (key.algorithm) {
-      1 || 3 || 27 || 30 => true,
+      1 || 3 || 27 || 30 || 31 => true,
       22 => key.name == 'ed25519',
       19 => key.name == 'nistp256' || key.name == 'nistp384',
       _ => false,
@@ -262,6 +276,8 @@ class PendingSignature {
     final expiredWhenMade = expiredAt(entry, made) || expiredAt(certificate.primary, made);
     return result(
       SignatureVerdict.good,
+      signerAlgorithm: entry.info.algorithm,
+      hashAlgorithm: hashName(signature.hashAlgorithm),
       keyExpired: expiredWhenMade,
       // Made in time, but whoever holds the key now can date a signature so
       keyExpiredSince: !expiredWhenMade && (expiredAt(entry, now) || expiredAt(certificate.primary, now)),
@@ -313,7 +329,11 @@ Future<Uint8List> signData({
       Ed25519Secret(:final seed) => (d) => signEdDsa(seed, d),
       RsaSecret(:final material) => (d) async => signRsa(material, d),
       MlDsaEd25519Secret(:final ed25519Seed, :final mlDsaSecretKey) => (d) => signComposite(ed25519Seed, mlDsaSecretKey, d),
-      X25519Secret() || MlKemX25519Secret() || KyberSecret() => throw PgpException(PgpProblem.unsupported, detail: signer.name),
+      MlDsaEd448Secret(:final ed448Seed, :final mlDsaSecretKey) => (d) => signComposite87(ed448Seed, mlDsaSecretKey, d),
+      X25519Secret() ||
+      MlKemX25519Secret() ||
+      MlKemX448Secret() ||
+      KyberSecret() => throw PgpException(PgpProblem.unsupported, detail: signer.name),
       DelegatedSecret(:final sign) => (d) => sign(signer, Uint8List.fromList(d)),
       _ => throw PgpException(PgpProblem.unsupported, detail: signer.name),
     },

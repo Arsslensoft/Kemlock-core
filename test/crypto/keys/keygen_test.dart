@@ -48,9 +48,17 @@ Future<void> _expectSignatureChecks(ParsedKey key) async {
         ..init(false, pc.PublicKeyParameter<pc.RSAPublicKey>(pc.RSAPublicKey(publicN, e)));
       expect(verifier.verifySignature(Uint8List.fromList(_message), signature), isTrue);
     case (PqMaterial(parameters: PqParameters.mlDsa65, :final expanded), RawPublicHalf(:final bytes)):
-      // Kemlock doesn't sign with ML-DSA; the secret key must give back
-      // the public key.
       expect(MlDsa65.publicKeyOf(expanded), bytes);
+      final sig = MlDsa65.sign(expanded, _message);
+      expect(MlDsa65.verify(bytes, _message, sig), isTrue);
+    case (PqMaterial(parameters: PqParameters.mlDsa87, :final expanded), RawPublicHalf(:final bytes)):
+      expect(MlDsa87.publicKeyOf(expanded), bytes);
+      final sig = MlDsa87.sign(expanded, _message);
+      expect(MlDsa87.verify(bytes, _message, sig), isTrue);
+    case (final Mldsa44Ed25519Material composite, RawPublicHalf(:final bytes)):
+      final sig = await mldsa44Ed25519Sign(composite, _message);
+      expect(await mldsa44Ed25519Verify(bytes, _message, sig), isTrue);
+      expect(await mldsa44Ed25519Verify(bytes, utf8.encode('another'), sig), isFalse);
     default:
       fail('no signature check for ${key.algorithm}');
   }
@@ -129,10 +137,10 @@ void main() {
       }
     }
 
-    test('the defaults are Ed25519 for SSH and signing keys and X25519 for exchange keys', () {
-      expect(generatedAlgorithms[KeyKind.ssh]!.first, GeneratedAlgorithm.ed25519);
-      expect(generatedAlgorithms[KeyKind.signing]!.first, GeneratedAlgorithm.ed25519);
-      expect(generatedAlgorithms[KeyKind.exchange]!.first, GeneratedAlgorithm.x25519);
+    test('the defaults are post-quantum: ML-DSA-44 + Ed25519 for SSH, ML-DSA-87 for signing, ML-KEM-1024 for exchange', () {
+      expect(generatedAlgorithms[KeyKind.ssh]!.first, GeneratedAlgorithm.mldsa44Ed25519);
+      expect(generatedAlgorithms[KeyKind.signing]!.first, GeneratedAlgorithm.mlDsa87);
+      expect(generatedAlgorithms[KeyKind.exchange]!.first, GeneratedAlgorithm.mlKem1024);
     });
 
     test('an SSH Ed25519 key gives an ssh-ed25519 line', () async {
