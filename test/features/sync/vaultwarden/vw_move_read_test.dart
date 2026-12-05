@@ -168,25 +168,32 @@ void main() {
       test('a read that would take many entries off this phone asks first, and goes on with the answer', () async {
         final target = await makeHome(server, mode);
         final local = [for (var i = 0; i < 8; i++) _account('acc-$i', issuer: 'Site $i', secret: 'JBSWY3DPEHPK3PX${'ABCDEFGH'[i]}')];
-        final state = ScopeState(known: [for (final account in local) account.id], lastSyncAt: 1000);
+        final items = [for (final account in local) await put(target, account)];
+        final first = await read(target, local: Lists(accounts: local));
+        expect(first.doc.accounts, hasLength(8));
+        final state = ScopeState(known: first.known, lastSyncAt: server.revision + 500, extra: first.state);
+        // The home loses them all, as a server that withholds items would
+        for (final item in items) {
+          server.purge(item['id']! as String);
+        }
 
         await expectLater(
           read(
             target,
-            local: Lists(accounts: local),
+            local: Lists(accounts: first.doc.accounts),
             state: state,
           ),
           throwsA(isA<VwSyncError>().having((e) => e.count, 'count', 8)),
         );
         final remove = await read(
           target,
-          local: Lists(accounts: local),
+          local: Lists(accounts: first.doc.accounts),
           state: state,
           choice: RemovalChoice.remove,
         );
         final keep = await read(
           target,
-          local: Lists(accounts: local),
+          local: Lists(accounts: first.doc.accounts),
           state: state,
           choice: RemovalChoice.keep,
         );
