@@ -165,8 +165,6 @@ void main() {
         );
       }
     });
-
-    });
   });
 
   group('a second step', () {

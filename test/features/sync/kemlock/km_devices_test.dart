@@ -11,7 +11,7 @@ import 'fake_kemlock_accounts.dart';
 import 'fake_kemlock_server.dart';
 
 void main() {
-  test('the device list reads each device's last use, this phone and trust', () async {
+  test('the device list reads each device\'s last use, this phone and trust', () async {
     final server = FakeKemlockAccountServer()
       ..deviceList = [
         {
