@@ -1,5 +1,5 @@
 /// What the scheduler asks of Kemlock Server sync: one run of the vault's own
-/// scope, as `VaultwardenBackend.sync` is for Vaultwarden. `km_sync.dart`
+/// scope. `km_sync.dart`
 /// holds the run, and the app's host makes the backend that signs in, keeps
 /// the session sealed and calls it.
 ///

@@ -99,8 +99,7 @@ class KemlockTarget {
   /// The vault's server list, the home first.
   final List<KemlockServer> servers;
 
-  /// This phone's device id: the Vaultwarden one for a vault that syncs or synced with Vaultwarden
-  /// on the same server, so the server shows one device for both APIs, else one made for this vault.
+  /// This phone's device id, made for this vault.
   final String deviceId;
 
   /// The home's epoch, which a promotion record must exceed.

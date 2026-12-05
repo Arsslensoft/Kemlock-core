@@ -20,7 +20,7 @@ import 'km_session.dart';
 /// a member it doesn't list (`deny_unknown_fields`). The push token is not one: it goes to
 /// [KmAuthApi.registerPushToken] once the device is signed in.
 class KmDeviceInfo {
-  const KmDeviceInfo({required this.name, required this.kind, this.id, this.bitwardenDeviceId, this.deviceType});
+  const KmDeviceInfo({required this.name, required this.kind, this.id, this.deviceType});
 
   /// The device id this phone kept from an earlier sign-in, null on the first.
   final String? id;
@@ -31,13 +31,7 @@ class KmDeviceInfo {
   /// `kemlock-android` or `kemlock-ios`.
   final String kind;
 
-  /// The vault's Vaultwarden device identifier (`VwCredentials.deviceId`), when it syncs or synced with
-  /// Vaultwarden on this server's Bitwarden API, so the server shows one device for both (sent as
-  /// `device.bitwardenDeviceIdentifier`, 1 to 256 bytes; binding the first DPoP key to that row doesn't sign the
-  /// phone out of Vaultwarden sync). Sent only when there is one.
-  final String? bitwardenDeviceId;
-
-  /// With kind `kemlock-browser`: the browser, numbered as Bitwarden numbers its device types (2 Chrome, 3 Firefox, 5
+  /// With kind `kemlock-browser`: the browser, by its number (2 Chrome, 3 Firefox, 5
   /// Edge). The server refuses it with any other kind, so only the browser extension sets it.
   final int? deviceType;
 
@@ -46,7 +40,6 @@ class KmDeviceInfo {
     'name': name,
     'kind': kind,
     'deviceType': ?deviceType,
-    'bitwardenDeviceIdentifier': ?bitwardenDeviceId,
   };
 }
 
@@ -184,20 +177,6 @@ class KmGrant {
   final KmTokens tokens;
   final String userId;
   final String deviceId;
-}
-
-/// What `POST /auth/bitwarden/start` answers: OPAQUE's registration response, the ticket the last message carries,
-/// and the second-step methods the account owes. The Compatible account's user key as Bitwarden keeps it (an
-/// `EncString` under the Bitwarden master key) and its id are not in the contract's answer; the client reads them
-/// from `key` and `userId` when the server sends them, and stops when it doesn't.
-class KmBitwardenStart {
-  const KmBitwardenStart({required this.response, required this.ticket, this.twoFactor = const [], this.key, this.userId});
-
-  final Uint8List response;
-  final String ticket;
-  final List<String> twoFactor;
-  final String? key;
-  final String? userId;
 }
 
 /// A sign-in's answer: tokens, or the second step the account owes (`status` `signed_in` or `two_factor_required`).
@@ -518,8 +497,7 @@ class KmApprovalRequest {
   final Uint8List? publicKey;
 }
 
-/// One of the account's devices with each API's last use, as `GET /kem/v1/devices` lists them (the server's app
-/// contract, not built yet).
+/// One of the account's devices with its last use, as `GET /kem/v1/devices` lists them.
 class KmDevice {
   const KmDevice({
     required this.id,
@@ -528,7 +506,6 @@ class KmDevice {
     this.createdAt,
     this.lastSeen,
     this.lastKemlock,
-    this.lastBitwarden,
     this.current = false,
     this.trusted = false,
   });
@@ -543,7 +520,6 @@ class KmDevice {
       createdAt: DateTime.tryParse(asString(json['createdAt'])),
       lastSeen: DateTime.tryParse(asString(json['lastSeenAt'])),
       lastKemlock: DateTime.tryParse(asString(json['lastKemlockUseAt'])),
-      lastBitwarden: DateTime.tryParse(asString(json['lastBitwardenUseAt'])),
       current: json['current'] == true,
       trusted: json['trusted'] == true,
     );
@@ -554,14 +530,11 @@ class KmDevice {
   final String kind;
   final DateTime? createdAt;
 
-  /// Its last request on either API.
+  /// Its last request.
   final DateTime? lastSeen;
 
   /// Its last use of the Kemlock API, or null for never.
   final DateTime? lastKemlock;
-
-  /// Its last use of the Bitwarden API, or null for never.
-  final DateTime? lastBitwarden;
 
   /// This phone.
   final bool current;
@@ -723,40 +696,6 @@ class KmAuthApi {
   /// for the sign-in that owes it. Answers 204.
   Future<void> sendEmailCode(Uri server, String challenge) async {
     await api.call('POST', server, '/auth/two-factor/email/send', body: {'challenge': challenge});
-  }
-
-  // ─── A Compatible account's first sign-in (the server's app contract; not built on the server yet) ────
-
-  /// The account's Bitwarden KDF from the Bitwarden API's own prelogin, `POST /identity/accounts/prelogin`. The
-  /// caller reads it with `BwKdf.fromJson`'s bounds before anything is derived.
-  Future<Map<String, Object?>> bitwardenPrelogin(Uri server, String email) async =>
-      (await api.call('POST', server, '/identity/accounts/prelogin', body: {'email': email.trim()}, proof: false, root: true))!;
-
-  /// `POST /auth/bitwarden/start`: the Bitwarden master-password hash, once, with OPAQUE's registration request,
-  /// needing only a DPoP proof. A 409 says the account already has OPAQUE or keys.
-  Future<KmBitwardenStart> bitwardenStart(Uri server, String email, String masterPasswordHash, Uint8List request) async {
-    final json = (await api.call(
-      'POST',
-      server,
-      '/auth/bitwarden/start',
-      body: {'email': email.trim(), 'masterPasswordHash': masterPasswordHash, 'request': b64urlEncode(request)},
-    ))!;
-    final response = json['response'];
-    final ticket = json['ticket'];
-    if (response is! String || ticket is! String) throw const KmError(KmProblem.server, message: 'a Bitwarden start answer');
-    return KmBitwardenStart(
-      response: _bytes(response),
-      ticket: ticket,
-      twoFactor: asStrings(json['twoFactor']) ?? const [],
-      key: asOptionalString(json['key']),
-      userId: asOptionalString(json['userId']),
-    );
-  }
-
-  /// `POST /auth/bitwarden/finish` (204): the ticket, the OPAQUE record, the Argon2id settings and salt, the key
-  /// fields as `register/finish` has them, and the second step's code when one was owed.
-  Future<void> bitwardenFinish(Uri server, Map<String, Object?> body) async {
-    await api.call('POST', server, '/auth/bitwarden/finish', body: body);
   }
 
   // ─── Keys ──────────────────────────────────────────────────────────────

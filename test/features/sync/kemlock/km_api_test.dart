@@ -76,7 +76,7 @@ void main() {
     test('a server is told from other servers by its config', () async {
       final api = _api(
         (_) async => _json({
-          'server': 'vaultwarden',
+          'server': 'another-server',
           'apiVersions': ['v1'],
         }),
       );

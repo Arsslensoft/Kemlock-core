@@ -27,7 +27,7 @@ Future<Uint8List> cheapArgon2(Uint8List password, Uint8List salt, Argon2idSettin
 final fakeSalt = Uint8List.fromList(List.generate(16, (i) => i + 1));
 
 /// The members of the server's `DeviceDto`.
-const _deviceMembers = {'id', 'name', 'kind', 'bitwardenDeviceIdentifier'};
+const _deviceMembers = {'id', 'name', 'kind'};
 
 /// OPAQUE as bytes with no group arithmetic: the server's record is a hash of the master key, and the messages are hashes of
 /// the record, so a wrong password fails at the phone's check of the server's proof, as the real client's does, and a server
@@ -153,9 +153,9 @@ class FakeApproval {
   DateTime get expiresAt => createdAt.add(const Duration(minutes: 15));
 }
 
-/// [FakeKemlockServer] with the sign-in routes: the ways in, prelogin, OPAQUE (the fake's), the Bitwarden-hash route, enrolment,
-/// the second step and the account's keys. It keeps what it saw, so a test can check what was sent: the Bitwarden hashes
-/// received, the devices that signed in, and how many OPAQUE starts there were.
+/// [FakeKemlockServer] with the sign-in routes: the ways in, prelogin, OPAQUE (the fake's), the second step and the
+/// account's keys. It keeps what it saw, so a test can check what was sent: the devices that signed in, and how many
+/// OPAQUE starts there were.
 class FakeKemlockAccountServer extends FakeKemlockServer {
   FakeKemlockAccountServer({super.userId});
 
@@ -175,22 +175,6 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   var opaqueEpoch = 1;
   int? rekeyOpaqueEpoch;
   final epochRekeys = <Map<String, Object?>>[];
-
-  /// The Bitwarden API's prelogin answer for the account (`/identity/accounts/prelogin`).
-  Map<String, Object?>? bitwarden;
-
-  /// The second-step methods the account has on, as the Bitwarden enrolment sees them. As the server's `start` lists them:
-  /// `totp` when it is on, and `recovery` whenever any method is. `finish` then wants a TOTP code or the recovery code
-  /// (403 with none, 401 for a wrong one). How many times the Bitwarden prelogin was read.
-  var enrolTwoFactor = <String>[];
-
-  /// An older server's `start`, which lists no method at all although [enrolTwoFactor] has some.
-  var listsNoEnrolMethods = false;
-  var bitwardenPrelogins = 0;
-
-  /// The Bitwarden hash the route takes, and the user key it hands back as an `EncString`.
-  String? bitwardenHashExpected;
-  String? bitwardenUserKey;
 
   /// What `GET /account/keys` answers.
   Map<String, Object?> material = {};
@@ -225,9 +209,7 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   final securityKeyAnswers = <Map<String, Object?>>[];
 
   /// What was seen.
-  final bitwardenHashes = <String>[];
   final devicesSeen = <Map<String, Object?>>[];
-  final enrolments = <Map<String, Object?>>[];
   var opaqueStarts = 0;
   var preloginCalls = 0;
   final signedOut = <String>[];
@@ -303,14 +285,6 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   }
 
   @override
-  Future<http.Response?> otherRoute(http.Request request, String path) async {
-    if (path != '/identity/accounts/prelogin') return null;
-    bitwardenPrelogins++;
-    final bw = bitwarden;
-    return bw == null ? problem(404, 'not-found') : answer(bw);
-  }
-
-  @override
   Future<http.Response?> openRoute(http.Request request, String route) async {
     if (route == '/auth/methods') return answer(methods);
     preloginCalls++;
@@ -365,37 +339,6 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
         if (space != null) return problem(403, 'sso-required', extra: {'spaceId': space});
         devicesSeen.add(body['device']! as Map<String, Object?>);
         return _signedIn(jkt, extra: {if (rekeyOpaqueEpoch != null) 'rekeyOpaqueEpoch': rekeyOpaqueEpoch});
-      case '/auth/bitwarden/start':
-        bitwardenHashes.add(body['masterPasswordHash']! as String);
-        // An account that has OPAQUE or keys is a 409, as the contract says, which is how a wrong password looks here
-        if (opaqueRecord != null || material.containsKey('publicBundle')) return problem(409, 'already-enrolled');
-        if (body['masterPasswordHash'] != bitwardenHashExpected) return problem(401, 'unauthorized');
-        return answer({
-          'response': b64urlEncode(Uint8List(32)),
-          'ticket': 'ticket-1',
-          'twoFactor': listsNoEnrolMethods
-              ? <String>[]
-              : [if (enrolTwoFactor.contains('totp')) 'totp', if (enrolTwoFactor.isNotEmpty) 'recovery'],
-          'key': bitwardenUserKey,
-          'userId': userId,
-        });
-      case '/auth/bitwarden/finish':
-        if (body['ticket'] != 'ticket-1') return problem(401, 'unauthorized');
-        if (enrolTwoFactor.isNotEmpty) {
-          final code = body['twoFactorCode'];
-          if (code == null) return problem(403, 'two-factor-required');
-          final valid = (enrolTwoFactor.contains('totp') && code == totpCode) || code == recoveryCode;
-          if (!valid) return problem(401, 'unauthorized');
-        }
-        enrolments.add(body);
-        opaqueRecord = b64urlDecode(body['upload']! as String);
-        material = {
-          ...material,
-          'keyVersion': 1,
-          'wrappedRootKey': body['wrappedRootKey'],
-          for (final key in const ['publicBundle', 'bundleSignature', 'sealedPrivateKeys']) key: body[key],
-        };
-        return answer({}, status: 204);
       case '/auth/sso/start':
         final state = body['state'];
         if (state is! String || state.length < 16) return problem(400, 'invalid-request');
