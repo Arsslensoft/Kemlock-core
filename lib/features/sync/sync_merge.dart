@@ -421,14 +421,21 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
 ({SyncDoc doc, List<String> known}) mergeScope(Lists local, List<String> known, SyncDoc? remote, {int? now, Object? anchors}) {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final remoteTombs = remote?.deleted ?? const <Tombstone>[];
+  // The report settings item is never deleted (docs/security-reports.md, section 7): a device that doesn't carry it in its lists
+  // must not read "known, but gone here" as a deletion, and a tombstone an older version wrote for it is not applied
+  final settingsIds = {
+    for (final item in local.settings) item.id,
+    for (final item in remote?.settings ?? const <ReportSettings>[]) item.id,
+  };
   final tombs = <String, int>{};
   for (final tomb in remoteTombs) {
+    if (settingsIds.contains(tomb.id)) continue;
     tombs[tomb.id] = max(tomb.at, tombs[tomb.id] ?? 0);
   }
 
   final here = {...local.ids};
   for (final id in known) {
-    if (!here.contains(id)) tombs[id] = max(at, tombs[id] ?? 0);
+    if (!here.contains(id) && !settingsIds.contains(id)) tombs[id] = max(at, tombs[id] ?? 0);
   }
 
   tombs.removeWhere((_, deletedAt) => deletedAt < at - tombstoneTtlMs);

@@ -52,6 +52,35 @@ void main() {
     expect(merged.doc.settings.single.leakCheck.value, isFalse);
   });
 
+  test('a device that carries no settings in its lists does not delete the settings item it knew', () {
+    final remote = SyncDoc(settings: [_settings(leak: true, leakAt: 10)]);
+    final merged = mergeScope(const Lists(), [_id], remote, now: 1000);
+    expect(merged.doc.settings.single.leakCheck.value, isTrue);
+    expect(merged.doc.deleted, isEmpty);
+    expect(merged.known, [_id]);
+  });
+
+  test('a settings item already tombstoned by an older version is not deleted by the tombstone', () {
+    final remote = SyncDoc(
+      settings: [_settings(leak: true, leakAt: 10)],
+      deleted: [Tombstone(id: _id, at: 500)],
+    );
+    final merged = mergeScope(const Lists(), const [], remote, now: 1000);
+    expect(merged.doc.settings, hasLength(1));
+    expect(merged.doc.deleted, isEmpty);
+  });
+
+  test('other entries a device lost are still deleted', () {
+    final remote = SyncDoc(
+      logins: [const Login(id: 'l1', name: 'Mail', addedAt: 1)],
+      settings: [_settings(leak: true, leakAt: 10)],
+    );
+    final merged = mergeScope(const Lists(), [_id, 'l1'], remote, now: 1000);
+    expect(merged.doc.logins, isEmpty);
+    expect(merged.doc.deleted.map((tomb) => tomb.id), ['l1']);
+    expect(merged.doc.settings, hasLength(1));
+  });
+
   test('settings stay in the vault’s own scope', () {
     final lists = Lists(settings: [_settings()]);
     expect(scopeLists(lists, null).settings, hasLength(1));
