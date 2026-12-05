@@ -40,7 +40,8 @@ void main() {
   });
 
   test('two first writes merge into one item, and the one that sends less wins a tie', () {
-    final merged = mergeScope(Lists(settings: [_settings(leak: true, leakAt: 10)]), const [], SyncDoc(settings: [_settings(leakAt: 10)]), now: 1000);
+    final local = Lists(settings: [_settings(leak: true, leakAt: 10)]);
+    final merged = mergeScope(local, const [], SyncDoc(settings: [_settings(leakAt: 10)]), now: 1000);
     expect(merged.doc.settings, hasLength(1));
     expect(merged.doc.settings.single.leakCheck.value, isFalse);
   });

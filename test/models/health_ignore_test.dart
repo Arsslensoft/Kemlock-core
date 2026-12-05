@@ -37,7 +37,10 @@ void main() {
 
   test('setting an entry leaves the others, and what an entry holds beyond at and context, as they were', () {
     final extra = withHealthIgnore(_read(_ignored).extra, 'exposed', const HealthIgnoreEntry(at: 12, context: 'x'));
-    expect(jsonEncode(extra[healthIgnoreKey]), '{"weak":{"at":9,"context":""},"noTwoStep":{"at":9,"context":"","by":"phone"},"exposed":{"at":12,"context":"x"}}');
+    expect(
+      jsonEncode(extra[healthIgnoreKey]),
+      '{"weak":{"at":9,"context":""},"noTwoStep":{"at":9,"context":"","by":"phone"},"exposed":{"at":12,"context":"x"}}',
+    );
     expect(jsonEncode(_read(_old).copyWith(extra: extra).toJson()), contains('"healthIgnore":{"weak"'));
   });
 
@@ -67,7 +70,8 @@ void main() {
   });
 
   test('changing the password removes the dismissals about the password and keeps the others', () {
-    final login = _read(_ignored).copyWith(extra: withHealthIgnore(_read(_ignored).extra, 'reused', const HealthIgnoreEntry(at: 9, context: 'l1,l2')));
+    final base = _read(_ignored);
+    final login = base.copyWith(extra: withHealthIgnore(base.extra, 'reused', const HealthIgnoreEntry(at: 9, context: 'l1,l2')));
     final changed = login.withPassword('two', 20);
     expect(readHealthIgnore(changed.extra).keys, ['noTwoStep']);
     expect(changed.passwordChangedAt, 20);

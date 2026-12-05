@@ -74,8 +74,15 @@ void main() {
   });
 
   group('merge', () {
-    ReportSettings make({bool leak = false, int leakAt = 0, bool refresh = false, int refreshAt = 0, int days = 365, int daysAt = 0, Map<String, Object?> extra = const {}}) =>
-        ReportSettings(
+    ReportSettings make({
+      bool leak = false,
+      int leakAt = 0,
+      bool refresh = false,
+      int refreshAt = 0,
+      int days = 365,
+      int daysAt = 0,
+      Map<String, Object?> extra = const {},
+    }) => ReportSettings(
           id: 's1',
           leakCheck: SettingValue(leak, leakAt),
           listRefresh: SettingValue(refresh, refreshAt),
