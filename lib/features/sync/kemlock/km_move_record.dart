@@ -15,6 +15,8 @@
 /// the next copy sends again even though they are in [sent], and [redoFiles] the attachments whose file a
 /// check found wrong, which the next files step uploads again; each is written only when there are some.
 ///
+/// A record an older build trimmed to `{v, source, done: true, finishedAt}` reads as finished ([KmMoveStep.done]).
+///
 /// Like the other settings classes, it keeps the keys it doesn't know and writes them back.
 ///
 /// Pure Dart, no Flutter.
@@ -82,12 +84,14 @@ class KmMoveRecord {
     if (json is! Map<String, Object?> || json['v'] != kmMoveVersion) return null;
     final source = json['source'];
     if (source is! String || source.isEmpty) return null;
+    // An older build trimmed a finished record to `{v, source, done: true, finishedAt}`, with no step
+    final trimmed = json['done'] == true && json['step'] == null;
     return KmMoveRecord(
       source: source,
       server: asString(json['server']),
       home: asOptionalString(json['home']),
       mode: asOptionalString(json['mode']),
-      step: KmMoveStep.parse(json['step']) ?? KmMoveStep.sync,
+      step: trimmed ? KmMoveStep.done : KmMoveStep.parse(json['step']) ?? KmMoveStep.sync,
       sent: _strings(json['sent']),
       files: _strings(json['files']),
       redo: [if (json['redo'] case final List<Object?> redo) ...redo.whereType<String>()],
@@ -103,6 +107,7 @@ class KmMoveRecord {
         'home',
         'mode',
         'step',
+        'done',
         'sent',
         'files',
         'redo',
