@@ -269,8 +269,8 @@ class KmAccountMaterial {
   final Uint8List? bundleSignature;
   final Uint8List? sealedPrivateKeys;
 
-  /// Whether the account has a key bundle at all. A Compatible account that never signed in to Kemlock has none, and
-  /// nor has an SSO account before its first device makes its keys, whose fields the server leaves empty.
+  /// Whether the account has a key bundle at all. An SSO account has none before its first device makes its keys,
+  /// and the server leaves those fields empty.
   bool get hasKeys => (publicBundle?.isNotEmpty ?? false) && (sealedPrivateKeys?.isNotEmpty ?? false);
 }
 
@@ -500,7 +500,6 @@ class KmDevice {
     required this.kind,
     this.createdAt,
     this.lastSeen,
-    this.lastKemlock,
     this.current = false,
     this.trusted = false,
   });
@@ -514,7 +513,6 @@ class KmDevice {
       kind: asString(json['kind'], 'other'),
       createdAt: DateTime.tryParse(asString(json['createdAt'])),
       lastSeen: DateTime.tryParse(asString(json['lastSeenAt'])),
-      lastKemlock: DateTime.tryParse(asString(json['lastKemlockUseAt'])),
       current: json['current'] == true,
       trusted: json['trusted'] == true,
     );
@@ -527,9 +525,6 @@ class KmDevice {
 
   /// Its last request.
   final DateTime? lastSeen;
-
-  /// Its last use of the Kemlock API, or null for never.
-  final DateTime? lastKemlock;
 
   /// This phone.
   final bool current;
@@ -923,7 +918,7 @@ class KmAuthApi {
     await api.call('POST', server, '/devices/sign-out', token: token, body: {'deviceId': deviceId});
   }
 
-  // ─── Post-breach resilience (OPRF epoch re-key, Compatible -> KemlockOnly upgrade, passwordless) ──
+  // ─── Post-breach resilience (OPRF epoch re-key, passwordless) ──
 
   /// `POST /kem/v1/account/opaque-epoch/start`: starts lazy OPAQUE re-registration under the server's active epoch.
   Future<({int epoch, Uint8List response, String ticket})> opaqueEpochStart(Uri server, String token, Uint8List request) async {
@@ -955,24 +950,6 @@ class KmAuthApi {
     final epoch = asInt(json['epoch']);
     if (epoch == null) throw const KmError(KmProblem.server, message: 'an opaque-epoch finish answer');
     return epoch;
-  }
-
-  /// `POST /kem/v1/account/upgrade-mode/start`: starts `Compatible -> KemlockOnly` OPAQUE enrolment.
-  Future<({Uint8List response, String ticket})> upgradeModeStart(Uri server, String token, Uint8List request) async {
-    final json = (await api.call('POST', server, '/account/upgrade-mode/start', token: token, body: {'request': b64urlEncode(request)}))!;
-    final response = json['response'];
-    final ticket = json['ticket'];
-    if (response is! String || ticket is! String) throw const KmError(KmProblem.server, message: 'an upgrade-mode start answer');
-    return (response: _bytes(response), ticket: ticket);
-  }
-
-  /// `POST /kem/v1/account/upgrade-mode`: atomically rotates the root key, enrols 2SKD, and switches to `KemlockOnly`.
-  Future<({int keyVersion, KmGrant? grant})> upgradeModeFinish(Uri server, String token, Map<String, Object?> body) async {
-    final json = (await api.call('POST', server, '/account/upgrade-mode', token: token, body: body))!;
-    final keyVersion = asInt(json['keyVersion']);
-    if (keyVersion == null) throw const KmError(KmProblem.server, message: 'an upgrade-mode finish answer');
-    final tokens = json['tokens'];
-    return (keyVersion: keyVersion, grant: tokens is Map<String, Object?> ? _grant(tokens) : null);
   }
 
   /// `DELETE /kem/v1/account/password`: removes the master password (requires 2+ PRF passkeys and a current Recovery Kit).
