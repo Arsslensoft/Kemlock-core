@@ -244,6 +244,7 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
         tags: tags.isEmpty ? null : tags,
         pinned: _truthy(_cell(row, favorite)) ? true : null,
         accountId: accountId,
+        source: Login.fromCsv,
         addedAt: at,
       ),
     );
