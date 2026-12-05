@@ -8,6 +8,7 @@ library;
 import '../../core/public_suffix_list.dart';
 import '../../crypto/account/encoding.dart' show Owner;
 import '../../models/health_ignore.dart';
+import '../../models/item_link.dart' show ItemLinks;
 import '../../models/login.dart';
 import '../../models/otp_account.dart';
 import '../../models/passkey.dart';
@@ -92,7 +93,10 @@ ReportInput reportInputFromVault({
     for (final passkey in passkeys) passkey.id: {linkIdOf(passkey, account: account).toLowerCase(), passkey.id.toLowerCase()},
   };
 
-  final withCode = <String>{for (final login in logins) if (login.accountId != null) login.id};
+  final withCode = <String>{
+    for (final login in logins)
+      if (login.accountId != null) login.id,
+  };
   final passkeysOf = <String, Set<String>>{};
   for (final code in accounts) {
     for (final link in code.links.readable) {
@@ -175,9 +179,7 @@ ReportLogin _reportLogin(
     linkedPasskeyIds: passkeyIds,
     previousPasswords: hidden
         ? const []
-        : [
-            for (final previous in login.previousPasswords ?? const <PreviousPassword>[]) previous.password,
-          ],
+        : [for (final previous in login.previousPasswords ?? const <PreviousPassword>[]) previous.password],
     pinned: login.isPinned,
     healthIgnore: ignores,
   );

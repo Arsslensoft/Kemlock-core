@@ -174,8 +174,7 @@ class StrengthMatcher {
       subs = dedup(nextSubs);
     }
     return [
-      for (final sub in subs)
-        {for (final (l33tChr, chr) in sub) l33tChr: chr},
+      for (final sub in subs) {for (final (l33tChr, chr) in sub) l33tChr: chr},
     ];
   }
 

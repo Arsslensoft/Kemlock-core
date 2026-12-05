@@ -49,10 +49,7 @@ class HealthIgnoreEntry {
 Map<String, HealthIgnoreEntry> readHealthIgnore(Map<String, Object?> extra) {
   final raw = extra[healthIgnoreKey];
   if (raw is! Map<String, Object?>) return const {};
-  return {
-    for (final MapEntry(:key, :value) in raw.entries)
-      if (HealthIgnoreEntry.fromJson(value) case final entry?) key: entry,
-  };
+  return {for (final MapEntry(:key, :value) in raw.entries) key: ?HealthIgnoreEntry.fromJson(value)};
 }
 
 /// [extra] with the dismissal of [kind] set to [entry], or removed when [entry] is null. The other entries stay as they

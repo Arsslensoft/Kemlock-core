@@ -18,13 +18,19 @@ ReportSettings _settings({bool leak = false, int leakAt = 0, int days = 365, int
 
 void main() {
   test('a sync file without settings is the file it always was', () {
-    const doc = SyncDoc(logins: [Login(id: 'l1', name: 'Mail', addedAt: 1)]);
+    const doc = SyncDoc(
+      logins: [Login(id: 'l1', name: 'Mail', addedAt: 1)],
+    );
     expect(doc.toJson().containsKey('settings'), isFalse);
     expect(SyncDoc.fromJson(doc.toJson()), doc);
   });
 
   test('settings go through the sync file and keep their unknown fields', () {
-    final doc = SyncDoc(settings: [ReportSettings.fromJson({..._settings(leak: true, leakAt: 5).toJson(), 'later': 1})]);
+    final doc = SyncDoc(
+      settings: [
+        ReportSettings.fromJson({..._settings(leak: true, leakAt: 5).toJson(), 'later': 1}),
+      ],
+    );
     final read = SyncDoc.fromJson(jsonDecode(jsonEncode(doc.toJson())) as Map<String, Object?>);
     expect(read.settings.single.leakCheck.value, isTrue);
     expect(read.settings.single.extra, {'later': 1});

@@ -29,10 +29,7 @@ void main() {
   test('a login with healthIgnore keeps it, byte for byte', () {
     final login = _read(_ignored);
     expect(jsonEncode(login.toJson()), _ignored);
-    expect(readHealthIgnore(login.extra), {
-      'weak': const HealthIgnoreEntry(at: 9),
-      'noTwoStep': const HealthIgnoreEntry(at: 9),
-    });
+    expect(readHealthIgnore(login.extra), {'weak': const HealthIgnoreEntry(at: 9), 'noTwoStep': const HealthIgnoreEntry(at: 9)});
   });
 
   test('setting an entry leaves the others, and what an entry holds beyond at and context, as they were', () {

@@ -73,7 +73,10 @@ class BreachesFile {
   /// breach list has always used ([Breach.fromHibp]).
   factory BreachesFile.fromHibp(Object? json, {required String generated}) {
     if (json is! List<Object?>) throw const FormatException('the breaches are not a list');
-    return BreachesFile(generated: _day(generated, 'generated'), rows: BreachList.fromHibp(json, updated: generated).entries);
+    return BreachesFile(
+      generated: _day(generated, 'generated'),
+      rows: BreachList.fromHibp(json, updated: generated).entries,
+    );
   }
 
   final String generated;

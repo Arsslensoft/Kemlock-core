@@ -452,12 +452,7 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
   final cards = _mergeEntries(local.cards, remote?.cards ?? const <PaymentCard>[], tombs);
   final identities = _mergeEntries(local.identities, remote?.identities ?? const <Identity>[], tombs);
   final files = _mergeEntries(local.files, remote?.files ?? const <VaultFile>[], tombs);
-  final settings = _mergeEntries(
-    local.settings,
-    remote?.settings ?? const <ReportSettings>[],
-    tombs,
-    combine: _mergeSettings,
-  );
+  final settings = _mergeEntries(local.settings, remote?.settings ?? const <ReportSettings>[], tombs, combine: _mergeSettings);
 
   // A deletion the server already had keeps the keys this version doesn't know.
   final had = {for (final tomb in remoteTombs) tomb.id: tomb};

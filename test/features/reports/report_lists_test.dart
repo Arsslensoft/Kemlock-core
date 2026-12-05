@@ -64,7 +64,10 @@ void main() {
 
     test('read an object of domains and a list of pairs alike, sorted, lower case, with https documentation only', () {
       final fromObject = read({
-        'B.example ': {'documentation': 'https://b.example/2fa', 'methods': ['totp']},
+        'B.example ': {
+          'documentation': 'https://b.example/2fa',
+          'methods': ['totp'],
+        },
         'a.example': {'documentation': 'http://a.example/2fa'},
         'c.example': <String, Object?>{},
       });
@@ -73,8 +76,14 @@ void main() {
       expect(fromObject.sites['b.example']!.documentation, 'https://b.example/2fa');
       final fromPairs = read([
         ['c.example', <String, Object?>{}],
-        ['b.example', {'documentation': 'https://b.example/2fa'}],
-        ['a.example', {'documentation': 'http://a.example/2fa'}],
+        [
+          'b.example',
+          {'documentation': 'https://b.example/2fa'},
+        ],
+        [
+          'a.example',
+          {'documentation': 'http://a.example/2fa'},
+        ],
       ]);
       expect(fromPairs.toFileText(), fromObject.toFileText());
     });
@@ -82,7 +91,10 @@ void main() {
     test('keep the copy of a domain that has documentation when two keys fall on one domain', () {
       final file = read([
         ['a.example', <String, Object?>{}],
-        ['A.example', {'documentation': 'https://a.example/2fa'}],
+        [
+          'A.example',
+          {'documentation': 'https://a.example/2fa'},
+        ],
       ]);
       expect(file.sites['a.example']!.documentation, 'https://a.example/2fa');
     });
@@ -97,7 +109,13 @@ void main() {
 
     test('drop an address that is not https, has a space or has no host', () {
       for (final bad in ['http://x.example/', 'https://', 'https:///a', 'https://x.example/a b', 'ftp://x.example', '//x.example', '']) {
-        expect(read({'a.example': {'documentation': bad}}).sites['a.example']!.documentation, isNull, reason: bad);
+        expect(
+          read({
+            'a.example': {'documentation': bad},
+          }).sites['a.example']!.documentation,
+          isNull,
+          reason: bad,
+        );
       }
       expect(isHttpsUrl('https://x.example/a?b=c#d'), isTrue);
     });
@@ -134,10 +152,18 @@ void main() {
         (json) => json['source'] = '',
         (json) => json['licence'] = 3,
         (json) => json['rows'] = 'none',
-        (json) => json['rows'] = [['Adobe', 'Adobe', 'adobe.com', '2013-10-04', '2013-12-04', 1]],
-        (json) => json['rows'] = [['Adobe', 'Adobe', 'adobe.com', '2013-10-04', '2013-12-04', 1, 2]],
-        (json) => json['rows'] = [['Adobe', 'Adobe', 'adobe.com', '2013-10-04', '2013-12-04', 1, 1, 'extra']],
-        (json) => json['rows'] = [['Adobe', 'Adobe', 'adobe.com', 'soon', '2013-12-04', 1, 1]],
+        (json) => json['rows'] = [
+          ['Adobe', 'Adobe', 'adobe.com', '2013-10-04', '2013-12-04', 1],
+        ],
+        (json) => json['rows'] = [
+          ['Adobe', 'Adobe', 'adobe.com', '2013-10-04', '2013-12-04', 1, 2],
+        ],
+        (json) => json['rows'] = [
+          ['Adobe', 'Adobe', 'adobe.com', '2013-10-04', '2013-12-04', 1, 1, 'extra'],
+        ],
+        (json) => json['rows'] = [
+          ['Adobe', 'Adobe', 'adobe.com', 'soon', '2013-12-04', 1, 1],
+        ],
         (json) => json['rows'] = ['Adobe'],
       ]) {
         final json = breaches();
@@ -152,8 +178,12 @@ void main() {
         (json) => json['sites'] = {'Not A Domain': <String, Object?>{}},
         (json) => json['sites'] = {'A.example': <String, Object?>{}},
         (json) => json['sites'] = {'a.example': 'x'},
-        (json) => json['sites'] = {'a.example': {'documentation': 'http://a.example'}},
-        (json) => json['sites'] = {'a.example': {'documentation': 4}},
+        (json) => json['sites'] = {
+          'a.example': {'documentation': 'http://a.example'},
+        },
+        (json) => json['sites'] = {
+          'a.example': {'documentation': 4},
+        },
         (json) => json['sites'] = [],
         (json) => json['generated'] = null,
       ]) {

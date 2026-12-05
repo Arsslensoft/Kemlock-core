@@ -155,7 +155,9 @@ void main() {
     final big = ReportLists(
       breaches: current.breaches,
       twoFactor: _sites(
-        {for (final name in ['a', 'b', 'c', 'd']) '$name.example': <String, Object?>{}},
+        {
+          for (final name in ['a', 'b', 'c', 'd']) '$name.example': <String, Object?>{},
+        },
         twoFactorSource,
         twoFactorLicence,
       ),
@@ -200,7 +202,10 @@ void main() {
     expect(refresh().inUse(current).twoFactor.sites.keys, ['z.example']);
     store.setItem(
       keyReportTwoFactor,
-      jsonEncode({..._sites({'z.example': <String, Object?>{}}, twoFactorSource, twoFactorLicence).toJson(), 'generated': '2026-10-31'}),
+      jsonEncode({
+        ..._sites({'z.example': <String, Object?>{}}, twoFactorSource, twoFactorLicence).toJson(),
+        'generated': '2026-10-31',
+      }),
     );
     expect(refresh().inUse(current).twoFactor, same(current.twoFactor));
     store.setItem(keyReportTwoFactor, 'not json');

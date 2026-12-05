@@ -114,14 +114,12 @@ void main() {
         ],
       );
       expect(
-        matcher
-            .enumerateL33tSubs({
-              'i': ['1', '!'],
-              'l': ['1', '|'],
-              't': ['+', '7'],
-              'o': ['0'],
-            })
-            .length,
+        matcher.enumerateL33tSubs({
+          'i': ['1', '!'],
+          'l': ['1', '|'],
+          't': ['+', '7'],
+          'o': ['0'],
+        }).length,
         10,
       );
     });
@@ -296,12 +294,7 @@ void main() {
   group('omnimatch', () {
     test('joins every matcher, ordered by start then end, each matcher first on a tie', () {
       final matches = matcher.omnimatch('letmein1999');
-      expect(matches.map(_at), [
-        'dictionary:0-6:letmein',
-        'regex:7-10:1999',
-        'date:7-10:1999',
-        'repeat:8-10:999',
-      ]);
+      expect(matches.map(_at), ['dictionary:0-6:letmein', 'regex:7-10:1999', 'date:7-10:1999', 'repeat:8-10:999']);
       expect(matches[2].year, 2009);
       expect(matches[3].baseToken, '9');
       expect(matches[3].baseGuesses, 12);
@@ -321,10 +314,17 @@ void main() {
     test('counts the ways to capitalise', () {
       double variations(String token) =>
           uppercaseVariations(StrengthMatch(pattern: MatchPattern.dictionary, i: 0, j: token.length - 1, token: token));
-      expect(
-        ['password', 'Password', 'passworD', 'PASSWORD', 'PAsSword', 'PASSWOrd', 'pAsSwOrD', 'A1', 'a'].map(variations),
-        [1, 2, 2, 2, 92, 36, 162, 2, 1],
-      );
+      expect(['password', 'Password', 'passworD', 'PASSWORD', 'PAsSword', 'PASSWOrd', 'pAsSwOrD', 'A1', 'a'].map(variations), [
+        1,
+        2,
+        2,
+        2,
+        92,
+        36,
+        162,
+        2,
+        1,
+      ]);
     });
 
     test('counts the ways to substitute', () {

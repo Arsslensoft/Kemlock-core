@@ -47,8 +47,10 @@ Future<void> main(List<String> args) async {
     File('$directory/breaches.json').writeAsStringSync(breaches.toFileText());
     File('$directory/two_factor.json').writeAsStringSync(twoFactor.toFileText());
     File('$directory/passkeys.json').writeAsStringSync(passkeys.toFileText());
-    stdout.writeln('${breaches.rows.length} breaches, ${twoFactor.sites.length} two-step sites and ${passkeys.sites.length} passkey sites '
-        'written to $directory.');
+    stdout.writeln(
+      '${breaches.rows.length} breaches, ${twoFactor.sites.length} two-step sites and ${passkeys.sites.length} passkey sites '
+      'written to $directory.',
+    );
   } on Object catch (error) {
     stderr.writeln('Nothing was written: $error');
     exitCode = 1;

@@ -320,8 +320,7 @@ bool _allLower(String word) => word.isNotEmpty && _noUpper(word, 0, word.length)
 bool _startUpper(String word) => word.length >= 2 && _isUpper(word.codeUnitAt(0)) && _noUpper(word, 1, word.length);
 
 /// `/^[^A-Z]+[A-Z]$/`
-bool _endUpper(String word) =>
-    word.length >= 2 && _isUpper(word.codeUnitAt(word.length - 1)) && _noUpper(word, 0, word.length - 1);
+bool _endUpper(String word) => word.length >= 2 && _isUpper(word.codeUnitAt(word.length - 1)) && _noUpper(word, 0, word.length - 1);
 
 /// `/^[^a-z]+$/`
 bool _allUpper(String word) {

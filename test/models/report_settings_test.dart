@@ -83,12 +83,12 @@ void main() {
       int daysAt = 0,
       Map<String, Object?> extra = const {},
     }) => ReportSettings(
-          id: 's1',
-          leakCheck: SettingValue(leak, leakAt),
-          listRefresh: SettingValue(refresh, refreshAt),
-          oldPasswordDays: SettingValue(days, daysAt),
-          extra: extra,
-        );
+      id: 's1',
+      leakCheck: SettingValue(leak, leakAt),
+      listRefresh: SettingValue(refresh, refreshAt),
+      oldPasswordDays: SettingValue(days, daysAt),
+      extra: extra,
+    );
 
     test('takes each field from the copy that changed it later', () {
       final a = make(leak: true, leakAt: 10, days: 30, daysAt: 5);

@@ -238,9 +238,7 @@ class ReportData {
   const ReportData({this.breaches = const [], this.twoFactor = const {}, this.passkeySites = const {}});
 
   factory ReportData.fromJson(Map<String, Object?> json) => ReportData(
-    breaches: [
-      for (final row in _list(json['breaches'])) ?Breach.fromRow(row),
-    ],
+    breaches: [for (final row in _list(json['breaches'])) ?Breach.fromRow(row)],
     twoFactor: _sites(json['twoFactor']),
     passkeySites: _sites(json['passkeySites']),
   );
@@ -305,8 +303,7 @@ class ReportInput {
     ],
     pwned: {
       if (_map(json['pwned']) case final counts?)
-        for (final MapEntry(:key, :value) in counts.entries)
-          if (asInt(value) case final count?) key: count,
+        for (final MapEntry(:key, :value) in counts.entries) key: ?asInt(value),
     },
     data: ReportData.fromJson(_map(json['data']) ?? const {}),
   );
@@ -359,14 +356,7 @@ class Finding {
   /// `kind:id,id`, with `@context` when [context] is not empty.
   String get id => '$kind:${itemIds.join(',')}${context.isEmpty ? '' : '@$context'}';
 
-  Map<String, Object?> toJson() => {
-    'kind': kind,
-    'severity': severity,
-    'itemIds': itemIds,
-    'context': context,
-    'id': id,
-    'detail': detail,
-  };
+  Map<String, Object?> toJson() => {'kind': kind, 'severity': severity, 'itemIds': itemIds, 'context': context, 'id': id, 'detail': detail};
 
   @override
   String toString() => 'Finding($id)';
@@ -383,8 +373,7 @@ class ReportResult {
     ],
     counts: {
       if (_map(json['counts']) case final counts?)
-        for (final MapEntry(:key, :value) in counts.entries)
-          if (asInt(value) case final count?) key: count,
+        for (final MapEntry(:key, :value) in counts.entries) key: ?asInt(value),
     },
     dismissed: _strings(json['dismissed']),
     score: asInt(json['score']),
