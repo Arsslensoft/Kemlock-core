@@ -483,12 +483,16 @@ class KmSendsApi {
   });
 
   /// `GET /sends`: the account's Sends, newest first. A Send that can't be read, a `sealedKey` that isn't base64url
-  /// included, is a `server` [KmError], so the page shows none rather than half.
+  /// included, is a `server` [KmError], so the page shows none rather than half. A row whose `sealedKey` is base64url of
+  /// another length than [sendSealedKeyLength] is a Send an older server made: it is left out, not an error.
   Future<List<KmSend>> list(Uri server, String token) => _owner(() async {
     final answer = await api.callBytes('GET', server, '/sends', token: token, maxBytes: KmApi.maxPageBytes);
     final json = _json(answer);
     if (json is! List<Object?>) throw const FormatException('the list of Sends is a list');
-    return [for (final send in json) KmSend.fromJson(send)];
+    return [
+      for (final send in json)
+        if (!_hasOtherKeyLength(send)) KmSend.fromJson(send),
+    ];
   });
 
   /// `GET /sends/{id}`.
@@ -584,4 +588,16 @@ class KmSendsApi {
   }
 
   Object? _json(Uint8List bytes) => jsonDecode(utf8.decode(bytes));
+
+  /// Whether [send] is a row whose `sealedKey` decodes to some other length than [sendSealedKeyLength].
+  static bool _hasOtherKeyLength(Object? send) {
+    if (send is! Map<String, Object?>) return false;
+    final key = send['sealedKey'];
+    if (key is! String) return false;
+    try {
+      return b64urlDecode(key).length != sendSealedKeyLength;
+    } on MalformedException {
+      return false;
+    }
+  }
 }
