@@ -387,7 +387,6 @@ class KmSignIn {
 
   _Route? _route;
   String? _email;
-  String? _password;
   String? _challenge;
   Uint8List? _masterKey;
   Uint8List? _authSecret;
@@ -399,6 +398,7 @@ class KmSignIn {
   Uint8List? _configOpaque2IdentityKey;
   Set<String>? _features;
   String? _domain;
+  var _opaqueVerified = false;
   var _newAccount = false;
   var _mfaViaSso = false;
 
@@ -432,7 +432,6 @@ class KmSignIn {
   /// so a wrong password and an unknown account look alike: OPAQUE's server proof doesn't verify.
   Future<KmSignInStep> password(String email, String password, {KmSecretKey? secretKey, KmSecretKeyV2? secretKeyV2}) async {
     _email = email.trim();
-    _password = password;
     final prelogin = await auth.prelogin(server, _email!);
     if (prelogin.authProtocolVersion < minAuthProtocolVersion) {
       throw const KmSignInError(KmSignInIssue.downgrade, detail: 'server downgraded authProtocolVersion');
@@ -560,6 +559,7 @@ class KmSignIn {
     }
     if (_exportKey != null) wipe(_exportKey!);
     _exportKey = finished.exportKey;
+    _opaqueVerified = true;
     _route = _Route.opaque;
     final KmSignInAnswer answer;
     try {
@@ -596,6 +596,7 @@ class KmSignIn {
     }
     if (_exportKey != null) wipe(_exportKey!);
     _exportKey = finished.exportKey;
+    _opaqueVerified = true;
     await rememberAuthProtocolVersion?.call(2);
     await rememberOpaque2ServerKey?.call(verifiedIdentityKey);
     _route = _Route.opaque;
@@ -821,7 +822,7 @@ class KmSignIn {
   /// The caller wipes [root].
   Future<KmAccount> openWithRoot(KmSession session, Uint8List root) async {
     final material = await _material(session);
-    return _open(session.userId, root, material, opaqueEnrolled: opaqueConfirmed);
+    return _open(session.userId, root, material, opaqueEnrolled: _opaqueVerified);
   }
 
   /// Opens the account with this phone's trusted-device key, or returns null when the phone is not trusted
@@ -840,7 +841,7 @@ class KmSignIn {
     );
     if (root == null) return null;
     try {
-      return await _open(session.userId, root, material, opaqueEnrolled: opaqueConfirmed);
+      return await _open(session.userId, root, material, opaqueEnrolled: _opaqueVerified);
     } finally {
       wipe(root);
     }
@@ -869,7 +870,7 @@ class KmSignIn {
       throw KmSignInError(KmSignInIssue.unreadable, detail: e.message);
     }
     try {
-      return await _open(session.userId, root, material, opaqueEnrolled: opaqueConfirmed);
+      return await _open(session.userId, root, material, opaqueEnrolled: _opaqueVerified);
     } finally {
       wipe(root);
     }
@@ -936,7 +937,7 @@ class KmSignIn {
       if (version != _firstKeyVersion) {
         throw KmSignInError(KmSignInIssue.unsupported, detail: 'the keys were stored at key version $version');
       }
-      return await _open(session.userId, root, await _material(session), opaqueEnrolled: opaqueConfirmed);
+      return await _open(session.userId, root, await _material(session), opaqueEnrolled: _opaqueVerified);
     } finally {
       wipe(root);
     }
@@ -993,7 +994,6 @@ class KmSignIn {
     _authProtocolVersion = 1;
     _rekeyOpaqueEpoch = null;
     _exportKey = null;
-    _password = null;
     _challenge = null;
   }
 }
