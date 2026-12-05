@@ -1,10 +1,9 @@
 /// Signing in to the Vaultwarden account of a move, step by step, for its sheet: the master password, a second step
-/// typed in (an authenticator code, an email code, a YubiKey code) and the account's personal API key. A session
+/// typed in (an authenticator code or an email code) and the account's personal API key. A session
 /// the move kept from before is renewed with its refresh token ([VwConnection]); this signs in again when that
 /// fails. Nothing here writes to the server.
 library;
 
-import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../../core/ids.dart';
@@ -36,7 +35,7 @@ class VwSignInNeedsStep extends VwSignInStep {
 
   /// The ones this app can do, in the order to offer them: each is a code typed in.
   List<int> get supported => [
-    for (final provider in const [VwTwoFactor.authenticator, VwTwoFactor.email, VwTwoFactor.yubikey])
+    for (final provider in const [VwTwoFactor.authenticator, VwTwoFactor.email])
       if (providers.contains(provider)) provider,
   ];
 }

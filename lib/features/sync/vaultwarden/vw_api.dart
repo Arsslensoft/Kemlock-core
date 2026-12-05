@@ -137,12 +137,11 @@ abstract final class VwTwoFactor {
   static const authenticator = 0;
   static const email = 1;
   static const duo = 2;
-  static const yubikey = 3;
   static const remember = 5;
   static const webauthn = 7;
 
   /// The ones this app can do: each is a code typed in.
-  static const supported = {authenticator, email, yubikey};
+  static const supported = {authenticator, email};
 }
 
 /// The code for the second step, as sent with the password again.
