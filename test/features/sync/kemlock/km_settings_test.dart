@@ -93,13 +93,6 @@ void main() {
     expect(settings.copyWith(kemlock: null).ownEntriesClash, isFalse);
   });
 
-  test('Vaultwarden beside Kemlock Server is not a clash: only the scope state says whether it is a copy', () {
-    final settings = SyncSettings.fromJson({'personal': null, 'spaces': <Object?>[], 'vaultwarden': _vaultwarden, 'kemlock': _target});
-
-    expect(settings.ownEntriesClash, isFalse);
-    expect(copyOfKey, 'copyOf');
-  });
-
   test('copyWith turns kemlock on and off and leaves the rest', () {
     const settings = SyncSettings();
     final on = settings.copyWith(kemlock: KemlockTarget.fromJson(_target));

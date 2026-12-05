@@ -246,13 +246,13 @@ void main() {
         digits: 8,
         addedAt: 0,
       );
-      final written = buildBitwardenTotp(totp)!;
+      final written = buildTotpField(totp)!;
       expect(written, startsWith('otpauth://totp/'));
       final back = parseBitwardenTotp(written)!;
       expect((back.issuer, back.label, back.secret, back.algorithm, back.digits), ('GitHub', 'me', 'JBSWY3DPEHPK3PXP', 'SHA256', 8));
 
-      expect(buildBitwardenTotp(totp.copyWith(type: OtpType.steam)), 'steam://JBSWY3DPEHPK3PXP');
-      expect(buildBitwardenTotp(totp.copyWith(type: OtpType.hotp, counter: 3)), isNull);
+      expect(buildTotpField(totp.copyWith(type: OtpType.steam)), 'steam://JBSWY3DPEHPK3PXP');
+      expect(buildTotpField(totp.copyWith(type: OtpType.hotp, counter: 3)), isNull);
     });
   });
 }

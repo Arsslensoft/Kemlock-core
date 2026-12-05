@@ -1,11 +1,8 @@
 @TestOn('vm')
 library;
 
-// The formats Vaultwarden sync writes, pinned by test/fixtures/vaultwarden/
-// formats.json: phones running other versions read them, so a later version
-// must keep reading these and keep writing the same. The fixture was written
-// once by the last test here (WRITE_VAULTWARDEN_FORMATS=1); don't write it
-// again.
+// The formats Vaultwarden sync wrote, pinned by test/fixtures/vaultwarden/formats.json: the move reads them, so a
+// later version must keep reading these. The fixture was written once; don't write it again.
 import 'dart:convert';
 import 'dart:io';
 
@@ -20,6 +17,8 @@ import 'package:kemlock_core/features/sync/vaultwarden/vw_models.dart';
 import 'package:kemlock_core/models/backup_service.dart';
 import 'package:kemlock_core/models/otp_account.dart';
 import 'package:test/test.dart';
+
+import 'vw_writer.dart';
 
 const _path = 'test/fixtures/vaultwarden/formats.json';
 
@@ -151,64 +150,14 @@ void main() {
 
     test("Bitwarden's totp values, backup codes text and home notes", () {
       final f = _fixture;
-      expect(buildBitwardenTotp(_account), f['totpAccount']);
-      expect(buildBitwardenTotp(_steam), f['totpSteam']);
+      expect(buildTotpField(_account), f['totpAccount']);
+      expect(buildTotpField(_steam), f['totpSteam']);
       expect(backupCodesText(_service), f['codesText']);
       expect(HomeNote.tryParse(f['homePlain']! as String)!.toText(), f['homePlain']);
       expect(HomeNote.tryParse(f['homeSealed']! as String)!.toText(), f['homeSealed']);
       expect(PlainField.tryParse(f['plainOwn']! as String)!.toText(), f['plainOwn']);
     });
   });
-
-  test('writes the fixture', () async {
-    final key = randomBytes(32);
-    final kdf = newKdf();
-    final seal = jsonDecode(await encryptSyncFile(const SyncDoc(), key, kdf: kdf)) as Map<String, Object?>;
-    final target = VaultwardenTarget(
-      server: 'https://vault.example.com',
-      email: 'me@example.com',
-      home: _home,
-      mode: VaultwardenMode.sealed,
-      folderId: '00000000-0000-4000-8000-000000000002',
-      seal: VwSeal(key: b64(key), kdf: kdf),
-    );
-    Map<String, Object?> values(Object entry, bool own) {
-      final written = plainValues(entry, own: own);
-      return {'values': written, 'sum': valuesSum(written)};
-    }
-
-    final fixture = {
-      'about': 'Formats Vaultwarden sync writes, made by test/features/sync/vaultwarden/formats_test.dart on 2026-11-07. Never regenerate.',
-      'sealKey': b64(key),
-      'homeSealed': HomeNote(id: _home, name: 'Kemlock', mode: VaultwardenMode.sealed, seal: seal).toText(),
-      'homePlain': const HomeNote(id: _home, name: 'Kemlock', mode: VaultwardenMode.plain).toText(),
-      'sealedAccount': await sealEntry(_account, _home, key),
-      'sealedBackupService': await sealEntry(_service, _home, key),
-      'plainOwn': PlainField(home: _home, own: true, sum: valuesSum(plainValues(_account, own: true)), entry: _account).toText(),
-      'plainLinked': PlainField(home: _home, own: false, sum: valuesSum(plainValues(_account, own: false)), entry: _account).toText(),
-      'plainBackupService': PlainField(home: _home, own: true, sum: valuesSum(plainValues(_service, own: true)), entry: _service).toText(),
-      'codesText': backupCodesText(_service),
-      'totpAccount': buildBitwardenTotp(_account),
-      'totpSteam': buildBitwardenTotp(_steam),
-      'values': {
-        'own': values(_account, true),
-        'linked': values(_account, false),
-        'steam': values(_steam, true),
-        'hotp': values(_hotp, true),
-        'backupService': values(_service, true),
-      },
-      'settings': SyncSettings(vaultwarden: target).toJson(),
-      'session': const VwCredentials(
-        deviceId: '00000000-0000-4000-8000-000000000003',
-        userId: '00000000-0000-4000-8000-000000000001',
-        userKey: 'AAAA',
-        accessToken: 'a.b.c',
-        refreshToken: 'r',
-        expiresAt: 1794045600000,
-      ).toJson(),
-    };
-    await File(_path).writeAsString('${const JsonEncoder.withIndent('  ').convert(fixture)}\n');
-  }, skip: Platform.environment['WRITE_VAULTWARDEN_FORMATS'] == '1' ? null : 'Set WRITE_VAULTWARDEN_FORMATS=1 to write the fixture');
 }
 
 String _idOf(Object entry) => entry is OtpAccount ? entry.id : (entry as BackupService).id;

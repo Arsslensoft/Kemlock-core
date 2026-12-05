@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The check step of a move (move-off-vaultwarden-sync, task 3.4): one manifest signed after the last
+// The check step of a move : one manifest signed after the last
 // batch, the vault read back from an empty cursor and compared with what was sent, a missing item or a
 // changed byte failing the check and sent again next time, and a local edit after the copy being no
 // mismatch, against the fake Kemlock Server.

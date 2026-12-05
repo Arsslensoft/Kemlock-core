@@ -1,9 +1,9 @@
 @TestOn('vm')
 library;
 
-// The removal guard Vaultwarden and Kemlock Server sync share: the same cases pin both.
+// The removal guard Kemlock Server sync and the move off Vaultwarden share: the same cases pin both.
 import 'package:kemlock_core/features/sync/removal_guard.dart';
-import 'package:kemlock_core/features/sync/vaultwarden/vw_sync.dart' as vw;
+import 'package:kemlock_core/features/sync/vaultwarden/vw_move_read.dart' as vw;
 import 'package:test/test.dart';
 
 const _now = 1000 * 60 * 60 * 24 * 30;
@@ -86,9 +86,8 @@ void main() {
     });
   });
 
-  test('Vaultwarden sync still exports the names its callers and tests use, and the same state key', () {
+  test('the move off Vaultwarden exports the names its callers and tests use', () {
     expect(vw.removalWindow, removalWindow);
-    expect(vw.vwLostKey, lostKey);
     expect(vw.RemovalChoice.keep, RemovalChoice.keep);
     expect(vw.lostLately({lostKey: <Object?>[]}, _now), isEmpty);
   });

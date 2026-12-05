@@ -62,10 +62,9 @@ Read from the server's `build/vertical-slice` (`docs/federation.md` too), and in
 | `GET /kem/v1/auth/sso/callback` | the provider's redirect; 303 to `kemlock://sso?code=<sealed>&state=<the phone's>`, or `?error=<oauth code>&state=`; the phone never calls it |
 | `POST /kem/v1/auth/sso/finish` | `{code, verifier (43 to 128 unreserved characters), device}` with a DPoP proof of the same key, to `{status, tokens?, challenge?, methods?, newAccount, mfaViaSso}`; 400 `sso-state-invalid`, 401, 403 `sso-required`, `sso-no-account` and kin |
 | `POST /kem/v1/auth/sso/backchannel-logout` | the provider's, form `logout_token`; no DPoP; the phone never calls it |
-| `POST` and `DELETE /kem/v1/devices/push-token` | `{kind: "fcm" or "apns", token (1 to 512 characters, no whitespace)}`, 204; `DELETE` takes no body, 204. The device body has no push token: `DeviceDto` is `{id?, name, kind?, bitwardenDeviceIdentifier?}` and refuses any other member |
-| `GET /api/config` (Bitwarden API) | adds `kemlock: {api: "<domain>/kem/v1", versions: ["v1"]}`, which the move offer reads |
+| `POST` and `DELETE /kem/v1/devices/push-token` | `{kind: "fcm" or "apns", token (1 to 512 characters, no whitespace)}`, 204; `DELETE` takes no body, 204. The device body has no push token: `DeviceDto` is `{id?, name, kind?}` and refuses any other member |
 
-The manifest, the device list, the Bitwarden enrolment and `deletedAt` on tombstones, which the app contract listed, are served too.
+The manifest, the device list and `deletedAt` on tombstones, which the app contract listed, are served too.
 
 Not served, or not read against the client (the client does without each), by the server's OpenAPI document at 2f66a04
 (`test/fixtures/server/openapi.json`, 106 paths, which every route of the tables above is in):
@@ -168,7 +167,7 @@ DPoP route (`unauthorized`, `session-ended`, `invalid-dpop-proof`, `use-dpop-non
 | 400 | `upload-interrupted` | the upload broke off before its end |
 | 401 | `send-password-required`, `send-wrong-password` | the password, with `WWW-Authenticate: KemlockSend` |
 | 403 | `send-policy` | a policy of one of the owner's spaces ("allows you only to delete an existing Send", or "requires Sends to show your email"); the title is fixed and the words are in `detail`. It refuses make and change, never delete |
-| 403 | `storage-disabled` | the account's file Send quota is 0; the words are in `title`, Vaultwarden's |
+| 403 | `storage-disabled` | the account's file Send quota is 0; the words are in `title` |
 | 404 | `not-found` | no such Send of this account, and on the public routes any Send that is closed, as above |
 | 409 | `already-exists` | the id is taken |
 | 409 | `already-uploaded` | the file's bytes landed already |
@@ -179,12 +178,6 @@ DPoP route (`unauthorized`, `session-ended`, `invalid-dpop-proof`, `use-dpop-non
 | 415 | `not-kma1` | the bytes don't start like a `KMA1` file, with the reason in `detail` |
 | 429 | `rate-limited` | too many password tries, as above |
 | 500 | `internal` | the server's own failure; it names no cause |
-
-**One table, two APIs.** The Bitwarden API keeps its Sends in the same table (`kemlock-server`, `bw_sends.rs`): `meta` holds Bitwarden's JSON,
-`sealedKey` the UTF-8 of its encrypted key string, `payload` its data string. `GET /kem/v1/sends` returns them with the Kemlock ones, with a
-`sealedKey` that is never 64 bytes, while a Kemlock Send is skipped in Bitwarden's lists. The client leaves a Send whose `sealedKey` isn't 64 bytes
-out of its list. The access routes serve a Bitwarden Send as well, but a Kemlock link has a 43-character key and a Bitwarden one 22, which only
-the client sees.
 
 ### Agreed with the server, settled
 
@@ -199,8 +192,6 @@ The points the plan asked the server to settle, answered by its code at 4f763da:
 - **The 429** carries both `retryAfter` and `Retry-After`, as the other rate limits do (`rate_limited` in `problem.rs`).
 - **Lost opens** are the server's rule: it counts a text Send's open before it answers, and says so in `sends/mod.rs` ("A note counts a view when
   it is opened"). There is no second step to confirm a delivery.
-- **Bitwarden links.** The server never sees a key, so it can't promise a Kemlock Send never has a 16-byte one; `docs/crypto.md` gives a Kemlock
-  link a 32-byte key (43 characters), and the Send tables are shared, as above. The app tells them apart by the key's length, and by `sealedKey`
-  in the list.
+
 
 Nothing from the Send routes is left open.

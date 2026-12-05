@@ -636,9 +636,9 @@ void main() {
       expect(server.requests, isEmpty);
     });
 
-    test('VwApi.revisionDate throws VwError on malformed JSON', () async {
+    test('VwApi.config throws VwError on malformed JSON', () async {
       final api = VwApi(MockClient((_) async => http.Response('not-json', 200)));
-      await expectLater(api.revisionDate(_server, 'tok'), throwsA(isA<VwError>().having((e) => e.problem, 'problem', VwProblem.server)));
+      await expectLater(api.config(_server), throwsA(isA<VwError>().having((e) => e.problem, 'problem', VwProblem.server)));
     });
 
     test('VwApi.downloadAttachment enforces overall deadline against slow-drip chunks', () async {

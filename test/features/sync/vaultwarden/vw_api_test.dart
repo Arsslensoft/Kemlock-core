@@ -27,11 +27,9 @@ void main() {
 
     await expectLater(api.config(_server), _problem(VwProblem.address));
     await expectLater(api.prelogin(_server, 'me@example.com'), _problem(VwProblem.server));
-    await expectLater(api.revisionDate(_server, 'token'), _problem(VwProblem.server));
     await expectLater(api.sync(_server, 'token'), _problem(VwProblem.server));
-    await expectLater(api.trashCipher(_server, 'token', 'id'), _problem(VwProblem.server));
 
-    expect(sent, hasLength(5));
+    expect(sent, hasLength(3));
     expect([for (final request in sent) request.followRedirects], everyElement(isFalse));
   });
 
@@ -59,13 +57,13 @@ void main() {
           (request, _) async => http.StreamedResponse(Stream.value(utf8.encode('1')), 200, contentLength: VwApi.maxAnswerBytes + 1),
         ),
       );
-      await expectLater(long.revisionDate(_server, 'token'), _problem(VwProblem.server));
+      await expectLater(long.config(_server), _problem(VwProblem.server));
 
       final big = VwApi(MockClient((request) async => http.Response.bytes(Uint8List(VwApi.maxAnswerBytes + 1), 200)));
       await expectLater(big.config(_server), _problem(VwProblem.server));
 
-      final fits = VwApi(MockClient((request) async => http.Response('1763200000000', 200)));
-      expect(await fits.revisionDate(_server, 'token'), 1763200000000);
+      final fits = VwApi(MockClient((request) async => http.Response('{"object":"config","version":"2026.6.0"}', 200)));
+      expect((await fits.config(_server))['version'], '2026.6.0');
     });
   });
 }

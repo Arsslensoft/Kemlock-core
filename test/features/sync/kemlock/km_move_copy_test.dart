@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The copy step of a move (move-off-vaultwarden-sync, task 3.2): items created only when absent, an equal
+// The copy step of a move : items created only when absent, an equal
 // one skipped, a different one merged and written over the revision read, a batch refused as stale decided
 // again, and progress recorded per batch, against the fake Kemlock Server.
 import 'dart:typed_data';

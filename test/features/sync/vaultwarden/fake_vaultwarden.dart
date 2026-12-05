@@ -9,7 +9,7 @@ import 'package:kemlock_core/crypto/bytes.dart';
 import 'package:kemlock_core/crypto/p256.dart';
 import 'package:kemlock_core/crypto/pbkdf2.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_api.dart';
-import 'package:kemlock_core/features/sync/vaultwarden/vw_backend.dart';
+import 'package:kemlock_core/features/sync/vaultwarden/vw_sign_in.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_items.dart' show versionAtLeast;
 import 'package:kemlock_core/features/sync/vaultwarden/vw_models.dart';
 
@@ -30,8 +30,7 @@ class CheapKeyDerivation implements VwKeyDerivation {
 }
 
 /// An in-memory Vaultwarden behind a [MockClient], for one account, with
-/// the routes sync uses and Vaultwarden's rules for them, as checked against
-/// a real server in test/vaultwarden_server: `encryptedFor` must be the
+/// the routes the move reads and Vaultwarden's rules for them: `encryptedFor` must be the
 /// account, an update with a `lastKnownRevisionDate` more than a second
 /// before the item's revision is refused as out of date, items keep what
 /// they're sent, and every change moves the account's revision date.
@@ -79,10 +78,6 @@ class FakeVaultwarden {
 
   /// The Bitwarden server version `/api/config` reports: Vaultwarden 1.37.5's.
   String configVersion = '2026.6.0';
-
-  /// The `kemlock` member of `/api/config`, which a server that also speaks Kemlock's own API sends
-  /// (`{"api": "https://host/kem/v1", "versions": ["v1"]}`); none leaves it out.
-  Object? kemlockConfig;
 
   /// Each attachment's data, encrypted, by attachment id.
   final attachmentData = <String, Uint8List>{};
@@ -216,8 +211,7 @@ class FakeVaultwarden {
   int emailsSent = 0;
 
   // ─── Security keys (provider 7), as Vaultwarden 1.37.5 was seen to do ──
-  // (test/fixtures/vaultwarden/webauthn/README.md)
-
+  
   /// The server's own address, Vaultwarden's `DOMAIN`: the name it asks
   /// keys about is its host, and the only origin it accepts is its own.
   /// Null is a server without the setting, which asks about `localhost`.
@@ -376,6 +370,14 @@ class FakeVaultwarden {
     return stored;
   }
 
+  /// Adds a folder as another app would; [name] is already encrypted.
+  Map<String, Object?> putFolder(String name) {
+    _tick();
+    final folder = {'id': _newId(), 'name': name, 'revisionDate': _date(), 'object': 'folder'};
+    folders[folder['id']! as String] = folder;
+    return folder;
+  }
+
   /// Moves an item to the trash, as another app would.
   void trash(String id) {
     _tick();
@@ -437,7 +439,6 @@ class FakeVaultwarden {
         'version': configVersion,
         'server': {'name': 'Vaultwarden'},
         'featureStates': {'pm-19148-innovation-archive': true},
-        'kemlock': ?kemlockConfig,
       });
     }
     if (path == '/identity/accounts/prelogin') return _json(fakeKdf.toJson());

@@ -4,27 +4,20 @@ import 'package:kemlock_core/crypto/bitwarden.dart';
 import 'package:kemlock_core/crypto/bytes.dart';
 import 'package:kemlock_core/features/sync/sync_crypto.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
-import 'package:kemlock_core/features/sync/vaultwarden/vw_api.dart';
-import 'package:kemlock_core/features/sync/vaultwarden/vw_codec.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_formats.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_models.dart';
 
 import 'fake_vaultwarden.dart';
+import 'vw_writer.dart';
 
-/// Every kind added after codes, as a plain home's settings name them once
-/// the user agreed to all of them.
-const agreedToAll = {'key', 'note', 'passkey'};
-
-/// Makes a home in [server]'s vault, as setup does, and the settings for it.
-/// [plainKinds] are the kinds the user agreed to have written in the clear.
+/// Makes a home in [server]'s vault, as the old setup did, and the settings for it.
 Future<VaultwardenTarget> makeHome(
   FakeVaultwarden server,
   VaultwardenMode mode, {
   bool pickUp = false,
-  Set<String> plainKinds = const {},
 }) async {
   final writer = VwWriter(userKey: server.userKey, userId: FakeVaultwarden.userId);
-  final folder = await VwApi(server.client).createFolder(FakeVaultwarden.url, 'token', await bwEncryptString('Kemlock', server.userKey));
+  final folder = server.putFolder(await bwEncryptString('Kemlock', server.userKey));
   final id = newHomeId();
   VwSeal? seal;
   Map<String, Object?>? sealFile;
@@ -45,10 +38,8 @@ Future<VaultwardenTarget> makeHome(
     email: server.email,
     home: id,
     mode: mode,
-    folderId: folder['id']! as String,
     seal: seal,
     pickUp: pickUp,
-    plainKinds: plainKinds,
   );
 }
 

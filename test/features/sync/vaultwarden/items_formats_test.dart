@@ -1,14 +1,11 @@
 @TestOn('vm')
 library;
 
-// The formats Vaultwarden sync writes for keys, notes, passkeys and files
-// attached to notes, pinned by test/fixtures/vaultwarden/vault-items.json:
-// phones running other versions read them, so a later version must keep
-// reading these and keep writing the same. The fixture was written once by
-// the last test here (WRITE_VAULTWARDEN_ITEMS=1); don't write it again.
+// The formats Vaultwarden sync wrote for keys, notes, passkeys and files attached to notes, pinned by
+// test/fixtures/vaultwarden/vault-items.json: the move reads them, so a later version must keep reading these. The
+// fixture was written once; don't write it again.
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:kemlock_core/crypto/attachment_format.dart';
 import 'package:kemlock_core/crypto/bytes.dart';
@@ -17,12 +14,13 @@ import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_attachments.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_formats.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_items.dart';
-import 'package:kemlock_core/features/sync/vaultwarden/vw_models.dart';
 import 'package:kemlock_core/models/passkey.dart';
 import 'package:kemlock_core/models/secure_note.dart';
 import 'package:kemlock_core/models/vault_entry.dart';
 import 'package:kemlock_core/models/vault_key.dart';
 import 'package:test/test.dart';
+
+import 'vw_writer.dart';
 
 const _path = 'test/fixtures/vaultwarden/vault-items.json';
 const _home = 'wJ2kX9c4Qm1zR7tB';
@@ -108,9 +106,10 @@ void main() {
       expect(utf8.decode(plain), '%PDF-1.7 passport');
     });
 
-    test('the settings with the kinds agreed to', () {
+    test('the settings keep what this version does not know', () {
       final settings = SyncSettings.fromJson(_fixture['settings']);
-      expect(settings.vaultwarden?.plainKinds, {'key', 'note', 'passkey'});
+      expect(settings.vaultwarden?.home, _home);
+      expect(settings.vaultwarden?.extra['plainKinds'], ['key', 'note', 'passkey']);
     });
   });
 
@@ -146,54 +145,4 @@ void main() {
       expect(settings.toJson(), f['settings']);
     });
   });
-
-  test('writes the fixture', () async {
-    final key = randomBytes(32);
-    final file = _note.files.single;
-    final plainFile = Uint8List.fromList(utf8.encode('%PDF-1.7 passport'));
-    Map<String, Object?> values(Object entry, {bool ssh = false}) {
-      final written = laterValues(entry, sshItem: ssh);
-      return {'values': written, 'sum': valuesSum(written)};
-    }
-
-    final fixture = {
-      'about':
-          'Formats Vaultwarden sync writes for keys, notes, passkeys and attached files, made by '
-          'test/features/sync/vaultwarden/items_formats_test.dart on 2026-11-15. Never regenerate.',
-      'sealKey': b64(key),
-      'sealed': {for (final MapEntry(key: name, value: entry) in _entries.entries) name: await sealEntry(entry, _home, key)},
-      'plain': {
-        for (final MapEntry(key: name, value: entry) in _entries.entries)
-          name: PlainField(
-            home: _home,
-            own: true,
-            sum: valuesSum(laterValues(entry, sshItem: name == 'key')),
-            entry: entry,
-          ).toText(),
-      },
-      'values': {
-        'note': values(_note),
-        'keyAsNote': values(_sshKey),
-        'keyAsSshItem': values(_sshKey, ssh: true),
-        'passkey': values(_passkey),
-      },
-      'credentialId': bitwardenCredentialId(_passkey.credentialId),
-      'attachment': {
-        'key': b64(attachmentKey(file).bytes),
-        'sealed': b64(await bwEncryptAttachment(kma1EncryptSync(plainFile, unb64(file.key)), attachmentKey(file))),
-        'plain': b64(await bwEncryptAttachment(plainFile, attachmentKey(file))),
-      },
-      'settings': const SyncSettings(
-        vaultwarden: VaultwardenTarget(
-          server: 'https://vault.example.com',
-          email: 'me@example.com',
-          home: _home,
-          mode: VaultwardenMode.plain,
-          folderId: '00000000-0000-4000-8000-000000000002',
-          plainKinds: {'key', 'note', 'passkey'},
-        ),
-      ).toJson(),
-    };
-    await File(_path).writeAsString('${const JsonEncoder.withIndent('  ').convert(fixture)}\n');
-  }, skip: Platform.environment['WRITE_VAULTWARDEN_ITEMS'] == '1' ? null : 'Set WRITE_VAULTWARDEN_ITEMS=1 to write the fixture');
 }

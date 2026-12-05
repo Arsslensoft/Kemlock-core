@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The files step of a move (move-off-vaultwarden-sync, task 3.3): each moved note's file goes up as the
+// The files step of a move : each moved note's file goes up as the
 // phone's own KMA1 bytes, byte for byte, the note is written again naming it, and a file nobody can supply
 // stops the move before the check.
 import 'dart:convert';

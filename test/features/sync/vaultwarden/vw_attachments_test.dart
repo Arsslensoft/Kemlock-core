@@ -2,9 +2,7 @@
 library;
 
 // Bitwarden's attachment encryption, and the client's attachment calls
-// against a mock server: starting an upload, sending the data, getting the
-// download address and the data, and deleting; and that nothing is sent to
-// or fetched from another host.
+// against a mock server: getting the download address and the data, and that nothing is fetched from another host.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -17,6 +15,8 @@ import 'package:kemlock_core/features/sync/vaultwarden/vw_api.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_attachments.dart';
 import 'package:kemlock_core/models/secure_note.dart';
 import 'package:test/test.dart';
+
+import 'vw_writer.dart';
 
 final _server = Uri.parse('https://vault.example.com');
 const _cipher = '7f3a2c1e-0b9d-4e8f-a7c6-5d4e3f2a1b0c';
@@ -94,7 +94,7 @@ void main() {
     });
   });
 
-  group('the attachment calls', () {
+  group('the download calls', () {
     late List<http.Request> requests;
     VwApi api(Future<http.Response> Function(http.Request request) answer) {
       requests = [];
@@ -105,79 +105,6 @@ void main() {
         }),
       );
     }
-
-    test('starting an upload sends the encrypted key, name and size', () async {
-      final client = api(
-        (_) async => _json({
-          'object': 'attachment-fileUpload',
-          'attachmentId': 'att-1',
-          'url': '/ciphers/$_cipher/attachment/att-1',
-          'fileUploadType': 0,
-          'cipherResponse': {'id': _cipher},
-        }),
-      );
-
-      final upload = await client.startAttachmentUpload(_server, 'token', _cipher, key: '2.key', fileName: '2.name', fileSize: 1234);
-
-      final request = requests.single;
-      expect((request.method, request.url.path), ('POST', '/api/ciphers/$_cipher/attachment/v2'));
-      expect(request.headers['Authorization'], 'Bearer token');
-      expect(jsonDecode(request.body), {'key': '2.key', 'fileName': '2.name', 'fileSize': 1234, 'adminRequest': false});
-      expect((upload.attachmentId, upload.fileUploadType, upload.url), ('att-1', 0, '/ciphers/$_cipher/attachment/att-1'));
-      expect(upload.cipher, {'id': _cipher});
-    });
-
-    test('a server that takes no files says so', () async {
-      for (final message in ['Attachments are disabled', 'Attachment storage limit reached! Delete some attachments to free up space']) {
-        final client = api((_) async => _json({'message': message, 'object': 'error'}, 400));
-        await expectLater(
-          client.startAttachmentUpload(_server, 'token', _cipher, key: 'k', fileName: 'n', fileSize: 1),
-          throwsA(isA<VwFilesRefused>().having((e) => e.reason, 'reason', VwFilesRefusal.none)),
-        );
-      }
-      // Any other refusal is a problem of its own
-      final gone = api((_) async => _json({'message': "Cipher doesn't exist", 'object': 'error'}, 400));
-      await expectLater(
-        gone.startAttachmentUpload(_server, 'token', _cipher, key: 'k', fileName: 'n', fileSize: 1),
-        throwsA(isA<VwError>().having((e) => e.problem, 'problem', VwProblem.server)),
-      );
-    });
-
-    test("the data goes to the server's own API, as a multipart form", () async {
-      final client = api((_) async => http.Response('', 200));
-      final data = Uint8List.fromList([0, 1, 2, 250, 255]);
-      const upload = VwAttachmentUpload(attachmentId: 'att-1', fileUploadType: 0, url: '/ciphers/$_cipher/attachment/att-1');
-
-      await client.uploadAttachment(_server, 'token', _cipher, upload, data, fileName: '2.name|x');
-
-      final request = requests.single;
-      expect((request.method, request.url.toString()), ('POST', 'https://vault.example.com/api/ciphers/$_cipher/attachment/att-1'));
-      final type = request.headers['Content-Type']!;
-      expect(type, startsWith('multipart/form-data; boundary='));
-      final boundary = type.substring(type.indexOf('=') + 1);
-      final body = request.bodyBytes;
-      final head = latin1.decode(body.sublist(0, body.length - data.length - boundary.length - 8));
-      expect(head, contains('Content-Disposition: form-data; name="data"; filename="2.name|x"'));
-      expect(body.sublist(body.length - data.length - boundary.length - 8, body.length - boundary.length - 8), data);
-      expect(latin1.decode(body.sublist(body.length - boundary.length - 8)), '\r\n--$boundary--\r\n');
-    });
-
-    test('nothing is sent to another host, or to another kind of upload', () async {
-      final client = api((_) async => http.Response('', 200));
-      for (final upload in const [
-        VwAttachmentUpload(attachmentId: 'a', fileUploadType: 0, url: 'https://files.example.net/upload/a'),
-        VwAttachmentUpload(attachmentId: 'a', fileUploadType: 0, url: 'https://vault.example.com:8443/upload/a'),
-        VwAttachmentUpload(attachmentId: 'a', fileUploadType: 0, url: 'http://vault.example.com/upload/a'),
-        VwAttachmentUpload(attachmentId: 'a', fileUploadType: 1, url: 'https://blob.core.windows.net/a?sig=1'),
-      ]) {
-        await expectLater(
-          client.uploadAttachment(_server, 'token', _cipher, upload, Uint8List(3)),
-          throwsA(isA<VwFilesRefused>().having((e) => e.reason, 'reason', VwFilesRefusal.elsewhere)),
-          reason: '${upload.url}',
-        );
-      }
-      expect(requests, isEmpty);
-    });
 
     test('the download address, and the data from it', () async {
       final data = randomBytes(300);
@@ -214,23 +141,13 @@ void main() {
 
       await expectLater(
         client.attachmentAddress(_server, 'token', _cipher, 'att-1'),
-        throwsA(isA<VwFilesRefused>().having((e) => e.reason, 'reason', VwFilesRefusal.elsewhere)),
+        throwsA(isA<VwFilesRefused>()),
       );
       await expectLater(
         client.downloadAttachment(_server, Uri.parse('https://bucket.s3.example.net/att-1'), maxBytes: 10),
         throwsA(isA<VwFilesRefused>()),
       );
       expect(requests.map((request) => request.url.host), ['vault.example.com']);
-    });
-
-    test('deleting an attachment', () async {
-      final client = api((_) async => _json({'object': 'cipherDetails'}));
-
-      await client.deleteAttachment(_server, 'token', _cipher, 'att-1');
-
-      expect((requests.single.method, requests.single.url.path), ('DELETE', '/api/ciphers/$_cipher/attachment/att-1'));
-      final failing = api((_) async => _json({'message': "Attachment doesn't exist"}, 404));
-      await expectLater(failing.deleteAttachment(_server, 'token', _cipher, 'att-1'), throwsA(isA<VwError>()));
     });
 
     test('a server under a path keeps its path, and its own host passes', () {
