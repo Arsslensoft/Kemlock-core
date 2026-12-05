@@ -1,6 +1,6 @@
 /// Signing in to a Kemlock Server, step by step, as data. [KmSignIn] is one
 /// sign-in attempt: each call returns a [KmSignInStep] that a sheet draws and
-/// a test reads, as `VwSignInStep` does for Vaultwarden.
+/// a test reads.
 ///
 /// 1. [KmSignIn.ways]: `GET /config` on the typed address (it must be a
 ///    Kemlock Server that speaks `v1`), then `POST /auth/methods`.
@@ -9,13 +9,6 @@
 ///      exists before KE1, with the Argon2id settings held to fixed bounds
 ///      before any work; then OPAQUE (`/auth/opaque/start`, `/finish`). The
 ///      export key and the master key open the root key.
-///    - A Compatible account that has no OPAQUE record, which the phone learns
-///      only when OPAQUE fails (the server answers the same for every email):
-///      Bitwarden's KDF is checked by `bitwarden.dart`'s bounds, the Bitwarden
-///      hash goes once to `/auth/bitwarden/start` with OPAQUE's registration
-///      request, `/auth/bitwarden/finish` enrols it, and the phone signs in
-///      through OPAQUE. The account stays Compatible: its root key is the
-///      Bitwarden user key.
 ///    - [KmSignIn.continueWith], for the answer of a passkey or of SSO.
 /// 3. [KmSignIn.secondStep] when the server owes one: an authenticator code, an email code ([KmSignIn.sendEmailCode]
 ///    mails it), a security key ([KmSignIn.securityKeyOptions] and [KmSignIn.securityKeyStep]) or the account's
@@ -26,13 +19,6 @@
 ///    that has no keys yet, has none of these to open with: this device makes
 ///    its keys and its trusted-device copy of the root key with
 ///    [KmSignIn.enrolKeys], which opens it at once.
-///
-/// **No downgrade.** Once this phone has seen an account enrolled in OPAQUE (a
-/// successful OPAQUE sign-in or registration) it remembers that, and refuses
-/// the Bitwarden-hash route for the account from then on, whatever the server
-/// says, before anything derived from the password is made or sent. Only the
-/// phone's own record can close that route: a hostile or rolled-back server
-/// can always claim OPAQUE isn't enrolled.
 ///
 /// Pure Dart, no Flutter.
 library;
@@ -50,8 +36,7 @@ import '../../../crypto/account/private_keys.dart';
 import '../../../crypto/account/secret_key.dart';
 import '../../../crypto/account/sig1.dart';
 import '../../../crypto/account/sig2.dart';
-import '../../../crypto/bitwarden.dart';
-import '../../../crypto/bytes.dart' show constantTimeEquals, randomBytes;
+import '../../../crypto/bytes.dart' show constantTimeEquals;
 import '../../../crypto/opaque/opaque2_client.dart';
 import '../../../crypto/opaque/opaque_client.dart';
 import '../../../crypto/opaque/opaque_messages.dart';
@@ -66,10 +51,8 @@ enum KmSignInIssue {
   /// "Wrong email or password." No lockout, and nothing says which.
   wrongPassword,
 
-  /// The server answered as if an account this phone saw enrolled in OPAQUE had no OPAQUE record, and Kemlock
-  /// refused the older, weaker route; nothing derived from the password was sent. OPAQUE can't tell a plain
-  /// wrong password from a server that isn't the one set up, so the sheet says both, and points to the
-  /// server's address. The phone never falls back to the Bitwarden-hash route for the account.
+  /// The server answered with a weaker protocol or key version than this phone saw for the account before;
+  /// nothing derived from the password was sent. The sheet points to the server's address.
   downgrade,
 
   /// The server's key-derivation cost is outside the bounds Kemlock holds it to. Stopped before any work.
@@ -316,23 +299,10 @@ class KmSecondStep extends KmSignInStep {
 /// with the trusted-device copy, an approval or the password, or, when it has no keys yet, make them
 /// ([KmSignIn.enrolKeys]).
 class KmSignedIn extends KmSignInStep {
-  const KmSignedIn({
-    required this.session,
-    this.account,
-    this.bitwardenHashSent = false,
-    this.enrolledOpaque = false,
-    this.newAccount = false,
-    this.mfaViaSso = false,
-  });
+  const KmSignedIn({required this.session, this.account, this.newAccount = false, this.mfaViaSso = false});
 
   final KmSession session;
   final KmAccount? account;
-
-  /// The Bitwarden hash went to the server once, on a Compatible account's first sign-in.
-  final bool bitwardenHashSent;
-
-  /// This sign-in enrolled OPAQUE.
-  final bool enrolledOpaque;
 
   /// This sign-in made the account (SSO): this device makes its keys ([KmSignIn.enrolKeys]).
   final bool newAccount;
@@ -356,8 +326,6 @@ class KmSignIn {
     required this.opaque,
     this.opaque2 = const Opaque2KmOpaque2(),
     this.deviceKey,
-    this.opaqueSeen = false,
-    this.rememberOpaque,
     this.secretKey,
     this.secretKeyV2,
     this.minSecretKeyVersion = 0,
@@ -367,7 +335,6 @@ class KmSignIn {
     this.pinnedOpaque2ServerKey,
     this.rememberOpaque2ServerKey,
     this.argon2 = isolateArgon2id,
-    this.bitwardenKey = bwMasterKey,
     this.clock = DateTime.now,
   }) : auth = KmAuthApi(api, clock: clock);
 
@@ -375,20 +342,13 @@ class KmSignIn {
   final KmAuthApi auth;
   final Uri server;
 
-  /// What this device says about itself, with the Vaultwarden device identifier when there is one.
+  /// What this device says about itself.
   final KmDeviceInfo device;
   final KmOpaque opaque;
   final KmOpaque2 opaque2;
 
   /// How the session finds the device key again (`DeviceKeyChoice.reference`).
   final Map<String, Object?>? deviceKey;
-
-  /// This phone has seen the account enrolled in OPAQUE: the Bitwarden-hash route is closed.
-  final bool opaqueSeen;
-
-  /// Called once OPAQUE has been seen to work (a sign-in whose server proof verified, or a registration), so
-  /// the host records it before anything else can fail.
-  final Future<void> Function()? rememberOpaque;
 
   /// Optional 128-bit client Secret Key (`sk1`) held on this device for 2SKD (`v2`) accounts.
   final KmSecretKey? secretKey;
@@ -418,13 +378,10 @@ class KmSignIn {
 
   final Argon2idRunner argon2;
 
-  /// Bitwarden's master key, `bwMasterKey` unless a test gives a cheaper one.
-  final Future<Uint8List> Function(String password, String email, BwKdf kdf) bitwardenKey;
   final DateTime Function() clock;
 
   _Route? _route;
   String? _email;
-  String? _password;
   String? _challenge;
   Uint8List? _masterKey;
   Uint8List? _authSecret;
@@ -434,20 +391,14 @@ class KmSignIn {
   int? _rekeyOpaqueEpoch;
   Uint8List? _exportKey;
   Uint8List? _configOpaque2IdentityKey;
-  _Enrolment? _enrolment;
   Set<String>? _features;
   String? _domain;
-  var _seen = false;
-  var _hashSent = false;
-  var _enrolled = false;
+  var _opaqueVerified = false;
   var _newAccount = false;
   var _mfaViaSso = false;
 
   /// The domain the server says it is for (its passkeys' relying party), once [ways] ran.
   String? get domain => _domain;
-
-  /// Whether this attempt has seen OPAQUE work, or this phone had before.
-  bool get opaqueConfirmed => opaqueSeen || _seen;
 
   // ─── The ways in ───────────────────────────────────────────────────────
 
@@ -473,14 +424,9 @@ class KmSignIn {
   // ─── The password ──────────────────────────────────────────────────────
 
   /// Signs in with the master password. The server answers the same for every email (prelogin and the ways in),
-  /// so the phone learns that a Compatible account has no OPAQUE record only when OPAQUE fails: the server's proof
-  /// doesn't verify. It then falls back to the Bitwarden-hash route, but only when this phone has never seen that
-  /// account enrolled in OPAQUE; otherwise it refuses ([KmSignInIssue.downgrade]: a wrong password, or a server
-  /// that isn't the one set up, and the phone can't tell which), before the Bitwarden cost is read or anything
-  /// derived from the password is made.
+  /// so a wrong password and an unknown account look alike: OPAQUE's server proof doesn't verify.
   Future<KmSignInStep> password(String email, String password, {KmSecretKey? secretKey, KmSecretKeyV2? secretKeyV2}) async {
     _email = email.trim();
-    _password = password;
     final prelogin = await auth.prelogin(server, _email!);
     if (prelogin.authProtocolVersion < minAuthProtocolVersion) {
       throw const KmSignInError(KmSignInIssue.downgrade, detail: 'server downgraded authProtocolVersion');
@@ -582,17 +528,10 @@ class KmSignIn {
         }
         return step;
       } on _NoOpaqueRecord {
-        if (prelogin.secretKeyVersion >= 1 || prelogin.authProtocolVersion >= 2) {
-          // A 2SKD or opaque2 account never falls back to Bitwarden-hash enrolment
-          throw const KmSignInError(KmSignInIssue.wrongPassword);
-        }
-        // Fall through to the Bitwarden route, if this phone may
+        throw const KmSignInError(KmSignInIssue.wrongPassword);
       }
     }
-    if (prelogin.authProtocolVersion >= 2) {
-      throw const KmSignInError(KmSignInIssue.wrongPassword);
-    }
-    return _bitwardenEnrol();
+    throw const KmSignInError(KmSignInIssue.wrongPassword);
   }
 
   /// KE1, KE2, KE3 with [masterKey], then the answer. An OPAQUE server proof that doesn't verify is a
@@ -615,8 +554,7 @@ class KmSignIn {
     }
     if (_exportKey != null) wipe(_exportKey!);
     _exportKey = finished.exportKey;
-    // The server's proof verified: this account has an OPAQUE record, for good
-    await _markOpaque();
+    _opaqueVerified = true;
     _route = _Route.opaque;
     final KmSignInAnswer answer;
     try {
@@ -653,7 +591,7 @@ class KmSignIn {
     }
     if (_exportKey != null) wipe(_exportKey!);
     _exportKey = finished.exportKey;
-    await _markOpaque();
+    _opaqueVerified = true;
     await rememberAuthProtocolVersion?.call(2);
     await rememberOpaque2ServerKey?.call(verifiedIdentityKey);
     _route = _Route.opaque;
@@ -665,157 +603,6 @@ class KmSignIn {
       rethrow;
     }
     return _afterAnswer(answer);
-  }
-
-  /// A Compatible account's first Kemlock sign-in, after OPAQUE failed (the plan's shape for the server's
-  /// `/auth/bitwarden/start` and `/finish`, needing only a DPoP proof): the Bitwarden hash goes once with the
-  /// OPAQUE registration request, the server answers the registration response and a ticket, and the phone
-  /// finishes with the record, the Argon2id settings and salt and the keys (a second step first when the
-  /// account owes one). The account stays Compatible: its root key is the Bitwarden user key. Then the phone
-  /// signs in through OPAQUE as usual with the key it just enrolled under, with no second prompt.
-  Future<KmSignInStep> _bitwardenEnrol() async {
-    // The server can always claim OPAQUE isn't enrolled; only this phone's own record closes the route
-    if (opaqueConfirmed) throw const KmSignInError(KmSignInIssue.downgrade);
-    if (!_has('bitwarden-enrol')) throw const KmSignInError(KmSignInIssue.wrongPassword);
-    final email = _email!;
-    final password = _password!;
-    final BwKdf kdf;
-    try {
-      kdf = BwKdf.fromJson(await auth.bitwardenPrelogin(server, email));
-    } on FormatException catch (e) {
-      throw KmSignInError(KmSignInIssue.kdfBounds, detail: '${e.message} ${e.source}');
-    } on KmError {
-      throw const KmSignInError(KmSignInIssue.wrongPassword);
-    }
-    final bitwardenMaster = await bitwardenKey(password, email, kdf);
-    Uint8List? newMaster;
-    Object? regState;
-    var transferred = false;
-    try {
-      final hash = await bwMasterPasswordHash(bitwardenMaster, password);
-      const settings = Argon2idSettings();
-      final salt = randomBytes(Argon2idSettings.saltLength);
-      newMaster = await deriveMasterKey(password, salt, settings: settings, runner: argon2);
-      final registration = opaque.registerStart(newMaster);
-      regState = registration.state;
-      final KmBitwardenStart started;
-      try {
-        _hashSent = true;
-        started = await auth.bitwardenStart(server, email, hash, registration.request);
-      } on KmError catch (e) {
-        // 409: the account already has OPAQUE or keys, so it was a wrong password; 401: the hash was refused
-        if (e.problem == KmProblem.stale || e.problem == KmProblem.auth) throw const KmSignInError(KmSignInIssue.wrongPassword);
-        rethrow;
-      }
-      final userKey = started.key;
-      final userId = started.userId;
-      if (userKey == null || userId == null) {
-        throw const KmSignInError(KmSignInIssue.unsupported, detail: 'the server sent no user key or account id');
-      }
-      final Uint8List root;
-      try {
-        root = (await bwOpenUserKey(userKey, bitwardenMaster)).bytes;
-      } on BwCryptoError {
-        throw const KmSignInError(KmSignInIssue.wrongPassword);
-      }
-      if (_masterKey != null) wipe(_masterKey!);
-      _masterKey = newMaster;
-      final pending = _Enrolment(started.ticket, registration.state, started.response, root, userId, settings, salt);
-      final previousEnrolment = _enrolment;
-      if (previousEnrolment != null) {
-        wipe(previousEnrolment.root);
-        _disposeOpaqueState(previousEnrolment.state);
-      }
-      _enrolment = pending;
-      transferred = true;
-      if (started.twoFactor.isEmpty) {
-        try {
-          return await _finishEnrol(null);
-        } on KmError catch (e) {
-          // The account has a method the server didn't list, so it wants a code: the recovery code answers
-          if (e.problem == KmProblem.auth && e.status == 403) return KmSecondStep.of(const []);
-          rethrow;
-        }
-      }
-      // The code of whichever method is owed, or the recovery code, goes in `twoFactorCode` of the last message
-      return KmSecondStep.of(started.twoFactor);
-    } finally {
-      wipe(bitwardenMaster);
-      if (!transferred) {
-        if (newMaster != null) wipe(newMaster);
-        if (regState != null) _disposeOpaqueState(regState);
-      }
-    }
-  }
-
-  /// Sends the enrolment's last message, with the second step's code when there was one, then signs in
-  /// through OPAQUE with the key it was enrolled under. A code the server refuses (401 or 403) leaves the
-  /// enrolment waiting, so the next code goes in the same message; any other failure ends it.
-  Future<KmSignInStep> _finishEnrol(String? twoFactorCode) async {
-    final pending = _enrolment!;
-    final newMaster = _masterKey!;
-    var keep = false;
-    try {
-      // The OPAQUE registration state is consumed by its finish, so the message is built once and resent
-      final body = pending.body ??= await _enrolBody(pending, newMaster);
-      try {
-        await auth.bitwardenFinish(server, {...body, 'twoFactorCode': ?twoFactorCode});
-      } on KmError catch (e) {
-        keep = e.problem == KmProblem.auth;
-        rethrow;
-      }
-      // OPAQUE is enrolled: the Bitwarden-hash route closes for this account
-      await _markOpaque();
-      _enrolled = true;
-    } on OpaqueException catch (e) {
-      throw KmSignInError(KmSignInIssue.unsupported, detail: e.message);
-    } finally {
-      if (!keep) {
-        wipe(pending.root);
-        _disposeOpaqueState(pending.state);
-        _enrolment = null;
-      }
-    }
-    try {
-      return await _opaqueWith(newMaster);
-    } on _NoOpaqueRecord {
-      throw const KmSignInError(KmSignInIssue.unsupported, detail: 'the server didn’t keep the enrolment');
-    }
-  }
-
-  /// The enrolment's last message without a second step's code: the OPAQUE record, the Argon2id settings and
-  /// salt, the wrapped root key and the keys. The root key and export key are wiped once it is built.
-  Future<Map<String, Object?>> _enrolBody(_Enrolment pending, Uint8List newMaster) async {
-    final registered = opaque.registerFinish(pending.state, pending.response);
-    final exportKey = registered.exportKey;
-    final Uint8List wrapped;
-    try {
-      wrapped = await wrapRootWithPassword(
-        masterKey: newMaster,
-        exportKey: exportKey,
-        accountId: uuidBytes(pending.userId),
-        keyVersion: 1,
-        rootKey: pending.root,
-      );
-    } finally {
-      wipe(exportKey);
-    }
-    try {
-      return {
-        'ticket': pending.ticket,
-        'upload': b64urlEncode(registered.upload),
-        'kdf': {
-          'memoryKib': pending.settings.memoryKiB,
-          'iterations': pending.settings.iterations,
-          'parallelism': pending.settings.parallelism,
-          'salt': b64urlEncode(pending.salt),
-        },
-        'wrappedRootKey': b64urlEncode(wrapped),
-        ...await _newKeys(pending.userId, pending.root, 1),
-      };
-    } finally {
-      wipe(pending.root);
-    }
   }
 
   // ─── Passkeys and SSO ──────────────────────────────────────────────────
@@ -830,23 +617,18 @@ class KmSignIn {
 
   // ─── A second step ─────────────────────────────────────────────────────
 
-  /// Whether a Compatible account's enrolment waits for its second step: its code goes in the one `twoFactorCode` of
-  /// the server's `bitwardenFinish`, so no email is mailed ([sendEmailCode]) and no security key is asked
-  /// ([securityKeyOptions]) before it.
-  bool get enrolling => _enrolment != null;
-
   /// The options of the account's security keys, for the sign-in that owes its second step. The key is asked with them, and
   /// [securityKeyStep] sends its answer.
   Future<KmPasskeyOptions> securityKeyOptions() async {
     final challenge = _challenge;
-    if (challenge == null || _enrolment != null) throw StateError('no second step is owed');
+    if (challenge == null) throw StateError('no second step is owed');
     return auth.securityKeyOptions(server, challenge);
   }
 
   /// Answers the second step with the security key's credential (`PublicKeyCredential.toJSON()`).
   Future<KmSignInStep> securityKeyStep(Map<String, Object?> credential) async {
     final challenge = _challenge;
-    if (challenge == null || _enrolment != null) throw StateError('no second step is owed');
+    if (challenge == null) throw StateError('no second step is owed');
     final grant = await auth.securityKeyStep(server, challenge, credential);
     _challenge = null;
     return _afterGrant(grant);
@@ -863,8 +645,6 @@ class KmSignIn {
   /// security key's assertion as the sheet encodes it.
   Future<KmSignInStep> secondStep(String method, String code) async {
     if (!kmAnswerableSecondSteps.contains(method)) throw KmSignInError(KmSignInIssue.webVaultOnly, detail: method);
-    // An enrolment waiting for its code finishes with it
-    if (_enrolment != null) return _finishEnrol(code);
     final challenge = _challenge;
     if (challenge == null) throw StateError('no second step is owed');
     final grant = await auth.twoFactor(server, challenge, method, code);
@@ -888,18 +668,10 @@ class KmSignIn {
     try {
       final KmSignInStep step;
       if (_route == _Route.opaque) {
-        step = KmSignedIn(
-          session: session,
-          account: await _openWithPassword(session),
-          newAccount: _newAccount,
-          mfaViaSso: _mfaViaSso,
-          enrolledOpaque: _enrolled,
-          bitwardenHashSent: _hashSent,
-        );
+        step = KmSignedIn(session: session, account: await _openWithPassword(session), newAccount: _newAccount, mfaViaSso: _mfaViaSso);
       } else {
         step = KmSignedIn(session: session, newAccount: _newAccount, mfaViaSso: _mfaViaSso);
       }
-      // A second step still owed after enrolment needs the keys it was made with
       if (step is KmSignedIn) close();
       return step;
     } catch (_) {
@@ -1040,7 +812,7 @@ class KmSignIn {
   /// The caller wipes [root].
   Future<KmAccount> openWithRoot(KmSession session, Uint8List root) async {
     final material = await _material(session);
-    return _open(session.userId, root, material, opaqueEnrolled: opaqueConfirmed);
+    return _open(session.userId, root, material, opaqueEnrolled: _opaqueVerified);
   }
 
   /// Opens the account with this phone's trusted-device key, or returns null when the phone is not trusted
@@ -1059,7 +831,7 @@ class KmSignIn {
     );
     if (root == null) return null;
     try {
-      return await _open(session.userId, root, material, opaqueEnrolled: opaqueConfirmed);
+      return await _open(session.userId, root, material, opaqueEnrolled: _opaqueVerified);
     } finally {
       wipe(root);
     }
@@ -1088,7 +860,7 @@ class KmSignIn {
       throw KmSignInError(KmSignInIssue.unreadable, detail: e.message);
     }
     try {
-      return await _open(session.userId, root, material, opaqueEnrolled: opaqueConfirmed);
+      return await _open(session.userId, root, material, opaqueEnrolled: _opaqueVerified);
     } finally {
       wipe(root);
     }
@@ -1155,7 +927,7 @@ class KmSignIn {
       if (version != _firstKeyVersion) {
         throw KmSignInError(KmSignInIssue.unsupported, detail: 'the keys were stored at key version $version');
       }
-      return await _open(session.userId, root, await _material(session), opaqueEnrolled: opaqueConfirmed);
+      return await _open(session.userId, root, await _material(session), opaqueEnrolled: _opaqueVerified);
     } finally {
       wipe(root);
     }
@@ -1200,12 +972,6 @@ class KmSignIn {
     }
   }
 
-  Future<void> _markOpaque() async {
-    if (_seen) return;
-    _seen = true;
-    await rememberOpaque?.call();
-  }
-
   /// Wipes the master key and export key, and forgets the password. Called when the sign-in ends, however it does.
   void close() {
     for (final key in [_masterKey, _authSecret, _activeSecretKeyBytes, _exportKey]) {
@@ -1218,14 +984,7 @@ class KmSignIn {
     _authProtocolVersion = 1;
     _rekeyOpaqueEpoch = null;
     _exportKey = null;
-    _password = null;
     _challenge = null;
-    final pending = _enrolment;
-    if (pending != null) {
-      wipe(pending.root);
-      _disposeOpaqueState(pending.state);
-    }
-    _enrolment = null;
   }
 }
 
@@ -1244,20 +1003,4 @@ void _disposeOpaqueState(Object state) {
 /// OPAQUE's server proof didn't verify: a wrong password, an account with no record, or another server.
 class _NoOpaqueRecord implements Exception {
   const _NoOpaqueRecord();
-}
-
-/// A Compatible account's enrolment between the Bitwarden hash and its last message.
-class _Enrolment {
-  _Enrolment(this.ticket, this.state, this.response, this.root, this.userId, this.settings, this.salt);
-
-  final String ticket;
-  final Object state;
-  final Uint8List response;
-  final Uint8List root;
-  final String userId;
-  final Argon2idSettings settings;
-  final Uint8List salt;
-
-  /// The last message without its code, once built (the registration state only finishes once).
-  Map<String, Object?>? body;
 }

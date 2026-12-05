@@ -1,8 +1,6 @@
 // The keys of a Kemlock account, from `docs/crypto.md` "Account keys":
 //
-//   root key       64 random bytes, shaped like Bitwarden's user key, so one
-//                  account has one root whichever API it uses. On a
-//                  Compatible account it is the Bitwarden user key.
+//   root key       64 random bytes, one per account.
 //   user key       HKDF(ikm = root, salt = absent, info = "kemlock/v1/user", L = 32)
 //   child keys     HKDF(ikm = user key or space key, salt = absent,
 //                  info = label, L = 32), one label each.
@@ -39,8 +37,7 @@ abstract final class KeyLabel {
 const rootKeyLength = 64;
 const derivedKeyLength = 32;
 
-/// A fresh root key: 64 random bytes. A Compatible account keeps the
-/// Bitwarden user key it already has instead.
+/// A fresh root key: 64 random bytes.
 Uint8List newRootKey() => randomBytes(rootKeyLength);
 
 /// The Kemlock user key of [root]: `HKDF(root, "kemlock/v1/user")`, 32 bytes.

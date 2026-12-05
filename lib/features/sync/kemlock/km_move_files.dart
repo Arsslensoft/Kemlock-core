@@ -1,4 +1,4 @@
-/// The files step of a move (move-off-vaultwarden-sync, design 2, task 3.3): every moved note's, and File item's, file
+/// The files step of a move: every moved note's, and File item's, file
 /// goes up as the `KMA1` bytes the phone holds, byte for byte, and the note is written again naming the
 /// server's file id in its attachment, so another phone can fetch it (`km_files.dart`).
 ///

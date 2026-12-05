@@ -3,7 +3,7 @@ library;
 
 // A PGP key on a security key's OpenPGP card (openspec: add-openpgp-card)
 // travels as any key does: through a WebDAV sync file and its merge, and
-// through Vaultwarden, whose note for it hides an armored stub that holds
+// through the Vaultwarden items the move reads, whose note for it hides an armored stub that holds
 // no secret.
 import 'dart:io';
 
@@ -18,6 +18,8 @@ import 'package:kemlock_core/features/sync/vaultwarden/vw_formats.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_items.dart';
 import 'package:kemlock_core/models/vault_key.dart';
 import 'package:test/test.dart';
+
+import 'vaultwarden/vw_writer.dart';
 
 final _stub = File('test/fixtures/keys/gnupg/card/stub-ed25519.gpg').readAsBytesSync();
 

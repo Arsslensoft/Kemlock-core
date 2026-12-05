@@ -106,7 +106,7 @@ Future<_Rig> _rig() async {
 
 /// What a recipient does with [link]: asks the server's public route and opens the payload with the key from the link.
 Future<SendPayload> _open(_Rig rig, String link, {String? password}) async {
-  final parsed = SendLink.parse(link)! as SendLink;
+  final parsed = SendLink.parse(link)!;
   final api = KmSendsApi(KmApi(rig.server.client));
   Uint8List? proof;
   if (password != null) proof = await sendProof(password, parsed.key, parsed.sendId, runner: rig.argon.run);
@@ -144,7 +144,7 @@ void main() {
       final opened = await _open(rig, made.link);
       expect(opened.name, 'Wi-Fi');
       expect(opened.text, 'the password is on the fridge');
-      final link = SendLink.parse(made.link)! as SendLink;
+      final link = SendLink.parse(made.link)!;
       expect(rig.sends.requestsHold(link.key), isFalse, reason: 'the link key');
       expect(rig.sends.requestsHold(sendPayloadKey(link.key)), isFalse, reason: 'the payload key');
       expect(rig.sends.requestsHoldText('the password is on the fridge'), isFalse);
@@ -165,7 +165,7 @@ void main() {
       expect(rig.sends.requestsHoldText('hunter2'), isFalse);
       final stored = rig.sends.sends.values.single;
       expect(stored.maxAccess, 2);
-      final link = SendLink.parse(made.link)! as SendLink;
+      final link = SendLink.parse(made.link)!;
       final proof = await sendProof('hunter2', link.key, link.sendId, runner: rig.argon.run);
       expect(stored.proof, proof);
       expect((await _open(rig, made.link, password: 'hunter2')).text, 'hunter2 is not it');
@@ -190,7 +190,7 @@ void main() {
       expect(stored.fileSize, kma1Length(plain.length));
       expect(stored.fileBytes, hasLength(kma1Length(plain.length)));
       expect(made.send.file!.ready, isTrue);
-      final link = SendLink.parse(made.link)! as SendLink;
+      final link = SendLink.parse(made.link)!;
       final api = KmSendsApi(KmApi(rig.server.client));
       final access = await api.access(link.server, link.accessId);
       final payloadKey = sendPayloadKey(link.key);
@@ -403,34 +403,6 @@ void main() {
       expect((await _open(rig, made.link)).name, 'a.txt');
     });
 
-    test('lists a Send a Bitwarden app made apart from the Kemlock ones, and opens nothing of it', () async {
-      final rig = await _rig();
-      await rig.service.make(NewSend.text(name: 'a', text: 'b'));
-      const bitwardenId = '3f2c9a71-e4b0-4856-8a00-000000000002';
-      rig.sends.addBitwardenSend(bitwardenId, kind: 'file', maxAccess: 3, accessCount: 3);
-      final listing = await rig.service.listing();
-      expect(listing.owned.single.meta!.name, 'a');
-      final foreign = listing.foreign.single;
-      expect(foreign.send.id, bitwardenId);
-      expect(foreign.isFile, isTrue);
-      expect(foreign.status, SendStatus.usedUp);
-      // The Kemlock list keeps only its own
-      expect((await rig.service.list()).single.meta!.name, 'a');
-    });
-
-    test('deletes a Send a Bitwarden app made with the delete route', () async {
-      final rig = await _rig();
-      const bitwardenId = '3f2c9a71-e4b0-4856-8a00-000000000002';
-      rig.sends.addBitwardenSend(bitwardenId);
-      final foreign = (await rig.service.listing()).foreign.single;
-      await rig.service.deleteForeign(foreign);
-      expect(rig.sends.sends, isEmpty);
-      expect(rig.sends.requests.where((request) => request.method == 'DELETE').map((request) => request.url.path), [
-        '/kem/v1/sends/$bitwardenId',
-      ]);
-      expect((await rig.service.listing()).foreign, isEmpty);
-    });
-
     test('refuses an edit that the server would, before it is sent', () async {
       final rig = await _rig();
       final made = await rig.service.make(NewSend.text(name: 'a', text: 'b', maxAccess: 3));
@@ -499,7 +471,7 @@ void main() {
     SendsRecipient recipient(_Rig rig, {http.Client Function(String? pin)? clientFor}) =>
         SendsRecipient(clientFor: clientFor ?? (pin) => rig.server.client, proofRunner: rig.argon.run);
 
-    SendLink linkOf(String text) => SendLink.parse(text)! as SendLink;
+    SendLink linkOf(String text) => SendLink.parse(text)!;
 
     Iterable<http.Request> publicRequests(_Rig rig) => rig.sends.requests.where((request) => request.url.path.contains('/send-access/'));
 

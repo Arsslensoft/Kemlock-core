@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// What a move writes (move-off-vaultwarden-sync, task 2.2): every own entry of every kind, in batches of
+// What a move writes : every own entry of every kind, in batches of
 // at most 500 in kind order, each under its item UUID with the hash of its canonical JSON.
 import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/legacy_ids.dart';

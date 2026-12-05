@@ -2,13 +2,11 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as hash;
 import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/keys.dart';
-import 'package:kemlock_core/crypto/bitwarden.dart';
 import 'package:test/test.dart';
 
 /// HKDF-SHA256 with one output block, worked out straight from RFC 5869 with
@@ -44,19 +42,6 @@ void main() {
     expect(() => deriveUserKey(Uint8List(32)), throwsA(isA<MalformedException>()));
     expect(() => deriveChildKey(Uint8List(64), KeyLabel.itemWrap), throwsA(isA<MalformedException>()));
     expect(newRootKey(), hasLength(64));
-  });
-
-  test('the root of a Compatible account is its Bitwarden user key, 64 bytes', () async {
-    // The account the Bitwarden CLI filled on Vaultwarden (see bitwarden_test.dart).
-    final account = jsonDecode(File('test/fixtures/vaultwarden/account-pbkdf2.json').readAsStringSync()) as Map<String, Object?>;
-    final kdf = BwKdf.fromJson(account['prelogin']! as Map<String, Object?>);
-    final masterKey = await bwMasterKey(account['password']! as String, account['email']! as String, kdf);
-    final token = account['token']! as Map<String, Object?>;
-    final userKey = await bwOpenUserKey(token['Key']! as String, masterKey);
-    expect(userKey.bytes, hasLength(rootKeyLength));
-    final keys = AccountKeys.fromRoot(userKey.bytes);
-    expect(keys.userKey, deriveUserKey(userKey.bytes));
-    expect(keys.root, userKey.bytes);
   });
 
   test('disposing zeroes the root, the user key and the children', () {

@@ -6,8 +6,7 @@
 ///   `saveEncryptedValue` and kin, for the open vault session): the session
 ///   ([keyKemlockSession]), the account ([keyKemlockAccount]) and the cache
 ///   ([keyKemlockCache]).
-/// - [kmKeepSignIn] seals a finished sign-in; [kmRememberOpaque] records, apart
-///   from any keys, that this phone saw the account enrolled in OPAQUE.
+/// - [kmKeepSignIn] seals a finished sign-in.
 /// - [KmHost.sync] opens them, renews the access token when it ends (each new
 ///   session is sealed before the request that uses it, so a crash never leaves
 ///   the phone holding a refresh token the server has used), and runs the
@@ -67,16 +66,6 @@ Future<void> kmKeepSignIn(KmVaultValues values, KmSignedIn signedIn) async {
 
 /// Seals an account opened after the session was kept (SSO's approval, a trusted-device copy, a passkey).
 Future<void> kmKeepAccount(KmVaultValues values, KmAccount account) => values.save(keyKemlockAccount, account.toJson());
-
-/// Records that this phone saw an account enrolled in OPAQUE, so the Bitwarden-hash route stays closed for
-/// it. The value holds only that mark until the account is opened, and then the account's keys beside it.
-Future<void> kmRememberOpaque(KmVaultValues values) async {
-  final stored = await values.load(keyKemlockAccount);
-  await values.save(keyKemlockAccount, {if (stored is Map<String, Object?>) ...stored, 'opaqueEnrolled': true});
-}
-
-/// Whether this phone saw the account enrolled in OPAQUE.
-Future<bool> kmOpaqueSeen(KmVaultValues values) async => storedOpaqueSeen(await values.load(keyKemlockAccount));
 
 /// The session the server ended, with why: kept sealed so the next runs say so without asking.
 const endedKey = 'ended';

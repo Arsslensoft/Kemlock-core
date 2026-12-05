@@ -188,18 +188,6 @@ void main() {
       await kmKeepSignIn(values, signedIn);
       expect(values.values.containsKey(keyKemlockCache), isFalse);
     });
-
-    test('the OPAQUE mark is kept apart from keys, and beside them once there are some', () async {
-      final values = _Values();
-      expect(await kmOpaqueSeen(values), isFalse);
-      await kmRememberOpaque(values);
-      expect(await kmOpaqueSeen(values), isTrue);
-      await kmKeepAccount(values, _account().withOpaqueEnrolled());
-      await kmRememberOpaque(values);
-      final stored = KmAccount.fromJson(values.values[keyKemlockAccount]! as Map<String, Object?>);
-      expect(stored.opaqueEnrolled, isTrue);
-      expect(stored.rootKey, _test.root);
-    });
   });
 
   group('signing out', () {

@@ -15,7 +15,7 @@ body:
       options:
         - Crypto (ML-KEM, ML-DSA, scrypt, AES-GCM, OPAQUE, account crypto)
         - Vault models and store
-        - Sync (WebDAV, Vaultwarden, Kemlock Server)
+        - Sync (WebDAV, Kemlock Server, Move from Vaultwarden)
         - OTP
         - Password generator
         - Site matching

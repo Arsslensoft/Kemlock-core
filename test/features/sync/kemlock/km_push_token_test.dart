@@ -117,17 +117,16 @@ void main() {
       final signIn = KmSignIn(
         api: KmApi(server.client, proofs: KmDpop(key)),
         server: FakeKemlockServer.url,
-        device: const KmDeviceInfo(name: 'Kemlock on Pixel 9', kind: 'kemlock-android', bitwardenDeviceId: 'bw-device-1'),
+        device: const KmDeviceInfo(name: 'Kemlock on Pixel 9', kind: 'kemlock-android'),
         opaque: FakeKmOpaque(),
         deviceKey: const {'protection': 'software'},
-        opaqueSeen: false,
         argon2: cheapArgon2,
       );
 
       final step = await signIn.password(_email, _password);
 
       expect(step, isA<KmSignedIn>());
-      expect(server.devicesSeen.single.keys, unorderedEquals(['name', 'kind', 'bitwardenDeviceIdentifier']));
+      expect(server.devicesSeen.single.keys, unorderedEquals(['name', 'kind']));
     });
 
     test('is refused by the fake with a member the server does not list, as the real server does', () async {

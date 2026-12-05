@@ -4,7 +4,7 @@
 // p = 4 and a 16-byte salt the server keeps and returns before sign-in.
 //
 // Argon2id runs behind one function, [Argon2idRunner]. The default runs it
-// in a short-lived isolate, as the Bitwarden master key does, or on the
+// in a short-lived isolate, or on the
 // calling thread where there are no isolates (`runInBackground`). Under
 // dart2wasm the browser extension's key-derivation runner
 // (add-browser-extension, task 2.2) takes its place by being passed as

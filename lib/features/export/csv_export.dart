@@ -1,4 +1,4 @@
-// The vault's logins as a CSV file in Bitwarden's layout, which nearly every password manager reads, and the codes as a list of
+// The vault's logins as a CSV file in the layout nearly every password manager reads, and the codes as a list of
 // otpauth:// links, which every authenticator reads (and so does Kemlock, as `importers.dart`'s "uris"). Plain text: the caller
 // shows its warning before it writes either, as for the plain JSON export.
 //
@@ -8,7 +8,7 @@ import '../../models/otp_account.dart';
 import '../../models/secure_note.dart';
 import '../accounts/otpauth.dart';
 
-/// Bitwarden's header, which the CSV importer (`formats/csv_logins.dart`) reads back.
+/// The header, which the CSV importer (`formats/csv_logins.dart`) reads back.
 const loginCsvHeader = 'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp';
 
 final _needsQuotes = RegExp('[",\r\n]');
@@ -31,7 +31,7 @@ String _row(List<String?> fields, {int exact = -1}) =>
 /// [logins] and [notes] as CSV. Every cell but the password is guarded against being run as a spreadsheet formula: a leading `'` goes
 /// before `=`, `+`, `-`, `@`, a tab or a carriage return, and the reader takes it off again. The password is written exactly as it is,
 /// so one that starts with such a character is as it was (the caller's warning says so). Each login has its linked code in `login_totp`
-/// (an otpauth:// link; Steam as `steam://`, and none for an HOTP code, which Bitwarden's fields can't carry). A tag becomes the
+/// (an otpauth:// link; Steam as `steam://`, and none for an HOTP code, which the field can't carry). A tag becomes the
 /// folder, the first of them, nested as `A/B`.
 String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<SecureNote> notes = const []}) {
   final byId = {for (final account in accounts) account.id: account};
@@ -42,7 +42,7 @@ String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<Secu
     String? totp;
     if (code != null) {
       try {
-        totp = buildBitwardenTotp(code);
+        totp = buildTotpField(code);
       } on FormatException {
         totp = null;
       }

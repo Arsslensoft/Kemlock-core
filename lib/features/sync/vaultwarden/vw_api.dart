@@ -1,12 +1,10 @@
-/// Just enough of the Bitwarden API, as Vaultwarden serves it, for sync:
-/// signing in (with a second step or a personal API key), refreshing the
-/// token, the account's revision date, the whole vault, creating, updating,
-/// trashing and restoring items and folders, and items' attachments.
+/// Just enough of the Bitwarden API, as Vaultwarden serves it, for the move off Vaultwarden, which only reads:
+/// signing in (with a second step or a personal API key), refreshing the token, the whole vault, and
+/// downloading items' attachments. Nothing here writes to the server.
 ///
 /// Requests go straight to the server with `package:http`; nothing passes
 /// through a Kemlock server. Only https servers are accepted, and an
-/// attachment's data is sent to and fetched from the server's own host
-/// only ([sameServer]).
+/// attachment's data is fetched from the server's own host only ([sameServer]).
 library;
 
 import 'dart:async';
@@ -39,9 +37,6 @@ enum VwProblem {
   /// The session ended (password changed, device removed, sessions revoked):
   /// sign in again.
   signedOut,
-
-  /// The item changed on the server since it was read: read again and merge.
-  outOfDate,
 
   /// The server couldn't be reached, or its certificate isn't trusted.
   network,
@@ -88,11 +83,6 @@ Uri vwServerUrl(String text) {
   final path = url.path.endsWith('/') ? url.path.substring(0, url.path.length - 1) : url.path;
   return Uri(scheme: 'https', host: url.host, port: url.hasPort ? url.port : null, path: path);
 }
-
-/// Where [server]'s web vault shows the item [cipherId]: the web vault's
-/// own link to an item, which opens it to view.
-Uri vwWebVaultItem(String server, String cipherId) =>
-    Uri.parse('${vwServerUrl(server)}/#/vault?itemId=${Uri.encodeQueryComponent(cipherId)}');
 
 /// The host a server is at, for status lines: `vault.example.com`, with the
 /// port when it isn't https's own.
@@ -147,12 +137,11 @@ abstract final class VwTwoFactor {
   static const authenticator = 0;
   static const email = 1;
   static const duo = 2;
-  static const yubikey = 3;
   static const remember = 5;
   static const webauthn = 7;
 
   /// The ones this app can do: each is a code typed in.
-  static const supported = {authenticator, email, yubikey};
+  static const supported = {authenticator, email};
 }
 
 /// The code for the second step, as sent with the password again.
@@ -354,20 +343,6 @@ class VwApi {
 
   // ─── Signed in ─────────────────────────────────────────────────────────
 
-  /// When anything in the account last changed, epoch ms.
-  Future<int> revisionDate(Uri server, String token) async {
-    final res = await _send('GET', _api(server, '/accounts/revision-date'), token: token);
-    if (res.statusCode != 200) throw _failure(res, _jsonOrNull(res));
-    final Object? value;
-    try {
-      value = jsonDecode(res.body);
-    } on FormatException {
-      throw VwError(VwProblem.server, status: res.statusCode);
-    }
-    if (value is! num) throw VwError(VwProblem.server, status: res.statusCode);
-    return value.toInt();
-  }
-
   /// The whole vault, still encrypted: `profile`, `folders`, `ciphers`, ….
   /// Vaultwarden leaves SSH key items out for clients that say they are
   /// older than Bitwarden's [sshKeyItemsVersion], so this asks as that
@@ -384,100 +359,7 @@ class VwApi {
     return _expect(res);
   }
 
-  /// Makes a folder; [name] is already encrypted. Returns it as the server keeps it.
-  Future<Map<String, Object?>> createFolder(Uri server, String token, String name) async =>
-      _expect(await _send('POST', _api(server, '/folders'), token: token, json: {'name': name}));
-
-  /// Makes an item from [cipher], an encrypted item as `/api/sync` shows
-  /// one. Returns it as the server keeps it.
-  Future<Map<String, Object?>> createCipher(Uri server, String token, Map<String, Object?> cipher) async =>
-      _expect(await _send('POST', _api(server, '/ciphers'), token: token, json: cipher));
-
-  /// Replaces the item [id] with [cipher]. With `lastKnownRevisionDate` in
-  /// [cipher], an item changed since then throws an `outOfDate` [VwError].
-  Future<Map<String, Object?>> updateCipher(Uri server, String token, String id, Map<String, Object?> cipher) async =>
-      _expect(await _send('PUT', _api(server, '/ciphers/${Uri.encodeComponent(id)}'), token: token, json: cipher));
-
-  /// Moves the item [id] to the trash.
-  Future<void> trashCipher(Uri server, String token, String id) async {
-    final res = await _send('PUT', _api(server, '/ciphers/${Uri.encodeComponent(id)}/delete'), token: token);
-    if (res.statusCode < 200 || res.statusCode >= 300) throw _failure(res, _jsonOrNull(res));
-  }
-
-  /// Takes the item [id] back out of the trash, and returns it.
-  Future<Map<String, Object?>> restoreCipher(Uri server, String token, String id) async =>
-      _expect(await _send('PUT', _api(server, '/ciphers/${Uri.encodeComponent(id)}/restore'), token: token));
-
   // ─── Attachments ───────────────────────────────────────────────────────
-
-  /// Asks the server to keep an attachment of the item [cipherId], the
-  /// first of the two steps of Bitwarden's upload: [key] and [fileName] are
-  /// already encrypted with the item's key, and [fileSize] is the encrypted
-  /// data's length. Throws a [VwFilesRefused] (`none`) when the server takes
-  /// no files: attachments off, its storage full, or a file too large.
-  Future<VwAttachmentUpload> startAttachmentUpload(
-    Uri server,
-    String token,
-    String cipherId, {
-    required String key,
-    required String fileName,
-    required int fileSize,
-  }) async {
-    final res = await _send(
-      'POST',
-      _api(server, '/ciphers/${Uri.encodeComponent(cipherId)}/attachment/v2'),
-      token: token,
-      json: {'key': key, 'fileName': fileName, 'fileSize': fileSize, 'adminRequest': false},
-    );
-    final json = _jsonOrNull(res);
-    if (_takesNoFiles(res.statusCode, _message(json))) throw VwFilesRefused(VwFilesRefusal.none, message: _message(json));
-    final body = _expect(res);
-    final id = jsonKey(body, 'attachmentId');
-    if (id is! String || id.isEmpty) throw const VwError(VwProblem.server, message: 'No attachment id');
-    final type = jsonKey(body, 'fileUploadType');
-    final url = jsonKey(body, 'url');
-    final cipher = jsonKey(body, 'cipherResponse');
-    return VwAttachmentUpload(
-      attachmentId: id,
-      url: url is String ? url : null,
-      fileUploadType: type is num ? type.toInt() : 0,
-      cipher: cipher is Map<String, Object?> ? cipher : null,
-    );
-  }
-
-  /// Sends an attachment's [data], the second step, to the server's own
-  /// API. A server that wants the data elsewhere (another upload type, or
-  /// an address on another host) gets nothing: a [VwFilesRefused]
-  /// (`elsewhere`) is thrown before anything is sent, and the caller deletes
-  /// the attachment the first step made. [fileName] is the encrypted name.
-  Future<void> uploadAttachment(
-    Uri server,
-    String token,
-    String cipherId,
-    VwAttachmentUpload upload,
-    Uint8List data, {
-    String fileName = 'data',
-  }) async {
-    if (upload.fileUploadType != directUpload || (upload.url != null && !sameServer(server, upload.url!))) {
-      throw const VwFilesRefused(VwFilesRefusal.elsewhere);
-    }
-    const boundary = '----kemlock-attachment-boundary-7MA4YWxkTrZu0gW';
-    final head = utf8.encode(
-      '--$boundary\r\n'
-      'Content-Disposition: form-data; name="data"; filename="${fileName.replaceAll('"', '')}"\r\n'
-      'Content-Type: application/octet-stream\r\n\r\n',
-    );
-    final tail = utf8.encode('\r\n--$boundary--\r\n');
-    final res = await _send(
-      'POST',
-      _api(server, '/ciphers/${Uri.encodeComponent(cipherId)}/attachment/${Uri.encodeComponent(upload.attachmentId)}'),
-      token: token,
-      bytes: concatBytes([head, data, tail]),
-      contentType: 'multipart/form-data; boundary=$boundary',
-      timeout: transferTimeout,
-    );
-    if (res.statusCode < 200 || res.statusCode >= 300) throw _failure(res, _jsonOrNull(res));
-  }
 
   /// Where the attachment [attachmentId] of the item [cipherId] can be
   /// downloaded from. A [VwFilesRefused] (`elsewhere`) when the server keeps
@@ -492,7 +374,7 @@ class VwApi {
     );
     final url = jsonKey(json, 'url');
     if (url is! String || url.isEmpty) throw const VwError(VwProblem.server, message: 'No attachment address');
-    if (!sameServer(server, url)) throw const VwFilesRefused(VwFilesRefusal.elsewhere);
+    if (!sameServer(server, url)) throw const VwFilesRefused();
     return _resolve(server, url);
   }
 
@@ -500,7 +382,7 @@ class VwApi {
   /// a [VwFilesRefused] without being contacted when it's on another host
   /// than [server], and with a `server` [VwError] past [maxBytes].
   Future<Uint8List> downloadAttachment(Uri server, Uri address, {required int maxBytes, Duration? timeout}) async {
-    if (!sameServer(server, address.toString())) throw const VwFilesRefused(VwFilesRefusal.elsewhere);
+    if (!sameServer(server, address.toString())) throw const VwFilesRefused();
     final limit = timeout ?? transferTimeout;
     final request = http.Request('GET', address)
       ..headers['Accept'] = 'application/octet-stream'
@@ -540,16 +422,6 @@ class VwApi {
     }
   }
 
-  /// Deletes the attachment [attachmentId] of the item [cipherId].
-  Future<void> deleteAttachment(Uri server, String token, String cipherId, String attachmentId) async {
-    final res = await _send(
-      'DELETE',
-      _api(server, '/ciphers/${Uri.encodeComponent(cipherId)}/attachment/${Uri.encodeComponent(attachmentId)}'),
-      token: token,
-    );
-    if (res.statusCode < 200 || res.statusCode >= 300) throw _failure(res, _jsonOrNull(res));
-  }
-
   /// How long an attachment's data may take to send or fetch.
   static const transferTimeout = Duration(minutes: 10);
 
@@ -561,9 +433,6 @@ class VwApi {
   /// The most of any other answer: one item, a folder, a token or the
   /// server's settings.
   static const maxAnswerBytes = 4 * 1024 * 1024;
-
-  /// Bitwarden's upload type for data sent to the server's own API.
-  static const directUpload = 0;
 
   // ─── Plumbing ──────────────────────────────────────────────────────────
 
@@ -636,9 +505,6 @@ class VwApi {
     Map<String, Object?>? json,
     Map<String, String>? form,
     String? clientVersion,
-    Uint8List? bytes,
-    String? contentType,
-    Duration? timeout,
     int maxBytes = maxAnswerBytes,
   }) async {
     // A redirect is never followed, as for attachments: it would take the phone wherever the server
@@ -655,14 +521,11 @@ class VwApi {
     } else if (form != null) {
       request.headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=utf-8';
       request.bodyBytes = utf8.encode(Uri(queryParameters: form).query);
-    } else if (bytes != null) {
-      request.headers['Content-Type'] = contentType ?? 'application/octet-stream';
-      request.bodyBytes = bytes;
     }
     // Read up to a limit: the server could send an answer that never ends
     Future<http.Response> send() async => readAnswer(await client.send(request), maxBytes);
     try {
-      return await send().timeout(timeout ?? this.timeout);
+      return await send().timeout(timeout);
     } on AnswerTooLarge {
       throw const VwError(VwProblem.server, message: 'The answer is larger than it should be');
     } catch (error) {
@@ -673,47 +536,13 @@ class VwApi {
   }
 }
 
-/// Why attached files don't go to a server.
-enum VwFilesRefusal {
-  /// It takes none: attachments are off, its storage is full, or the file
-  /// is too large.
-  none,
-
-  /// It keeps them at another address, which Kemlock never contacts.
-  elsewhere,
-}
-
-/// Attached files can't go to this server: nothing was sent, and sync goes
-/// on without them.
+/// Attached files can't be fetched from this server: it keeps them at another address, which Kemlock never contacts.
+/// Nothing was requested.
 class VwFilesRefused implements Exception {
-  const VwFilesRefused(this.reason, {this.message});
-
-  final VwFilesRefusal reason;
-
-  /// The server's own words, for logs.
-  final String? message;
+  const VwFilesRefused();
 
   @override
-  String toString() => 'VwFilesRefused(${reason.name}${message != null ? ': $message' : ''})';
-}
-
-/// The first step of an upload, as the server answered it.
-class VwAttachmentUpload {
-  const VwAttachmentUpload({required this.attachmentId, required this.fileUploadType, this.url, this.cipher});
-
-  final String attachmentId;
-
-  /// Bitwarden's upload type: 0 for the server's own API, 1 for Azure.
-  final int fileUploadType;
-
-  /// Where the data goes; for the server's own API, relative to it.
-  final String? url;
-
-  /// The item as it is now, attachment included.
-  final Map<String, Object?>? cipher;
-
-  @override
-  String toString() => 'VwAttachmentUpload($attachmentId, type $fileUploadType)';
+  String toString() => 'VwFilesRefused';
 }
 
 /// Whether [url], absolute or relative to [server], is on [server]'s host:
@@ -728,13 +557,6 @@ bool sameServer(Uri server, String url) {
 Uri _resolve(Uri server, String url) {
   final parsed = Uri.parse(url.trim());
   return parsed.hasScheme ? parsed : server.replace(path: '${server.path}${parsed.path}', query: parsed.hasQuery ? parsed.query : null);
-}
-
-/// Whether an answer to the first step of an upload says the server takes
-/// no files, rather than that something else went wrong.
-bool _takesNoFiles(int status, String? message) {
-  if (status < 400 || status == 401 || status >= 500 && status != 501) return false;
-  return !(message ?? '').toLowerCase().contains('cipher');
 }
 
 Map<String, Object?>? _jsonOrNull(http.Response res) {
@@ -765,7 +587,6 @@ VwError _failure(http.Response res, Map<String, Object?>? json) {
   final message = _message(json);
   return switch (res.statusCode) {
     401 => VwError(VwProblem.signedOut, status: res.statusCode, message: message),
-    400 when message != null && message.contains('out of date') => VwError(VwProblem.outOfDate, status: res.statusCode, message: message),
     _ => VwError(VwProblem.server, status: res.statusCode, message: message),
   };
 }

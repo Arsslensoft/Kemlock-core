@@ -20,7 +20,7 @@
 ///    `mergeScope(await combineKeyCopies(local, remote), known, remote)`, as
 ///    `syncScope` does for WebDAV;
 /// 4. diffs the merged document against the remote into puts and deletes, and
-///    runs the removal guard (`removal_guard.dart`, shared with Vaultwarden);
+///    runs the removal guard (`removal_guard.dart`);
 /// 5. seals each put and sends `POST /kem/v1/items:batch` in chunks of up to
 ///    500, each write guarded by the revision it replaces, or create-if-absent
 ///    for a new id. Ids are made on the phone, so a resent batch never

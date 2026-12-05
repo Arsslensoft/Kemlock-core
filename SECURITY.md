@@ -29,7 +29,7 @@ and a report here is passed on:
 - the vault: its models, its store, and the formats it writes and reads (the vault, exports, sync
   files, `kem1`, manifests), including a file that crashes the reader or makes it do more than it
   should,
-- the sync engines (WebDAV, Vaultwarden, Kemlock Server): what they send, to whom, and how they
+- the sync engines (WebDAV, Kemlock Server) and the move from Vaultwarden: what they send, to whom, and how they
   check what they get back,
 - OTP, the password generator and site matching, when a flaw weakens a code or a password or makes
   a site match another,

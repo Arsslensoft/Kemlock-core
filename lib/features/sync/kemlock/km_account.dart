@@ -1,7 +1,6 @@
 /// The account as this phone holds it once signed in and opened: the root
 /// key, the two private keys and the two public ones, sealed in the vault as
-/// [keyKemlockAccount] (`km_session.dart`) with the `opaqueEnrolled` record
-/// that closes the Bitwarden-hash route for good. The primitives are
+/// [keyKemlockAccount] (`km_session.dart`) with the `opaqueEnrolled` record. The primitives are
 /// `lib/crypto/account`'s; this is the record around them and the one place an
 /// account is opened from a root key and what the server holds.
 ///
@@ -103,8 +102,7 @@ class KmAccount {
   final Uint8List kx1PublicKey;
   final Uint8List sig1PublicKey;
 
-  /// This phone has seen the account enrolled in OPAQUE (a successful OPAQUE sign-in or registration), so
-  /// it refuses the Bitwarden-hash route for it from now on, whatever the server says.
+  /// This phone has seen the account enrolled in OPAQUE (a successful OPAQUE sign-in or registration).
   final bool opaqueEnrolled;
 
   /// Keys this version doesn't know, kept as they were.
@@ -121,18 +119,6 @@ class KmAccount {
     if (opaqueEnrolled) 'opaqueEnrolled': true,
     ...extra,
   };
-
-  KmAccount withOpaqueEnrolled() => KmAccount(
-    accountId: accountId,
-    keyVersion: keyVersion,
-    rootKey: rootKey,
-    kx1PrivateKey: kx1PrivateKey,
-    sig1PrivateKey: sig1PrivateKey,
-    kx1PublicKey: kx1PublicKey,
-    sig1PublicKey: sig1PublicKey,
-    opaqueEnrolled: true,
-    extra: extra,
-  );
 
   /// An [AccountSession] over copies of the keys, so disposing it wipes the copies and not this record.
   AccountSession openSession() => AccountSession(
@@ -156,10 +142,6 @@ class KmAccount {
   @override
   String toString() => 'KmAccount($accountId)';
 }
-
-/// Whether a stored account record, which may hold only the `opaqueEnrolled` mark of a sign-in that
-/// didn't get as far as keys, says OPAQUE was seen.
-bool storedOpaqueSeen(Object? stored) => stored is Map<String, Object?> && stored['opaqueEnrolled'] == true;
 
 /// Opens the account from its [rootKey] and what the server holds, checking that the keys are the
 /// account's own: the private keys open under the user key and give the public keys of the bundle, and the

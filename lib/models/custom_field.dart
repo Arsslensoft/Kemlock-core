@@ -11,14 +11,14 @@ abstract final class CustomFieldKind {
   /// `"true"` or `"false"`: a checkbox.
   static const boolean = 'boolean';
 
-  /// Written by the Bitwarden importer; kept as it is, never edited.
+  /// Written by the importers; kept as it is, never edited.
   static const linked = 'linked';
 
   /// Whether a person can edit a field of [kind].
   static bool isEditable(String kind) => kind == text || kind == hidden || kind == boolean;
 
   /// The kind a stored `kind` (or `type`) means, as one of the words above. The importers write other words and
-  /// numbers for the same ones: `password`, `checkbox`, and Bitwarden's `0` to `3`. A word this version doesn't know is
+  /// numbers for the same ones: `password`, `checkbox`, and the numbers `0` to `3`. A word this version doesn't know is
   /// returned as it was, an entry with no kind is [text], and anything but a word or a whole number is empty.
   static String read(Object? value) => switch (value is String ? value.toLowerCase() : value) {
     null || 'text' || 0 => text,

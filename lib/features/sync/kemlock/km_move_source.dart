@@ -1,8 +1,7 @@
-/// The first step of a move (move-off-vaultwarden-sync, design 1, task 3.1): the old store's ordinary
-/// run, with files, merged into the vault before anything is copied. It is the engine's own run, as the
-/// scheduler makes it: `VaultwardenScopeSync` through its backend, or the WebDAV personal run
-/// (`runWebDavScope`). Both already have the MAC checks, the duplicate rules, the removal guard,
-/// `combineKeyCopies` and the file downloads, so the move needs no second decoder.
+/// The first step of a move: the old store read once, with files, and merged into the vault before anything is
+/// copied. A Vaultwarden home is read by `VaultwardenMoveRead`, which only reads; a WebDAV personal vault by its
+/// ordinary run (`runWebDavScope`). Both have the MAC checks, the duplicate rules, the removal guard and
+/// `combineKeyCopies`, so the move needs no second decoder.
 ///
 /// A run that stops (removal guard, home gone, network, wrong key) stops the move with that run's own
 /// error, which `problemOf` reads, before one request goes to the Kemlock API. A WebDAV run that leaves a
@@ -21,12 +20,12 @@ import '../sync.dart';
 import '../sync_merge.dart';
 import '../sync_personal.dart';
 import '../vaultwarden/vw_models.dart';
-import '../vaultwarden/vw_sync.dart' show VwSyncResult;
+import '../vaultwarden/vw_move_read.dart' show VwReadResult;
 import '../webdav.dart';
 import 'km_move_record.dart';
 
 /// What the old store's run returns: the merged document to take locally, the ids the scope holds now
-/// and the state to keep, which the old scope goes on with (a plain home's copy keeps syncing).
+/// and the state to keep.
 class KmMoveSynced {
   const KmMoveSynced({required this.doc, required this.known, required this.state});
 
@@ -52,10 +51,10 @@ abstract interface class KmMoveSource {
   Future<KmMoveSynced> sync(Lists local, ScopeState state, {required int now, RemovalChoice? choice});
 }
 
-/// One Vaultwarden run of the vault's own scope, as `VaultwardenBackend.sync` makes it.
-typedef VwRun = Future<VwSyncResult> Function(Lists local, ScopeState state, {required int now, RemovalChoice? choice});
+/// One read of the Vaultwarden home, as `VaultwardenAccess.read` makes it.
+typedef VwRun = Future<VwReadResult> Function(Lists local, ScopeState state, {required int now, RemovalChoice? choice});
 
-/// A Vaultwarden home, sealed or plain.
+/// The Vaultwarden home the vault's own entries were kept in, sealed or plain. It is only read.
 class VaultwardenMoveSource implements KmMoveSource {
   VaultwardenMoveSource({required this.target, required this.run});
 

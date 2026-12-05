@@ -12,7 +12,7 @@
 ///   phone's own cache keeps its root and never uploads. The key is held while a run goes and wiped after.
 /// - **Beside the ciphertext.** [kmWriteTags] gives the tags of a batch's writes for [KmApi.batchTagged]: a sync's
 ///   batches and the move's go through it.
-/// - **Backfilled.** An item whose revision no tag was stored for (written through the Bitwarden API, or from before
+/// - **Backfilled.** An item whose revision no tag was stored for (from before
 ///   matching was turned on) gets its tags with `PUT /items/{id}/tags` and `If-Match` ([kmBackfill]); one whose
 ///   revision moved is left for the next run. The cache keeps, per item, the key version and revision it last had
 ///   tags stored for.

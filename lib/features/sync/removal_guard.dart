@@ -1,4 +1,4 @@
-/// The removal guard both servers' syncs use (Vaultwarden and Kemlock Server):
+/// The removal guard Kemlock Server's sync and the move off Vaultwarden use:
 /// a run that would remove many entries stops and asks. Two rules:
 ///
 /// - more than three removals and more than a quarter of the scope;

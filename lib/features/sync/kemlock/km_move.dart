@@ -1,15 +1,15 @@
-/// The move off Vaultwarden or WebDAV sync, step by step (move-off-vaultwarden-sync, designs 1 to 6): the
-/// old store's ordinary run, the copy, the files, the check, and the old store, each restarted from the
+/// The move from Vaultwarden, or off WebDAV sync, step by step: the
+/// old store's read, the copy, the files, the check, and the old store, each restarted from the
 /// step the sealed record names, so a move that is killed, offline or refused picks up where it stopped.
 ///
 /// The runner only orchestrates; each step is its own class and is idempotent:
 ///
-/// 1. `sync`: [KmMoveSource] runs the old engine once, with files, and [applySynced] stores the merge in
+/// 1. `sync`: [KmMoveSource] reads the old store once, with files, and [applySynced] stores the merge in
 ///    the vault before anything is copied;
 /// 2. `copy`: [KmMoveCopy] writes each entry of the plan as a `kem1` item, creating only what is absent;
 /// 3. `files`: [KmMoveFilesStep] uploads each moved note's `KMA1` file and writes the note again;
 /// 4. `check`: [KmMoveCheck] signs one manifest and reads the vault back;
-/// 5. `oldStore`: [KmMoveOldStore] closes a sealed home, or leaves a plain home or a WebDAV file.
+/// 5. `oldStore`: [KmMoveOldStore] leaves the Vaultwarden home or the WebDAV file as it is.
 ///
 /// Nothing is written to the Kemlock API before the first request of step 2, and nothing changes in the
 /// old store before step 5. A failed check returns the record to step 2 with what to send again. While a
@@ -88,8 +88,8 @@ class KmMoveRunner {
   /// Takes the old store's run into the vault: its merged lists and the old scope's state.
   final Future<void> Function(KmMoveSynced synced) applySynced;
 
-  /// Told once the old store was dealt with, before the record says `done`: the wiring marks a plain home's
-  /// scope as a copy and stops syncing a WebDAV file here.
+  /// Told once the old store was dealt with, before the record says `done`: the wiring drops the old store's
+  /// settings and scope here.
   final Future<void> Function(KmOldStoreResult result)? onOldStore;
 
   /// Told as a step goes: the step and how many of its items are done out of how many.
@@ -151,12 +151,7 @@ class KmMoveRunner {
           final dealt = await oldStore.finish(record.sent.keys.toSet());
           await onOldStore?.call(dealt);
           finished = dealt;
-          record = record.copyWith(
-            step: KmMoveStep.done,
-            closed: dealt.outcome == KmOldStore.closed || dealt.outcome == KmOldStore.gone,
-            finishedAt: _now,
-            result: _result(record, dealt, skipped),
-          );
+          record = record.copyWith(step: KmMoveStep.done, finishedAt: _now, result: _result(record, dealt, skipped));
           await store.save(record);
           onProgress?.call(KmMoveStep.oldStore, 1, 1);
         case KmMoveStep.done:
@@ -181,14 +176,6 @@ class KmMoveRunner {
         moved.update(item.kind, (n) => n + 1, ifAbsent: () => 1);
       }
     }
-    return {
-      'moved': moved,
-      'files': plan.files.length,
-      'oldStore': result.outcome.name,
-      if (result.changed > 0) 'changed': result.changed,
-      if (result.unreadable > 0) 'unreadable': result.unreadable,
-      if (result.unconfirmed > 0) 'unconfirmed': result.unconfirmed,
-      if (skipped.isNotEmpty) 'skipped': skipped.length,
-    };
+    return {'moved': moved, 'files': plan.files.length, 'oldStore': result.outcome.name, if (skipped.isNotEmpty) 'skipped': skipped.length};
   }
 }

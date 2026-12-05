@@ -51,7 +51,7 @@ Flutter in it.
 
 - 🔐 **Crypto**: ML-KEM-1024 and ML-DSA, scrypt, AES-GCM, OPAQUE and the account crypto.
 - 🗄️ **The vault**: its models and its store.
-- 🔄 **Sync engines** for WebDAV, Vaultwarden and Kemlock Server.
+- 🔄 **Sync engines** for WebDAV and Kemlock Server, and the one-way move from Vaultwarden.
 - 🔢 **One-time codes** (OTP) and the **password generator**.
 - 🌐 **Site matching**: which login or code belongs to which website.
 

@@ -1,14 +1,13 @@
 @TestOn('vm')
 library;
 
-// When a security key is offered as a Vaultwarden account's second step,
-// and asking the server for a new challenge without deriving keys again.
+// Signing in to the Vaultwarden account of a move: the master password, a second step typed in, the personal
+// API key, and a second try that derives no second key.
 import 'dart:typed_data';
 
 import 'package:kemlock_core/crypto/bitwarden.dart';
-import 'package:kemlock_core/crypto/p256.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_api.dart';
-import 'package:kemlock_core/features/sync/vaultwarden/vw_backend.dart';
+import 'package:kemlock_core/features/sync/vaultwarden/vw_sign_in.dart';
 import 'package:test/test.dart';
 
 import 'fake_vaultwarden.dart';
@@ -27,125 +26,108 @@ class _CountingDerivation extends CheapKeyDerivation {
 void main() {
   late FakeVaultwarden server;
   late _CountingDerivation derive;
-  late DateTime now;
 
   setUp(() async {
     server = FakeVaultwarden();
     await server.allowSignIn();
     derive = _CountingDerivation();
-    now = DateTime.utc(2026, 11, 16, 9);
   });
 
-  Future<VwAccountSetup> setup({bool canReachKey = true, String address = 'https://vault.example.com'}) async {
-    final setup = VwAccountSetup(VwApi(server.newClient()), derive: derive, clock: () => now)..canReachKey = canReachKey;
-    await setup.connect(address, server.email);
-    return setup;
+  Future<VwSignIn> connected({String address = 'https://vault.example.com'}) async {
+    final signIn = VwSignIn(VwApi(server.newClient()), derive: derive);
+    await signIn.connect(address, server.email);
+    return signIn;
   }
 
-  Future<VwSignInNeedsStep> needs(VwAccountSetup setup) async =>
-      await setup.signIn(server.password, deviceId: 'device') as VwSignInNeedsStep;
+  test('signs in with the master password, and opens the user key', () async {
+    final step = await (await connected()).signIn(server.password, deviceId: 'device');
 
-  void registerKey() => server.registerKey(List.filled(32, 0x51), newP256KeyPair().point);
-
-  test('offers a security key with a challenge and a phone that reaches one', () async {
-    registerKey();
-
-    final step = await needs(await setup());
-
-    expect(step.keyOffer, VwKeyOffer.offered);
-    expect(step.supported, [VwTwoFactor.webauthn]);
-    expect(step.keyChallenge!.rpId, 'vault.example.com');
-    expect(step.keyChallenge!.challenge, server.webauthnChallenge);
-    expect(step.keyChallenge!.receivedAt, now);
+    final credentials = (step as VwSignInDone).credentials;
+    expect(credentials.userId, FakeVaultwarden.userId);
+    expect(credentials.key.bytes, server.userKey.bytes);
+    expect(credentials.deviceId, 'device');
   });
 
-  test('does not offer it on a phone that reaches no key', () async {
-    registerKey();
+  test('a wrong password is an auth problem', () async {
+    await expectLater(
+      (await connected()).signIn('not the password', deviceId: 'device'),
+      throwsA(isA<VwError>().having((e) => e.problem, 'problem', VwProblem.auth)),
+    );
+  });
 
-    final step = await needs(await setup(canReachKey: false));
+  test('an address that is not https is refused before anything is asked', () async {
+    final signIn = VwSignIn(VwApi(server.newClient()), derive: derive);
 
-    expect(step.keyOffer, VwKeyOffer.noReach);
+    await expectLater(
+      signIn.connect('http://vault.example.com', server.email),
+      throwsA(isA<VwError>().having((e) => e.problem, 'problem', VwProblem.insecure)),
+    );
+  });
+
+  test('an account with a code as its second step asks for one, and takes it', () async {
+    server.twoFactor = {VwTwoFactor.authenticator, VwTwoFactor.email, VwTwoFactor.duo};
+    final signIn = await connected();
+
+    final step = await signIn.signIn(server.password, deviceId: 'device') as VwSignInNeedsStep;
+
+    expect(step.supported, [VwTwoFactor.authenticator, VwTwoFactor.email]);
+    expect(step.emailHint, 'm***@example.com');
+    final wrong = signIn.signIn(
+      server.password,
+      deviceId: 'device',
+      step: const VwSecondStep(provider: VwTwoFactor.authenticator, code: '000000'),
+    );
+    await expectLater(wrong, throwsA(isA<VwError>().having((e) => e.problem, 'problem', VwProblem.code)));
+    final done = await signIn.signIn(
+      server.password,
+      deviceId: 'device',
+      step: VwSecondStep(provider: VwTwoFactor.authenticator, code: server.twoFactorCode),
+    );
+    expect(done, isA<VwSignInDone>());
+  });
+
+  test('an account with only a security key offers no code', () async {
+    server.twoFactor = {VwTwoFactor.webauthn};
+
+    final step = await (await connected()).signIn(server.password, deviceId: 'device') as VwSignInNeedsStep;
+
     expect(step.supported, isEmpty);
   });
 
-  test('does not offer it when the server gave no challenge', () async {
-    registerKey();
-    server.webauthnChallenges = false;
+  test('the email code is asked for once the password hash exists', () async {
+    server.twoFactor = {VwTwoFactor.email};
+    final signIn = await connected();
+    await signIn.signIn(server.password, deviceId: 'device');
 
-    final step = await needs(await setup());
+    await signIn.sendEmailCode();
 
-    expect(step.keyOffer, VwKeyOffer.noChallenge);
-    expect(step.keyChallenge, isNull);
-    expect(step.supported, isEmpty);
+    expect(server.emailsSent, 1);
   });
 
-  test('takes a challenge for localhost, from a server without its own address, for none', () async {
-    registerKey();
-    server.domain = null;
-
-    final step = await needs(await setup());
-
-    expect(step.keyOffer, VwKeyOffer.noChallenge);
-    expect(step.supported, isEmpty);
-  });
-
-  test('keeps a challenge for localhost when localhost is the address', () async {
-    registerKey();
-    server.domain = 'https://localhost:18443';
-
-    final step = await needs(await setup(address: 'https://localhost:18443'));
-
-    expect(step.keyOffer, VwKeyOffer.offered);
-    expect(step.keyChallenge!.rpId, 'localhost');
-  });
-
-  test('keeps a challenge for another name, which the key step explains', () async {
-    registerKey();
-
-    final step = await needs(await setup(address: 'https://192.168.1.20'));
-
-    expect(step.keyOffer, VwKeyOffer.offered);
-    expect(step.keyChallenge!.rpId, 'vault.example.com');
-  });
-
-  test('says a security key is not a method of an account without one', () async {
+  test('the personal API key signs in without a second step, and the master password opens the user key', () async {
     server.twoFactor = {VwTwoFactor.authenticator};
 
-    final step = await needs(await setup());
+    final done = await (await connected()).signInWithApiKey(
+      FakeVaultwarden.apiKey.clientId,
+      FakeVaultwarden.apiKey.clientSecret,
+      server.password,
+      deviceId: 'device',
+    );
 
-    expect(step.keyOffer, VwKeyOffer.notAMethod);
-    expect(step.supported, [VwTwoFactor.authenticator]);
+    expect(done.credentials.key.bytes, server.userKey.bytes);
+    expect(done.credentials.clientId, FakeVaultwarden.apiKey.clientId);
+    expect(server.apiKeySignIns, 1);
   });
 
-  test('offers the code methods first, then the key', () async {
-    registerKey();
-    server.twoFactor = {VwTwoFactor.webauthn, VwTwoFactor.yubikey, VwTwoFactor.email, VwTwoFactor.authenticator, VwTwoFactor.duo};
+  test('a second try with the same password is one token request and no second key derivation', () async {
+    server.twoFactor = {VwTwoFactor.authenticator};
+    final signIn = await connected();
+    await signIn.signIn(server.password, deviceId: 'device');
+    final before = server.requests.length;
 
-    final step = await needs(await setup());
-
-    expect(step.supported, [VwTwoFactor.authenticator, VwTwoFactor.email, VwTwoFactor.yubikey, VwTwoFactor.webauthn]);
-    expect(step.emailHint, 'm***@example.com');
-  });
-
-  test('a second try is one token request without a step, and no second key derivation', () async {
-    registerKey();
-    final account = await setup();
-    final first = await needs(account);
-    final requests = server.requests.length;
-    now = now.add(const Duration(minutes: 2));
-
-    final again = await account.askStepAgain(server.password, deviceId: 'device') as VwSignInNeedsStep;
+    await signIn.signIn(server.password, deviceId: 'device');
 
     expect(derive.masterKeys, 1);
-    final sent = server.requests.sublist(requests);
-    expect(sent.map((request) => request.url.path), ['/identity/connect/token']);
-    final form = Uri.splitQueryString(sent.single.body);
-    expect(form.containsKey('twoFactorToken'), isFalse);
-    expect(form.containsKey('twoFactorProvider'), isFalse);
-    expect(again.keyChallenge!.challenge, isNot(first.keyChallenge!.challenge));
-    expect(again.keyChallenge!.challenge, server.webauthnChallenge);
-    expect(again.keyChallenge!.receivedAt, now);
-    expect(first.keyChallenge!.isFresh(now), isFalse);
-    expect(again.keyChallenge!.isFresh(now), isTrue);
+    expect(server.requests.length - before, 1);
   });
 }

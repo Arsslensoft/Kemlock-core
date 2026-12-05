@@ -90,9 +90,9 @@ class FakeKemlockServer {
 
   String get owner => 'user:$userId';
 
-  /// What `/config` lists under `features`, as the server does; the contract's `manifest`, `device-list`, `bitwarden-enrol` and
+  /// What `/config` lists under `features`, as the server does; the contract's `manifest`, `device-list` and
   /// `account-keys` gate their uses, and `sends` says the Send routes are served.
-  var features = <String>['opaque', 'dpop', 'totp', 'sync', 'live', 'manifest', 'device-list', 'bitwarden-enrol', 'account-keys', 'sends'];
+  var features = <String>['opaque', 'dpop', 'totp', 'sync', 'live', 'manifest', 'device-list', 'account-keys', 'sends'];
 
   /// The federated vaults `/config?vault=` lists, each as the server's `VaultServersDto`.
   var vaults = <Map<String, Object?>>[];
@@ -341,7 +341,7 @@ class FakeKemlockServer {
 
   // ─── Hooks for the sign-in routes of `FakeKemlockAccountServer` ──────
 
-  /// An answer for a path outside `/kem/v1`, such as the Bitwarden API's prelogin; null for none.
+  /// An answer for a path outside `/kem/v1`; null for none.
   Future<http.Response?> otherRoute(http.Request request, String path) async => null;
 
   /// An answer for `/auth/methods` or `/auth/prelogin`, which take no proof; null for none.

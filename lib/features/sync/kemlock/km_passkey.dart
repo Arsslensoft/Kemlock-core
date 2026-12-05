@@ -25,11 +25,13 @@
 /// Pure Dart, no Flutter. The CTAP asserter is `lib/features/sync/kemlock_key_step.dart`.
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' show sha256;
 
 import '../../../core/public_suffix_list.dart';
 import '../../../crypto/account/encoding.dart';
-import '../vaultwarden/vw_webauthn.dart' show vwKeyRpIdAllowed;
 import 'km_api.dart' show KmError, KmProblem;
 import 'km_auth_api.dart' show KmPasskeyOptions, KmSignInAnswer;
 import 'km_signin.dart';
@@ -86,9 +88,39 @@ Map<String, Object?> kmPasskeyCredential(KmPasskeyAssertion assertion) {
   };
 }
 
-/// Whether [rpId] from the server's WebAuthn options is valid for [server]:
-/// [server]'s own host, or a registrable parent domain when [suffixes] is given.
-bool kmPasskeyRpIdAllowed(String rpId, Uri server, {PublicSuffixList? suffixes}) => vwKeyRpIdAllowed(rpId, server, suffixes: suffixes);
+/// Whether [rpId] from the server's WebAuthn options is valid for [server]: the address's host, or a parent domain
+/// of it that is no public suffix by the Public Suffix List ([suffixes]), as a browser rules. A suffix anyone can
+/// register a name under, `co.uk` for `vault.example.co.uk` or `herokuapp.com` for an app there, is never one: a
+/// credential for it would answer for every site under it. Without the list, only the host itself. A host that is
+/// an IP address has no parent domain.
+bool kmPasskeyRpIdAllowed(String rpId, Uri server, {PublicSuffixList? suffixes}) {
+  final host = server.host.toLowerCase();
+  final wanted = rpId.trim().toLowerCase();
+  if (wanted.isEmpty || host.isEmpty) return false;
+  if (wanted == host) return true;
+  if (suffixes == null || _ipv4.hasMatch(host) || host.contains(':')) return false;
+  if (!wanted.contains('.') || wanted.startsWith('.') || wanted.endsWith('.') || !host.endsWith('.$wanted')) return false;
+  return suffixes.registrableDomain(wanted) != null;
+}
+
+final _ipv4 = RegExp(r'^\d{1,3}(\.\d{1,3}){3}$');
+
+/// The origin a browser showing [server]'s web vault would report: the scheme, the host, and the port when it is not
+/// https's own. A path in the address is not part of an origin.
+String kmPasskeyOrigin(Uri server) {
+  final host = server.host.toLowerCase();
+  final named = host.contains(':') ? '[$host]' : host;
+  return 'https://$named${server.hasPort && server.port != 443 ? ':${server.port}' : ''}';
+}
+
+/// The client data of an assertion, as the bytes a browser writes: the members in its order, with [challenge] as the
+/// server gave it.
+Uint8List kmPasskeyClientData({required String challenge, required String origin}) => Uint8List.fromList(
+  utf8.encode('{"type":"webauthn.get","challenge":${jsonEncode(challenge)},"origin":${jsonEncode(origin)},"crossOrigin":false}'),
+);
+
+/// The hash an authenticator signs for [clientData].
+Uint8List kmPasskeyClientDataHash(Uint8List clientData) => Uint8List.fromList(sha256.convert(clientData).bytes);
 
 /// Signs [signIn] in with a passkey and, when the authenticator gave a PRF output and the server a copy of the root
 /// key for it, opens the account with them. Goes on as [KmSignIn.continueWith] does. [email] is only what the

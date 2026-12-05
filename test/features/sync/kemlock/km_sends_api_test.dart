@@ -164,43 +164,10 @@ void main() {
       expect(await api.list(_server, 'tok'), hasLength(2));
     });
 
-    test('list a Send of the Bitwarden API as a foreign one, beside a Kemlock Send, in the order given', () async {
-      // The server lists the Bitwarden API's Sends from the same table, with the UTF-8 of "2.<iv>|<key>|<mac>"
-      const bitwardenId = '3f2c9a71-e4b0-4856-8a00-000000000002';
-      final bitwardens = {
-        ..._sendDto(kind: 'file', file: {'size': 100, 'ready': true}),
-        'id': bitwardenId,
-        'accessId': sendAccessId(uuidBytes(bitwardenId)),
-        'sealedKey': b64urlEncode(utf8.encode('2.${'A' * 22}==|${'B' * 43}=|${'C' * 43}=')),
-        'meta': b64urlEncode(utf8.encode('{"name":"2.${'D' * 22}==|${'E' * 22}==|${'F' * 43}=","notes":null}')),
-        'payload': '!! not read !!',
-        'hasPassword': true,
-        'maxAccess': 5,
-        'accessCount': 2,
-        'disabled': true,
-        'expiresAt': 1850000000,
-      };
-      final api = _api((request) async => _json([_sendDto(), bitwardens, _sendDto()]));
-      final sends = await api.list(_server, 'tok');
-      expect(sends.map((send) => send.id), [_id, bitwardenId, _id]);
-      expect(sends.map((send) => send.runtimeType), [KmSend, KmForeignSend, KmSend]);
-      final foreign = sends[1] as KmForeignSend;
-      expect(foreign.accessId, sendAccessId(uuidBytes(bitwardenId)));
-      expect(foreign.kind, 'file');
-      expect(foreign.file!.size, 100);
-      expect(foreign.hasPassword, isTrue);
-      expect(foreign.maxAccess, 5);
-      expect(foreign.accessCount, 2);
-      expect(foreign.disabled, isTrue);
-      expect(foreign.expiresAt, DateTime.fromMillisecondsSinceEpoch(1850000000 * 1000, isUtc: true));
-      expect(foreign.deletionAt, DateTime.fromMillisecondsSinceEpoch(1900000000 * 1000, isUtc: true));
-    });
-
-    test('leave out a Send of the Bitwarden API whose plain fields this app does not read, and keep the rest', () async {
-      final bitwardens = {..._sendDto(), 'sealedKey': b64urlEncode(Uint8List(10)), 'accessCount': 'two'};
-      final listed = await _api((request) async => _json([bitwardens, _sendDto()])).list(_server, 'tok');
-      expect(listed, hasLength(1));
-      expect(listed.single, isA<KmSend>());
+    test('list leaves out a row whose sealedKey is not 64 bytes, as an older server made it', () async {
+      final old = {..._sendDto(), 'sealedKey': b64urlEncode(Uint8List(32))};
+      final api = _api((request) async => _json([_sendDto(), old, _sendDto()]));
+      expect(await api.list(_server, 'tok'), hasLength(2));
     });
 
     test('refuse a Send of another answer whose sealedKey is not 64 bytes, or not base64url', () async {

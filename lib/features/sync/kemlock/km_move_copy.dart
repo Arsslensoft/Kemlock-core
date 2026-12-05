@@ -1,4 +1,4 @@
-/// The copy step of a move (move-off-vaultwarden-sync, design 3, task 3.2): each entry of the plan is
+/// The copy step of a move: each entry of the plan is
 /// written as a `kem1` item, and only what is absent is created.
 ///
 /// The step reads the vault through the Kemlock API and decides each item before it sends:

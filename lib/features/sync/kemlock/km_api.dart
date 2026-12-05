@@ -1,6 +1,6 @@
 /// Just enough of the Kemlock API, `/kem/v1`, for sync: the server's config,
 /// refreshing a token, the delta by cursor, the checked batch of writes, the
-/// manifest and the files of notes. Written by hand in `vw_api.dart`'s style
+/// manifest and the files of notes. Written by hand
 /// (add-kemlock-server-sync, owner decision 9), against the shapes in
 /// `test/fixtures/kemlock/README.md`.
 ///
@@ -384,7 +384,7 @@ class KmVaultServers {
 }
 
 /// An item as the server answers with it. Any format reads, so an item of a
-/// format this version doesn't open (the Bitwarden one) still passes through
+/// format this version doesn't open still passes through
 /// the cache and the manifest by its id, revision and ciphertext.
 class KmWireItem {
   const KmWireItem({
@@ -708,7 +708,7 @@ class KmApi {
     int maxBytes = maxJsonBytes,
     Map<String, String>? headers,
   }) async {
-    // [root]: [route] is a path of the server itself (the Bitwarden API), not under `/kem/v1`
+    // [root]: [route] is a path of the server itself (`/kem/v2/...`), not under `/kem/v1`
     var url = root ? server.replace(path: '${server.path}$route') : _api(server, route);
     if (query != null) url = url.replace(queryParameters: query);
     final res = await _send(method, url, token: token, json: body, proof: proof, maxBytes: maxBytes, headers: headers);

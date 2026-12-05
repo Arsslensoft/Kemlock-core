@@ -4,7 +4,7 @@ import 'json.dart';
 import 'vault_entry.dart';
 
 /// The longest text a note may hold. It keeps the vault's note list small
-/// enough for preferences, and fits a Bitwarden secure note.
+/// enough for preferences.
 const noteTextLimit = 10000;
 
 /// The largest file a note may hold, in bytes: a phone reads a picked file

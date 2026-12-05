@@ -1,7 +1,6 @@
-/// What a move writes (move-off-vaultwarden-sync, design 2): every own entry of every kind the
+/// What a move writes: every own entry of every kind the
 /// Kemlock API carries, from the vault's own lists after the old store's last sync, not from the home's
-/// items. Logins, accounts on a security key, cards, identities, entries a plain home held back
-/// (`paused`) and entries too long for an item's notes all move. The kind list is
+/// items. Logins, accounts on a security key, cards and identities all move. The kind list is
 /// `km_kinds.dart`'s (`kmEntriesOf`), so a kind added there moves with no code here.
 ///
 /// The entries go in batches of at most 500, in kind order: accounts, backup codes, keys, accounts on a
