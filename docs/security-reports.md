@@ -194,6 +194,8 @@ sequence, regex (recent_year) and date. Feedback and crack times are left out.
 - **Vectors:** `test/vectors/reports/strength.json` was produced by running zxcvbn 4.4.2's own JavaScript over this data file, so it is the ground truth.
 - **Rounding:** `guessesLog10` is rounded to 2 decimals. Vectors compare `score` exactly and
   `guessesLog10` within ±0.01.
+- **Reference year:** zxcvbn measures the recent-year and date estimates against the current year
+  (`new Date().getFullYear()`). Every implementation uses the fixed constant `REFERENCE_YEAR = 2026`, the year the vectors were made, so a password's result never drifts with the clock.
 - **Meters:** the generator and master-password strength meters show the same `score`. The app's
   master-password rule of at least 12 characters is kept as a separate rule on top of the score.
 
