@@ -403,34 +403,6 @@ void main() {
       expect((await _open(rig, made.link)).name, 'a.txt');
     });
 
-    test('lists a Send a Bitwarden app made apart from the Kemlock ones, and opens nothing of it', () async {
-      final rig = await _rig();
-      await rig.service.make(NewSend.text(name: 'a', text: 'b'));
-      const bitwardenId = '3f2c9a71-e4b0-4856-8a00-000000000002';
-      rig.sends.addBitwardenSend(bitwardenId, kind: 'file', maxAccess: 3, accessCount: 3);
-      final listing = await rig.service.listing();
-      expect(listing.owned.single.meta!.name, 'a');
-      final foreign = listing.foreign.single;
-      expect(foreign.send.id, bitwardenId);
-      expect(foreign.isFile, isTrue);
-      expect(foreign.status, SendStatus.usedUp);
-      // The Kemlock list keeps only its own
-      expect((await rig.service.list()).single.meta!.name, 'a');
-    });
-
-    test('deletes a Send a Bitwarden app made with the delete route', () async {
-      final rig = await _rig();
-      const bitwardenId = '3f2c9a71-e4b0-4856-8a00-000000000002';
-      rig.sends.addBitwardenSend(bitwardenId);
-      final foreign = (await rig.service.listing()).foreign.single;
-      await rig.service.deleteForeign(foreign);
-      expect(rig.sends.sends, isEmpty);
-      expect(rig.sends.requests.where((request) => request.method == 'DELETE').map((request) => request.url.path), [
-        '/kem/v1/sends/$bitwardenId',
-      ]);
-      expect((await rig.service.listing()).foreign, isEmpty);
-    });
-
     test('refuses an edit that the server would, before it is sent', () async {
       final rig = await _rig();
       final made = await rig.service.make(NewSend.text(name: 'a', text: 'b', maxAccess: 3));

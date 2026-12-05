@@ -3,9 +3,6 @@
 /// is only ever in the fragment, which a browser never sends: it goes into no request, header or log, and
 /// [SendLink.toString] hides it.
 ///
-/// A Bitwarden Send link has the same shape with a 16-byte key, 22 characters. Kemlock opens none: it hands the
-/// link to the browser ([BitwardenSendLink]).
-///
 /// Pure Dart, no Flutter.
 library;
 
@@ -22,22 +19,16 @@ String sendLink(Uri server, List<int> sendId, List<int> linkKey) {
   return '$server/#/send/${sendAccessId(sendId)}/${b64urlEncode(linkKey)}';
 }
 
-/// A link [SendLink.parse] read: a Kemlock Send, or a Bitwarden one.
-sealed class ReceivedSendLink {
-  const ReceivedSendLink();
-}
-
 /// A Kemlock Send link: where to ask ([server], with its path), which Send, and the key that opens it.
-final class SendLink extends ReceivedSendLink {
+final class SendLink {
   SendLink({required this.server, required List<int> sendId, required List<int> key})
     : sendId = Uint8List.fromList(requireLength(sendId, 16, 'a send id')),
       key = Uint8List.fromList(requireLength(key, sendLinkKeyLength, 'the link key'));
 
   /// Reads the first Send link in [text], which may be a whole URL or a longer text, such as a message pasted whole.
   /// Anything that isn't one gives null: an `http` address, a user-info part, a query, padded or standard-alphabet
-  /// base64, an access id that isn't 22 characters of 16 bytes, or a key that is neither 32 bytes (a Kemlock Send)
-  /// nor 16 (a Bitwarden one, [BitwardenSendLink]).
-  static ReceivedSendLink? parse(String text) {
+  /// base64, an access id that isn't 22 characters of 16 bytes, or a key that isn't 32 bytes.
+  static SendLink? parse(String text) {
     for (final word in text.split(_space)) {
       final link = _parseWord(word);
       if (link != null) return link;
@@ -70,18 +61,6 @@ final class SendLink extends ReceivedSendLink {
   String toString() => 'SendLink($host, $accessId, key hidden)';
 }
 
-/// A Bitwarden Send link, whose 16-byte key marks a Send of Bitwarden's own format. [url] is the link as it was
-/// found, for the browser; nothing else reads it.
-final class BitwardenSendLink extends ReceivedSendLink {
-  const BitwardenSendLink(this.url, this.host);
-
-  final String url;
-  final String host;
-
-  @override
-  String toString() => 'BitwardenSendLink($host, key hidden)';
-}
-
 final _space = RegExp(r'\s+');
 final _fragment = RegExp(r'^/send/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)$');
 
@@ -89,7 +68,7 @@ final _fragment = RegExp(r'^/send/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)$');
 const _before = '<([{"\'';
 const _after = '>)]}"\'.,;:!?';
 
-ReceivedSendLink? _parseWord(String word) {
+SendLink? _parseWord(String word) {
   var start = 0;
   var end = word.length;
   while (start < end && _before.contains(word[start])) {
@@ -118,15 +97,11 @@ ReceivedSendLink? _parseWord(String word) {
   } on MalformedException {
     return null;
   }
-  final length = key.length;
-  if (length == sendLinkKeyLength) {
+  if (key.length == sendLinkKeyLength) {
     final link = SendLink(server: server, sendId: sendId, key: key);
     wipe(key);
     return link;
   }
   wipe(key);
-  if (length == 16) {
-    return BitwardenSendLink(url, kmHost(server.toString()));
-  }
   return null;
 }

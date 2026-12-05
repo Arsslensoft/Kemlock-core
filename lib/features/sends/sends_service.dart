@@ -178,28 +178,6 @@ class OwnedSend {
   bool get isFile => send.kind == sendKindFile;
 }
 
-/// One of the account's Sends that a Bitwarden app made: what the server keeps in plain ([send]) and its [status] from that.
-/// Its key isn't Kemlock's, so nothing of it is opened: it can be seen and deleted, never opened, edited or shared here.
-class ForeignSend {
-  const ForeignSend({required this.send, required this.status});
-
-  final KmForeignSend send;
-  final SendStatus status;
-
-  bool get isFile => send.kind == sendKindFile;
-}
-
-/// The account's Sends as the page shows them: the ones Kemlock made, opened with the account's key, and the ones a
-/// Bitwarden app made, which are only listed.
-class SendsListing {
-  const SendsListing({required this.owned, this.foreign = const []});
-
-  final List<OwnedSend> owned;
-  final List<ForeignSend> foreign;
-
-  bool get isEmpty => owned.isEmpty && foreign.isEmpty;
-}
-
 /// What an edit changes. The server replaces every option, so every one is given.
 class SendEdit {
   const SendEdit({
@@ -394,27 +372,15 @@ class SendsService {
 
   // ─── Listing, viewing, linking ─────────────────────────────────────────
 
-  /// The account's Sends, newest first, Kemlock's and a Bitwarden app's apart. Each Kemlock Send's meta is opened with
-  /// the key its `sealedKey` names; one that doesn't open is listed with no meta. A Bitwarden app's Send is listed
-  /// from the server's plain fields alone, and nothing of it is decrypted.
-  Future<SendsListing> listing() => _run((connection, sends, itemWrapKey, account) async {
+  /// The account's Sends, newest first. Each Send's meta is opened with the key its `sealedKey` names; one that
+  /// doesn't open is listed with no meta.
+  Future<List<OwnedSend>> list() => _run((connection, sends, itemWrapKey, account) async {
     final listed = await connection.call((token) => sends.list(connection.server, token));
     final now = clock();
-    final owned = <OwnedSend>[];
-    final foreign = <ForeignSend>[];
-    for (final send in listed) {
-      switch (send) {
-        case KmSend():
-          owned.add(OwnedSend(send: send, status: sendStatus(send, now), meta: await _readMeta(itemWrapKey, send)));
-        case KmForeignSend():
-          foreign.add(ForeignSend(send: send, status: sendStatus(send, now)));
-      }
-    }
-    return SendsListing(owned: owned, foreign: foreign);
+    return [
+      for (final send in listed) OwnedSend(send: send, status: sendStatus(send, now), meta: await _readMeta(itemWrapKey, send)),
+    ];
   });
-
-  /// The Sends Kemlock made, newest first: [listing] without the ones a Bitwarden app made.
-  Future<List<OwnedSend>> list() async => (await listing()).owned;
 
   Future<SendMeta?> _readMeta(Uint8List itemWrapKey, KmSend send) async {
     final metaKey = sendMetaKey(itemWrapKey, uuidBytes(send.id), sealedKeyVersion(send.sealedKey));
@@ -550,9 +516,6 @@ class SendsService {
 
   /// Deletes [owned] and its file. A Send that is gone already counts as deleted.
   Future<void> delete(OwnedSend owned) => deleteById(owned.send.id);
-
-  /// Deletes a Send that a Bitwarden app made, with the same route. A Send that is gone already counts as deleted.
-  Future<void> deleteForeign(ForeignSend foreign) => deleteById(foreign.send.id);
 
   /// Deletes the Send [id]. A Send that is gone already counts as deleted.
   Future<void> deleteById(String id) => _run((connection, sends, itemWrapKey, account) {

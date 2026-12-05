@@ -228,30 +228,6 @@ class FakeSends {
     return wait;
   }
 
-  /// A Send the Bitwarden API made, as the server lists it from the same table: its `sealedKey` is the UTF-8 of the
-  /// client's encrypted key string, never the 64 bytes of a Kemlock Send, and its meta and payload are that client's own
-  /// encrypted strings, which no Kemlock key opens.
-  FakeSend addBitwardenSend(String id, {String kind = 'text', int? maxAccess, int accessCount = 0, bool disabled = false}) {
-    final send =
-        FakeSend(
-            id: id,
-            kind: kind,
-            meta: Uint8List.fromList(utf8.encode('{"name":"2.${'D' * 22}==|${'E' * 22}==|${'F' * 43}=","notes":null}')),
-            sealedKey: Uint8List.fromList(utf8.encode('2.${'A' * 22}==|${'B' * 43}=|${'C' * 43}=')),
-            payload: Uint8List.fromList(utf8.encode('{"text":"2.${'G' * 22}==|${'H' * 22}==|${'I' * 43}=","hidden":false}')),
-            deletionAt: _now + 7 * 86400,
-            createdAt: _now,
-            fileSize: kind == 'file' ? 100 : null,
-            maxAccess: maxAccess,
-            disabled: disabled,
-          )
-          ..accessCount = accessCount
-          ..revisedAt = _now;
-    if (kind == 'file') send.fileBytes = Uint8List(100);
-    sends[id] = send;
-    return send;
-  }
-
   Map<String, Object?> _dto(FakeSend send, {String? uploadUrl}) => {
     'id': send.id,
     'accessId': send.accessId,

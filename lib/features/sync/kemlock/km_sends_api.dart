@@ -108,8 +108,7 @@ class KmSendFile {
   final bool ready;
 }
 
-/// A Send of the account's list: one the Kemlock routes made ([KmSend]), or one a Bitwarden app made ([KmForeignSend]).
-/// Both hold what the server keeps in plain: the dates, the open count and limit, and the on and off switch.
+/// A Send of the account's list ([KmSend]). It holds what the server keeps in plain: the dates, the open count and limit, and the on and off switch.
 sealed class KmListedSend {
   /// The Send's id, a UUID.
   String get id;
@@ -295,81 +294,6 @@ class KmSend implements KmListedSend {
 
   /// Where to `PUT` a file Send's bytes; only in the answer that makes it.
   final String? uploadUrl;
-}
-
-/// A Send the account made from a Bitwarden app. The Bitwarden API keeps its Sends in the same table as the Kemlock
-/// routes, and the list returns them with a `sealedKey` that is the UTF-8 of Bitwarden's encrypted key string, never
-/// the 64 bytes of a Kemlock Send. Its key isn't Kemlock's, so nothing of it is opened: this holds only what the server
-/// keeps in plain, and the page can show it and delete it, nothing more.
-class KmForeignSend implements KmListedSend {
-  const KmForeignSend({
-    required this.id,
-    required this.accessId,
-    required this.kind,
-    required this.hasPassword,
-    required this.accessCount,
-    required this.hideEmail,
-    required this.disabled,
-    required this.deletionAt,
-    required this.createdAt,
-    required this.revisedAt,
-    this.file,
-    this.maxAccess,
-    this.expiresAt,
-  });
-
-  /// Reads one Send of the list that a Bitwarden app made. Its `meta`, `sealedKey` and `payload` are never decoded
-  /// here. A field of the wrong type, or an id that isn't a UUID or doesn't match its access id, is a [FormatException].
-  factory KmForeignSend.fromJson(Object? json) {
-    if (json is! Map<String, Object?>) throw const FormatException('a Send is an object');
-    final reader = _SendReader(json);
-    final (:id, :accessId, :kind) = reader.identity();
-    return KmForeignSend(
-      id: id,
-      accessId: accessId,
-      kind: kind,
-      file: reader.file(),
-      hasPassword: reader.boolean('hasPassword'),
-      maxAccess: reader.optionalInteger('maxAccess'),
-      accessCount: reader.integer('accessCount'),
-      hideEmail: reader.boolean('hideEmail'),
-      disabled: reader.boolean('disabled'),
-      expiresAt: _time(reader.optionalInteger('expiresAt')),
-      deletionAt: _time(reader.integer('deletionAt'))!,
-      createdAt: _time(reader.integer('createdAt'))!,
-      revisedAt: _time(reader.integer('revisedAt'))!,
-    );
-  }
-
-  @override
-  final String id;
-
-  @override
-  final String accessId;
-
-  @override
-  final String kind;
-
-  @override
-  final KmSendFile? file;
-  @override
-  final bool hasPassword;
-  @override
-  final int? maxAccess;
-  @override
-  final int accessCount;
-  @override
-  final bool hideEmail;
-  @override
-  final bool disabled;
-  @override
-  final DateTime? expiresAt;
-  @override
-  final DateTime deletionAt;
-  @override
-  final DateTime createdAt;
-  @override
-  final DateTime revisedAt;
 }
 
 /// What a recipient gets of a Send (the server's `AccessDto`): ciphertext and dates.
@@ -558,44 +482,14 @@ class KmSendsApi {
     return KmSend.fromJson(_json(answer));
   });
 
-  /// `GET /sends`: the account's Sends, newest first. The Bitwarden API keeps its Sends in the same table, and this
-  /// list returns them too, with a `sealedKey` that is the UTF-8 of Bitwarden's encrypted key string and never 64
-  /// bytes. They come back as [KmForeignSend]s: no Kemlock link opens them and nothing of them is decrypted. Any other
-  /// Send that can't be read, a `sealedKey` that isn't base64url included, is a `server` [KmError], so the page shows
-  /// none rather than half.
-  Future<List<KmListedSend>> list(Uri server, String token) => _owner(() async {
+  /// `GET /sends`: the account's Sends, newest first. A Send that can't be read, a `sealedKey` that isn't base64url
+  /// included, is a `server` [KmError], so the page shows none rather than half.
+  Future<List<KmSend>> list(Uri server, String token) => _owner(() async {
     final answer = await api.callBytes('GET', server, '/sends', token: token, maxBytes: KmApi.maxPageBytes);
     final json = _json(answer);
     if (json is! List<Object?>) throw const FormatException('the list of Sends is a list');
-    return <KmListedSend>[
-      for (final send in json)
-        if (!_isBitwardens(send)) KmSend.fromJson(send) else ?_foreignOrNull(send),
-    ];
+    return [for (final send in json) KmSend.fromJson(send)];
   });
-
-  /// A Bitwarden app's Send, or null when the server lists it in a shape this app doesn't read: the Bitwarden API owns
-  /// those rows, so one that doesn't read is left out rather than failing the account's whole list of its own Sends.
-  static KmForeignSend? _foreignOrNull(Object? json) {
-    try {
-      return KmForeignSend.fromJson(json);
-    } on Exception {
-      return null;
-    }
-  }
-
-  /// Whether [json] is a Send of the Bitwarden API: its `sealedKey` decodes to a length other than the 64 bytes the
-  /// Kemlock routes make the server check, so a Kemlock Send never has one. A `sealedKey` that isn't base64url is
-  /// neither, and [KmSend.fromJson] refuses it.
-  static bool _isBitwardens(Object? json) {
-    if (json is! Map<String, Object?>) return false;
-    final key = json['sealedKey'];
-    if (key is! String) return false;
-    try {
-      return b64urlDecode(key).length != sendSealedKeyLength;
-    } on MalformedException {
-      return false;
-    }
-  }
 
   /// `GET /sends/{id}`.
   Future<KmSend> get(Uri server, String token, String id) => _owner(() async {
