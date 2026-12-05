@@ -1,0 +1,217 @@
+/// The security-reports engine (docs/security-reports.md, sections 1, 3, 4 and 6): [report] turns what a client read from its
+/// vault into findings. It is a pure function: it does no I/O, reads no clock (`input.now` is the time) and never sees a password a
+/// space rule hides. The Kemlock Server web vault and Amethystora Vault compute the same findings from the same input, and run the
+/// same vectors (`test/vectors/reports/`).
+///
+/// Phase 1 computes `exposed`, `compromisedSite`, `reused`, `weak`, `unsecured` and `noTwoStep`.
+///
+/// Pure Dart, no Flutter.
+library;
+
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart' as hash;
+
+import '../../models/health_ignore.dart';
+import '../breaches/breach_list.dart';
+import 'report_types.dart';
+import 'strength/strength.dart';
+
+/// The findings of [input], with the dismissals of section 6 applied. [strength] is the estimator's data, loaded from
+/// `data/reports/strength_data.json`.
+ReportResult report(ReportInput input, {required StrengthData strength}) {
+  final findings = <Finding>[];
+  // Logins share a password when they share this key's HMAC of it: the key lives for this run only, so the digests mean nothing
+  // outside it and the plaintext is never a map key
+  final random = Random.secure();
+  final hmac = hash.Hmac(hash.sha256, [for (var i = 0; i < 32; i++) random.nextInt(256)]);
+  final groups = <String, List<String>>{};
+  final passkeys = {for (final passkey in input.passkeys) passkey.id: passkey};
+
+  for (final login in input.logins) {
+    final password = login.password;
+    if (!login.hiddenPassword && password != null && password.isNotEmpty) {
+      final count = input.pwned[password] ?? 0;
+      if (count > 0) {
+        findings.add(Finding(kind: FindingKind.exposed, itemIds: [login.id], detail: {'count': count}));
+      }
+      (groups[hmac.convert(utf8.encode(password)).toString()] ??= []).add(login.id);
+      final result = estimateStrength(password, userInputs: reportUserInputs(login), data: strength);
+      if (result.score < 3) {
+        findings.add(
+          Finding(kind: FindingKind.weak, itemIds: [login.id], detail: {'score': result.score, 'guessesLog10': result.guessesLog10}),
+        );
+      }
+    }
+    final unsecured = _unsecuredUris(login);
+    if (unsecured.isNotEmpty) {
+      findings.add(Finding(kind: FindingKind.unsecured, itemIds: [login.id], detail: {'uris': unsecured}));
+    }
+    final twoStep = _noTwoStep(login, input.data, passkeys);
+    if (twoStep != null) {
+      findings.add(Finding(kind: FindingKind.noTwoStep, itemIds: [login.id], detail: twoStep));
+    }
+    final compromised = _compromisedSite(login, input.data.breaches);
+    if (compromised != null) {
+      findings.add(
+        Finding(
+          kind: FindingKind.compromisedSite,
+          itemIds: [login.id],
+          context: compromised.newest,
+          detail: {'breaches': compromised.names, 'breachDate': compromised.newest},
+        ),
+      );
+    }
+  }
+  for (final ids in groups.values) {
+    if (ids.length > 1) {
+      findings.add(Finding(kind: FindingKind.reused, itemIds: ids, detail: {'size': ids.length}));
+    }
+  }
+
+  final byId = {for (final login in input.logins) login.id: login};
+  final kept = <Finding>[];
+  final dismissed = <String>[];
+  for (final finding in findings) {
+    (_isDismissed(finding, byId) ? dismissed : kept).add(finding);
+  }
+  kept.sort(_compareFindings);
+  dismissed.sort();
+  final counts = <String, int>{};
+  for (final kind in FindingKind.all) {
+    final count = kept.where((finding) => finding.kind == kind).length;
+    if (count > 0) counts[kind] = count;
+  }
+  return ReportResult(findings: kept, counts: counts, dismissed: dismissed, score: null);
+}
+
+/// The inputs the strength estimator gets for [login], in this order (the order ranks them, and so changes a guess count):
+/// its name and username lower-cased, the part of the username before an `@`, then each of its domains followed by its first
+/// label (`example` for `example.com`). An empty string is left out, and nothing is de-duplicated.
+List<String> reportUserInputs(ReportLogin login) {
+  final inputs = <String>[];
+  void add(String text) {
+    if (text.isNotEmpty) inputs.add(text);
+  }
+
+  add(login.name.toLowerCase());
+  final username = login.username.toLowerCase();
+  add(username);
+  final at = username.indexOf('@');
+  if (at > 0) add(username.substring(0, at));
+  for (final domain in login.domains) {
+    add(domain);
+    final dot = domain.indexOf('.');
+    add(dot > 0 ? domain.substring(0, dot) : domain);
+  }
+  return inputs;
+}
+
+int _compareFindings(Finding a, Finding b) {
+  final bySeverity = Severity.all.indexOf(a.severity).compareTo(Severity.all.indexOf(b.severity));
+  if (bySeverity != 0) return bySeverity;
+  final byKind = FindingKind.all.indexOf(a.kind).compareTo(FindingKind.all.indexOf(b.kind));
+  if (byKind != 0) return byKind;
+  return a.id.compareTo(b.id);
+}
+
+/// Whether the person dismissed [finding] (section 6): every item it names carries an entry of its kind that still holds.
+bool _isDismissed(Finding finding, Map<String, ReportLogin> byId) {
+  bool holds(ReportLogin login) {
+    final entry = login.healthIgnore[finding.kind];
+    if (entry == null) return false;
+    if (passwordFindingKinds.contains(finding.kind)) {
+      final changed = login.passwordChangedAt;
+      if (changed != null && entry.at < changed) return false;
+    }
+    return switch (finding.kind) {
+      FindingKind.compromisedSite => entry.context.compareTo(finding.context) >= 0,
+      FindingKind.reused => entry.context == finding.itemIds.join(','),
+      _ => true,
+    };
+  }
+
+  return finding.itemIds.every((id) {
+    final login = byId[id];
+    return login != null && holds(login);
+  });
+}
+
+/// The stored `uri`s of [login] that name an `http://` site that is not on this device or network (plan 10).
+List<String> _unsecuredUris(ReportLogin login) => [
+  for (final rule in login.uris)
+    if (rule.match != 4 && rule.match != 5 && _isUnsecured(rule.uri)) rule.uri,
+];
+
+bool _isUnsecured(String uri) {
+  final text = uri.trim().toLowerCase();
+  if (!text.startsWith('http://')) return false;
+  var host = text.substring(7);
+  final end = host.indexOf(RegExp(r'[/?#\\]'));
+  if (end >= 0) host = host.substring(0, end);
+  final at = host.lastIndexOf('@');
+  if (at >= 0) host = host.substring(at + 1);
+  if (host.startsWith('[')) {
+    final close = host.indexOf(']');
+    return close > 0 && !_isLocalIpv6(host.substring(1, close));
+  }
+  final colon = host.indexOf(':');
+  if (colon >= 0) host = host.substring(0, colon);
+  if (host.endsWith('.')) host = host.substring(0, host.length - 1);
+  if (host.isEmpty) return false;
+  if (host == 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return false;
+  return !_isLocalIpv4(host);
+}
+
+final _ipv4 = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$');
+
+bool _isLocalIpv4(String host) {
+  final match = _ipv4.firstMatch(host);
+  if (match == null) return false;
+  final a = int.parse(match.group(1)!);
+  final b = int.parse(match.group(2)!);
+  return a == 127 || a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || (a == 169 && b == 254);
+}
+
+/// [address], the text between the brackets of an IPv6 host, is the loopback `::1`, a link-local `fe80:` or a unique-local
+/// (`fc…`, `fd…`) address.
+bool _isLocalIpv6(String address) {
+  final text = address.split('%').first;
+  return text == '::1' || text.startsWith('fe80:') || text.startsWith('fc') || text.startsWith('fd');
+}
+
+/// The detail of the `noTwoStep` finding of [login], or null when it has none (plan 11).
+Map<String, Object?>? _noTwoStep(ReportLogin login, ReportData data, Map<String, ReportPasskey> passkeys) {
+  if (login.hasCode) return null;
+  final offering = [
+    for (final domain in login.domains)
+      if (data.twoFactor.containsKey(domain)) domain,
+  ]..sort();
+  if (offering.isEmpty) return null;
+  final own = login.domains.toSet();
+  for (final id in login.linkedPasskeyIds) {
+    if (passkeys[id] case final passkey? when passkey.domains.any(own.contains)) return null;
+  }
+  final documentation = data.twoFactor[offering.first]!.documentation;
+  return {'domain': offering.first, 'documentation': documentation != null && documentation.startsWith('https://') ? documentation : null};
+}
+
+/// The breaches that took passwords on a site of [login] after its password was set, or null when there is none (plan 7).
+({List<String> names, String newest})? _compromisedSite(ReportLogin login, List<Breach> breaches) {
+  if (login.domains.isEmpty) return null;
+  final domains = login.domains.toSet();
+  // The password dates from when it changed; with no such date, from when the login was added, unless it was imported, which
+  // says when it was imported and nothing about the password: every breach then counts
+  final since = login.passwordChangedAt ?? (login.imported ? null : login.addedAt);
+  final names = <String>{};
+  String? newest;
+  for (final breach in breaches) {
+    if (!breach.passwords || !domains.contains(breach.domain)) continue;
+    if (since != null && since >= breach.happened.millisecondsSinceEpoch) continue;
+    names.add(breach.name);
+    if (newest == null || breach.breachDate.compareTo(newest) > 0) newest = breach.breachDate;
+  }
+  if (newest == null) return null;
+  return (names: names.toList()..sort(), newest: newest);
+}
