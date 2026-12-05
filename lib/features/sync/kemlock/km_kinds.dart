@@ -20,6 +20,7 @@
 /// | `cards` | `card` |
 /// | `identities` | `identity` |
 /// | `files` | `file` |
+/// | `settings` | `settings` |
 ///
 /// The kind sits in the item's additional data, so the server can't relabel
 /// an item. `key`, `key-otp` and `contact` are not in `crypto.md` yet; the
@@ -45,6 +46,7 @@ import '../../../models/login.dart';
 import '../../../models/otp_account.dart';
 import '../../../models/passkey.dart';
 import '../../../models/payment_card.dart';
+import '../../../models/report_settings.dart';
 import '../../../models/secure_note.dart';
 import '../../../models/vault_entry.dart';
 import '../../../models/vault_file.dart';
@@ -70,6 +72,11 @@ abstract final class KmKind {
   static const key = 'key';
   static const keyOtp = 'key-otp';
   static const contact = 'contact';
+
+  /// The account's report settings (`ReportSettings`): one item per account, its id `settingsItemId`, which every device
+  /// computes alike so two first writes merge instead of making two items.
+  // server: to confirm
+  static const settings = 'settings';
 
   /// The anchors of the account's server spaces (`SpaceAnchors`): one item owned by the user, so the account's
   /// devices carry them to each other. It is no entry: a run reads and writes it apart from the lists
@@ -113,6 +120,7 @@ const _listOfKind = {
   KmKind.card: 'cards',
   KmKind.identity: 'identities',
   KmKind.file: 'files',
+  KmKind.settings: 'settings',
 };
 
 /// The lists of a sync document, in the order its JSON writes them.
@@ -128,6 +136,7 @@ const _lists = [
   'cards',
   'identities',
   'files',
+  'settings',
 ];
 
 /// Whether this version reads items of [kind].
@@ -158,6 +167,7 @@ String itemKindOf(VaultEntry<Object?> entry) => switch (entry) {
   PaymentCard() => KmKind.card,
   Identity() => KmKind.identity,
   VaultFile() => 'file',
+  ReportSettings() => KmKind.settings,
   _ => throw ArgumentError.value(entry, 'entry', 'not an entry of a kind this version knows'),
 };
 
@@ -184,6 +194,7 @@ List<KmEntry> kmEntriesOf(Lists lists) => [
   for (final card in lists.cards) (kind: KmKind.card, json: card.toJson()),
   for (final identity in lists.identities) (kind: KmKind.identity, json: identity.toJson()),
   for (final file in lists.files) (kind: KmKind.file, json: file.toJson()),
+  for (final item in lists.settings) (kind: KmKind.settings, json: item.toJson()),
 ];
 
 KmEntry _keyEntry(VaultKey key) {

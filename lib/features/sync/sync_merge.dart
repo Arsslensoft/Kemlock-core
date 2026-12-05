@@ -29,6 +29,7 @@ import '../../models/login.dart';
 import '../../models/otp_account.dart';
 import '../../models/passkey.dart';
 import '../../models/payment_card.dart';
+import '../../models/report_settings.dart';
 import '../../models/secure_note.dart';
 import '../../models/vault_entry.dart';
 import '../../models/vault_file.dart';
@@ -69,8 +70,8 @@ class Tombstone {
 
 /// A vault's entries, or one scope's: accounts, backup services, keys,
 /// notes and passkeys, the accounts kept on a security key, contacts, and
-/// logins, cards, identities and files. Passkeys, on-key accounts and contacts are only ever in the
-/// vault's own scope; logins, cards, identities and files follow accounts into spaces.
+/// logins, cards, identities and files, and the account's report settings. Passkeys, on-key accounts, contacts and the
+/// report settings are only ever in the vault's own scope; logins, cards, identities and files follow accounts into spaces.
 class Lists {
   const Lists({
     this.accounts = const [],
@@ -84,6 +85,7 @@ class Lists {
     this.cards = const [],
     this.identities = const [],
     this.files = const [],
+    this.settings = const [],
   });
 
   final List<OtpAccount> accounts;
@@ -111,6 +113,10 @@ class Lists {
   /// The vault's File items, each holding one attached file (the `files` list, left out of a file while empty).
   final List<VaultFile> files;
 
+  /// The account's report settings: none until the person changes one, else the one item `settingsItemId` names. Only ever in
+  /// the vault's own scope, and left out of a file while empty.
+  final List<ReportSettings> settings;
+
   /// The ids of every entry, of every kind.
   Iterable<String> get ids => [
     for (final account in accounts) account.id,
@@ -124,6 +130,7 @@ class Lists {
     for (final card in cards) card.id,
     for (final identity in identities) identity.id,
     for (final file in files) file.id,
+    for (final item in settings) item.id,
   ];
 
   /// The two lists every version writes, then the later ones when they hold
@@ -140,6 +147,7 @@ class Lists {
     if (cards.isNotEmpty) 'cards': [for (final card in cards) card.toJson()],
     if (identities.isNotEmpty) 'identities': [for (final identity in identities) identity.toJson()],
     if (files.isNotEmpty) 'files': [for (final file in files) file.toJson()],
+    if (settings.isNotEmpty) 'settings': [for (final item in settings) item.toJson()],
   };
 
   /// Whether [other] holds the same data in the same order.
@@ -159,6 +167,7 @@ class Lists {
     cards.length,
     identities.length,
     files.length,
+    settings.length,
   );
 
   @override
@@ -166,7 +175,7 @@ class Lists {
       '$runtimeType(accounts: ${accounts.length}, backupServices: ${backupServices.length}, keys: ${keys.length}, '
       'notes: ${notes.length}, passkeys: ${passkeys.length}, keyAccounts: ${keyAccounts.length}, '
       'contacts: ${contacts.length}, logins: ${logins.length}, cards: ${cards.length}, '
-      'identities: ${identities.length}, files: ${files.length})';
+      'identities: ${identities.length}, files: ${files.length}, settings: ${settings.length})';
 }
 
 /// One scope's entries and deletions: what a sync file holds once decrypted.
@@ -185,6 +194,7 @@ class SyncDoc extends Lists {
     super.cards,
     super.identities,
     super.files,
+    super.settings,
     this.deleted = const [],
     this.seq,
     this.extra = const {},
@@ -205,6 +215,7 @@ class SyncDoc extends Lists {
     cards: [for (final card in _objects(json['cards'])) PaymentCard.fromJson(card)],
     identities: [for (final identity in _objects(json['identities'])) Identity.fromJson(identity)],
     files: [for (final file in _objects(json['files'])) VaultFile.fromJson(file)],
+    settings: [for (final item in _objects(json['settings'])) ReportSettings.fromJson(item)],
     deleted: [for (final tombstone in _objects(json['deleted'])) Tombstone.fromJson(tombstone)],
     seq: syncSeq(json['seq']),
     extra: extraKeys(json, const {
@@ -219,6 +230,7 @@ class SyncDoc extends Lists {
       'cards',
       'identities',
       'files',
+      'settings',
       'deleted',
       'seq',
     }),
@@ -303,6 +315,7 @@ Lists scopeLists(Lists lists, String? scope) => Lists(
   cards: inScope(lists.cards, scope),
   identities: inScope(lists.identities, scope),
   files: inScope(lists.files, scope),
+  settings: scope == null ? lists.settings : const [],
 );
 
 /// [local] with each PGP key that [remote] holds another copy of combined
@@ -355,6 +368,7 @@ Future<Lists> combineKeyCopies(Lists local, SyncDoc? remote) async {
     cards: local.cards,
     identities: local.identities,
     files: local.files,
+    settings: local.settings,
   );
 }
 
@@ -438,6 +452,12 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
   final cards = _mergeEntries(local.cards, remote?.cards ?? const <PaymentCard>[], tombs);
   final identities = _mergeEntries(local.identities, remote?.identities ?? const <Identity>[], tombs);
   final files = _mergeEntries(local.files, remote?.files ?? const <VaultFile>[], tombs);
+  final settings = _mergeEntries(
+    local.settings,
+    remote?.settings ?? const <ReportSettings>[],
+    tombs,
+    combine: _mergeSettings,
+  );
 
   // A deletion the server already had keeps the keys this version doesn't know.
   final had = {for (final tomb in remoteTombs) tomb.id: tomb};
@@ -459,6 +479,7 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
     cards: cards,
     identities: identities,
     files: files,
+    settings: settings,
     deleted: deleted,
     extra: _withAnchors(remote?.extra ?? const {}, anchors),
   );
@@ -524,6 +545,10 @@ bool sameDoc(SyncDoc a, SyncDoc b) {
         'files': [
           for (final file in _sortById([...doc.files])) file.toJson(),
         ],
+      if (doc.settings.isNotEmpty)
+        'settings': [
+          for (final item in _sortById([...doc.settings])) item.toJson(),
+        ],
       'deleted': [for (final tomb in deleted) tomb.toJson()],
     });
   }
@@ -553,6 +578,7 @@ Lists applyScope(Lists all, String? scope, Lists doc) => Lists(
   cards: _placeScope(all.cards, scope, doc.cards),
   identities: _placeScope(all.identities, scope, doc.identities),
   files: _placeScope(all.files, scope, doc.files),
+  settings: scope == null ? _placeScope(all.settings, scope, doc.settings) : all.settings,
 );
 
 /// The ids of [doc]'s entries that [applyScope] keeps out of [scope] though
@@ -577,6 +603,7 @@ Set<String> heldElsewhere(Lists all, String? scope, Lists doc) => {
     ..._keptOut(all.passkeys, scope, doc.passkeys),
     ..._keptOut(all.keyAccounts, scope, doc.keyAccounts),
     ..._keptOut(all.contacts, scope, doc.contacts),
+    ..._keptOut(all.settings, scope, doc.settings),
   ],
 };
 
@@ -593,6 +620,10 @@ Login _keepLosingPassword(Login winner, Login other) {
   final lost = other.password;
   return lost == null ? winner : winner.keepingPrevious(lost, other.changedAt);
 }
+
+/// The two copies of the account's settings, field by field: a setting changed on one phone isn't lost to another setting changed on
+/// another ([ReportSettings.merge]).
+ReportSettings _mergeSettings(ReportSettings winner, ReportSettings other) => winner.merge(other);
 
 /// HOTP codes must never repeat, so the higher counter survives whichever copy wins.
 OtpAccount _keepCounter(OtpAccount winner, OtpAccount other) {
