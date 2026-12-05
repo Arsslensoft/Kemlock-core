@@ -74,7 +74,11 @@ ReportResult report(ReportInput input, {required StrengthData strength}) {
   final kept = <Finding>[];
   final dismissed = <String>[];
   for (final finding in findings) {
-    (_isDismissed(finding, byId) ? dismissed : kept).add(finding);
+    if (_isDismissed(finding, byId)) {
+      dismissed.add(finding.id);
+    } else {
+      kept.add(finding);
+    }
   }
   kept.sort(_compareFindings);
   dismissed.sort();
