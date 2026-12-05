@@ -306,7 +306,14 @@ class VaultwardenMoveRead {
 
 /// What a read works out: the merged document, and what the guard needs.
 class _Plan {
-  const _Plan({required this.doc, required this.known, required this.skipped, required this.removedHere, required this.scope, required this.items});
+  const _Plan({
+    required this.doc,
+    required this.known,
+    required this.skipped,
+    required this.removedHere,
+    required this.scope,
+    required this.items,
+  });
 
   final SyncDoc doc;
   final List<String> known;

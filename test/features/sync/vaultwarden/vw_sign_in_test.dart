@@ -58,7 +58,10 @@ void main() {
   test('an address that is not https is refused before anything is asked', () async {
     final signIn = VwSignIn(VwApi(server.newClient()), derive: derive);
 
-    await expectLater(signIn.connect('http://vault.example.com', server.email), throwsA(isA<VwError>().having((e) => e.problem, 'problem', VwProblem.insecure)));
+    await expectLater(
+      signIn.connect('http://vault.example.com', server.email),
+      throwsA(isA<VwError>().having((e) => e.problem, 'problem', VwProblem.insecure)),
+    );
   });
 
   test('an account with a code as its second step asks for one, and takes it', () async {
