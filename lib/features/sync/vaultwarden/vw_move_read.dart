@@ -78,11 +78,10 @@ class VwConnection {
   VwConnection({
     required this.api,
     required this.server,
-    required VwCredentials credentials,
+    required this._credentials,
     required this.onCredentials,
-    DateTime Function() clock = DateTime.now,
-  }) : _credentials = credentials,
-       _clock = clock;
+    this._clock = DateTime.now,
+  });
 
   final VwApi api;
   final Uri server;
