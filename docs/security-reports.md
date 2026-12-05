@@ -182,6 +182,7 @@ sequence, regex (recent_year) and date. Feedback and crack times are left out.
   `frequencyLists`, the trimmed ranked lists, and `adjacencyGraphs`. Every implementation loads this
   exact file. Its SHA-256 is checked by each repo's CI against the core commit that repo pins. The
   `user_inputs` dictionary is built from `userInputs`, as zxcvbn builds it.
+- **Strings:** matching works on UTF-16 code units, as zxcvbn's JavaScript does. Dart and TypeScript strings already are UTF-16. Rust must convert to a `Vec<u16>` first. Lower-casing follows JavaScript's `toLowerCase`.
 - **Input cap:** a password is truncated to its first 100 code points before matching. `userInputs`
   keeps at most 20 entries of at most 100 code points each.
 - **Output:** `{score: 0..4, guessesLog10: number}`. `score` uses zxcvbn's thresholds on guesses:
@@ -190,6 +191,7 @@ sequence, regex (recent_year) and date. Feedback and crack times are left out.
   - 2: < 1e8 + 5
   - 3: < 1e10 + 5
   - 4: otherwise
+- **Vectors:** `test/vectors/reports/strength.json` was produced by running zxcvbn 4.4.2's own JavaScript over this data file, so it is the ground truth.
 - **Rounding:** `guessesLog10` is rounded to 2 decimals. Vectors compare `score` exactly and
   `guessesLog10` within ±0.01.
 - **Meters:** the generator and master-password strength meters show the same `score`. The app's
