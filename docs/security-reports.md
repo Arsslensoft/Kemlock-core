@@ -319,7 +319,8 @@ All the routes need a signed-in account (the usual `/kem` auth) and return `Cach
     The comparison is trimmed and case-insensitive;
   - `409 email-proof-required` for the account email when SMTP is configured and it isn't proven;
   - `429` with `Retry-After`, for the account limit (20 a day) or the server-wide limit. HIBP's own
-    429 is passed through as 429 with its `retry-after`.
+    429 is passed through as 429 with its `retry-after`;
+  - `502 breach-lookup-unavailable` when HIBP can't be asked or gives an unusable answer.
   - HIBP's 404 becomes 200 with an empty list.
 
   The upstream call is `GET https://haveibeenpwned.com/api/v3/breachedaccount/{urlencoded}?truncateResponse=false`
@@ -335,8 +336,10 @@ All the routes need a signed-in account (the usual `/kem` auth) and return `Cach
   **`POST /kem/v1/reports/email-proof/finish`** takes `{"code"}` and answers `204`. It stores the proof
   per account, keyed to the current account email, so the proof is void when that email changes.
 - **`GET /kem/v1/reports/data/{list}`**, where `list` is `breaches`, `two-factor` or `passkeys`,
-  returns the upstream JSON as fetched:
+  returns the list in core's processed shape (§8), whether it was fetched or bundled:
   - the upstream URLs are hard-coded (§8), with redirects off, schema and size checks, and ETag;
+  - a fetched answer is converted as `tool/data/update.dart` does, so the bytes match core's file;
+    `X-Kemlock-List-Source` (`upstream` or `bundled`) is informational;
   - the server caches each list and fetches it at most once per hour;
   - when the admin switch `report_lists_fetch` is off, or a fetch fails, it serves the copy bundled in
     the server release, which is the same files as core's `data/reports`.
