@@ -8,7 +8,7 @@
 // - `backmycodes_dedup_answers`, [DedupAnswers]: the dismissals and the merge
 //   records, which can't be remade.
 //
-// Neither is in an export, a QR transfer, a sync file or a Vaultwarden item:
+// Neither is in an export, a QR transfer, or a sync file:
 // they are sealed values of the vault and nothing else reads them. A
 // replacement of the vault's key pair seals them again with the rest, and
 // deleting the vault deletes them.

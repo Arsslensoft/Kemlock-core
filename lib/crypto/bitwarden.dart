@@ -1,7 +1,7 @@
 // Bitwarden's client-side crypto, as Vaultwarden accounts use it: the
 // master key from the master password, the hash sent to the server, the
 // stretched key that opens the user key, and the encrypted strings every
-// item is made of. Only what Vaultwarden sync needs is here; organization
+// item is made of. Only what the move off Vaultwarden needs is here; organization
 // keys (RSA) are not.
 //
 // The master key is derived off the UI isolate, like the vault's scrypt.

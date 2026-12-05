@@ -5,8 +5,7 @@
 /// It makes the same bytes as the phone's providers (`passkey_bytes.dart`, held by the fixtures in
 /// `test/fixtures/passkeys`), so a passkey made here signs in on the phone and the other way round:
 ///
-/// - the credential id is 16 random bytes (Bitwarden keeps one as a GUID, so plain Vaultwarden storage
-///   round-trips), the key is P-256 and is kept as PKCS#8 DER in base64, and the user handle as the site gave it;
+/// - the credential id is 16 random bytes, the key is P-256 and is kept as PKCS#8 DER in base64, and the user handle as the site gave it;
 /// - authenticator data has the flags user present, user verified, backup eligible and backup state (0x5D with
 ///   attested credential data on creation, 0x1D when signing in), a counter of 0 and Kemlock's AAGUID;
 /// - attestation is `none`;

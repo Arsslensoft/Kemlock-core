@@ -1,8 +1,7 @@
 import '../core/websites.dart';
 import 'json.dart';
 
-/// Bitwarden's `UriMatchStrategy` numbers, which is how a rule is stored so
-/// that it crosses between Kemlock and Bitwarden formats unchanged. A website
+/// The numbers a website rule is stored with, as the vault, its exports and the importers write them. A website
 /// with no number is on the default rule.
 abstract final class WebsiteMatch {
   static const baseDomain = 0;
@@ -18,8 +17,8 @@ abstract final class WebsiteMatch {
 ///
 /// [uri] is what the rule needs: the host for Default, Base domain, Host and
 /// Never; the address for Starts with and Exact; the pattern for Regular
-/// expression; and for a URI read from a Bitwarden item, exactly as read.
-/// [match] is Bitwarden's number, null for Default. A number this version
+/// expression; and for a URI read from an import, exactly as read.
+/// [match] is the number, null for Default. A number this version
 /// doesn't know is kept, and fills nowhere. Keys it doesn't know are kept in
 /// [extra] and written back.
 class WebsiteRule {
@@ -33,7 +32,7 @@ class WebsiteRule {
   /// A [WebsiteMatch] number, null for the default rule, or a number of a later version.
   final int? match;
 
-  /// Keys this version doesn't know, such as Bitwarden's `uriChecksum`, kept as they were.
+  /// Keys this version doesn't know, kept as they were.
   final Map<String, Object?> extra;
 
   /// Whether [match] is the default rule or one this version knows.

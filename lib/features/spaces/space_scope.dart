@@ -26,7 +26,7 @@ import '../sync/sync_merge.dart' show Lists;
 const spaceCollectionsKey = 'collections';
 
 /// Whether a server may list a space under [id]: a UUID, and not one of the names the vault's own entries sync under
-/// (`personal` and `vaultwarden`), as the app refuses such an invite (3f8017e7). Anything else is ignored: nothing
+/// (`personal` and `vaultwarden`, which the move off Vaultwarden keeps its old scope under), as the app refuses such an invite (3f8017e7). Anything else is ignored: nothing
 /// syncs into or out of it.
 bool isServerSpaceId(String id) => isUuidText(id) && isSpaceId(id);
 

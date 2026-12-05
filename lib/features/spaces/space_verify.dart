@@ -153,7 +153,7 @@ typedef FenceCheck = bool Function(int epoch, String home, Uint8List promotion);
 /// them takes no more records. The options (a checkpoint record, a new space and a move, a higher limit with
 /// incremental verification) are the owner's; none is built.
 ///
-/// Changes made outside Kemlock clients (the server's Bitwarden-compatible routes, SSO group sync) are not a record:
+/// Changes made outside Kemlock clients (SSO group sync) are not a record:
 /// this verifies the chain and accepts nothing unsigned, so a member or group change the server makes alone never
 /// shows in the state. The owner decided they are queued for an Admin's app to sign (space_pending.dart): it lists them,
 /// shows what each would do, and appends the matching record, or drops the change.

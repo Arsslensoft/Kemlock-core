@@ -85,8 +85,8 @@ const keyNativeBio = 'backmycodes_native_bio';
 /// hardware (openspec: harden-unlock-and-clipboard): `{"v": 1, "nonce",
 /// "ct", "wrap"}`, the private key sealed under the seal key, and on Android
 /// the seal key wrapped by the vault's Keystore key. Nothing in it opens
-/// anything without the hardware. It stays on the phone: no export, sync
-/// file or Vaultwarden item holds it.
+/// anything without the hardware. It stays on the phone: no export or sync
+/// file holds it.
 const keyHardwareBio = 'backmycodes_hardware_bio';
 
 /// The Recovery Kit's key, encrypted with the vault, so new exports can carry a copy for it.

@@ -93,8 +93,7 @@ class Contact implements VaultEntry<Contact> {
     'updatedAt',
   };
 
-  /// A random UUID. It is never derived from the fingerprint: a sealed
-  /// Vaultwarden value names the entry's id in the clear.
+  /// A random UUID. It is never derived from the fingerprint.
   @override
   final String id;
 

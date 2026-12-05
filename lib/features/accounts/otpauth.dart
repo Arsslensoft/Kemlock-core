@@ -23,7 +23,7 @@ final _steamName = RegExp(r'^[Ss][Tt][Ee][Aa][Mm]$');
 ///
 /// Besides standard totp and hotp links this reads the ways other apps write
 /// Steam Guard accounts: Aegis's otpauth://steam/, KeePassXC's encoder=steam,
-/// Bitwarden's steam://SECRET, and a 5-digit TOTP issued by Steam.
+/// the steam://SECRET form, and a 5-digit TOTP issued by Steam.
 OtpAccount? parseOtpUri(String uri) {
   final raw = uri.replaceAll(_edgeSpace, '');
 
@@ -109,7 +109,7 @@ String buildOtpUri(OtpAccount account) {
   return 'otpauth://$scheme/${name}secret=${e(secret)}&algorithm=${e(algorithm)}&digits=$digits&$last';
 }
 
-// ─── Bitwarden's totp field ──────────────────────────────────────────────────
+// ─── A login's totp field ──────────────────────────────────────────────────
 
 final _otpLink = RegExp(r'^(?:[Oo][Tt][Pp][Aa][Uu][Tt][Hh]|[Ss][Tt][Ee][Aa][Mm])://');
 final _trailingPadding = RegExp(r'=+$');
@@ -131,10 +131,9 @@ OtpAccount? parseBitwardenTotp(String totp, {String name = '', String username =
   return _newAccount(type: OtpType.totp, issuer: name, label: username, secret: secret.replaceFirst(_trailingPadding, ''));
 }
 
-/// What a Bitwarden login's `totp` holds for [account]: an otpauth://totp
-/// link, or steam://SECRET for Steam, the two Bitwarden apps make codes
-/// for. Null for HOTP, which they don't do.
-String? buildBitwardenTotp(OtpAccount account) => switch (account.kind) {
+/// What a login's `totp` field holds for [account]: an otpauth://totp
+/// link, or steam://SECRET for Steam. Null for HOTP, which the field can't carry.
+String? buildTotpField(OtpAccount account) => switch (account.kind) {
   OtpType.hotp => null,
   OtpType.steam => 'steam://${base32Encode(base32Decode(account.secret))}',
   OtpType.totp => buildOtpUri(account),

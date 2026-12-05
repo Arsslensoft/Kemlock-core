@@ -2,7 +2,7 @@
 
 The pure-Dart core of Kemlock, a post-quantum encrypted authenticator and password manager. It holds
 the crypto (ML-KEM-1024, ML-DSA, scrypt, AES-GCM, OPAQUE, account crypto), the vault models and
-store, the sync engines (WebDAV, Vaultwarden, Kemlock Server), OTP, the password generator and site
+store, the sync engines (WebDAV, Kemlock Server), the one-way Move from Vaultwarden, OTP, the password generator and site
 matching. Public, GPL-3.0-or-later, `git@github.com:Arsslensoft/Kemlock-core.git`.
 
 Two consumers depend on it as a git dependency pinned to a commit (it is not on pub.dev): the
@@ -65,7 +65,7 @@ commit; never lump unrelated work into one commit like "fix" or "refactoring".
   `type(scope): what the change does`, in plain words, lowercase after the colon, no trailing period.
 - Types: `feat`, `fix`, `test`, `chore`, `docs`, `refactor`, `revert`, plus `perf`, `ci` and
   `build` where they fit.
-- The scope is the area touched: `crypto`, `models`, `vault`, `sync`, `webdav`, `vaultwarden`,
+- The scope is the area touched: `crypto`, `models`, `vault`, `sync`, `webdav`, `vaultwarden` (the move from it),
   `kemlock` (the Kemlock Server engine), `otp`, `generator`, `websites`, `deps`, `ci`, `docs`.
 - A test goes in its own `test(scope)` commit, after the commit for the code it checks, unless it is
   the regression test of a fix, which goes in with the fix.

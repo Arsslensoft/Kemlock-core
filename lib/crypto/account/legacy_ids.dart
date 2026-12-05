@@ -1,6 +1,6 @@
 // Legacy ids, `docs/crypto.md` "Legacy ids". The server keys items and spaces
 // by UUID, but the app holds older ids it can't change, because sync pairs
-// copies of an entry across WebDAV, Vaultwarden and the server by them: 0.1.0
+// copies of an entry across WebDAV and the server by them: 0.1.0
 // entries such as `acc-1`, 16-hex entry ids such as `3f2c9a71e4b0d856`, and
 // space ids of 1 to 64 characters of `[A-Za-z0-9_-]`. An id that isn't a
 // hyphenated lower-case UUID maps to a deterministic UUIDv8 (RFC 9562 section
