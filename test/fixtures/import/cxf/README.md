@@ -2,7 +2,7 @@
 
 Nothing in this folder is the output of a real exporter. Every file was
 written from the specification. Real hand-offs from Apple Passwords on iOS 26
-and from Google, 1Password, Bitwarden and Dashlane on Android are still to be
+and from Google, 1Password and Dashlane on Android are still to be
 collected on devices with test accounts, one folder per app
 (`cxf/<app>/`, with its own README naming the app, its version, the platform,
 the date and what was set up). That is task 7.2 of

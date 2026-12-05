@@ -33,14 +33,14 @@ void main() {
     derive = _CountingDerivation();
   });
 
-  Future<VwSignIn> signIn({String address = 'https://vault.example.com'}) async {
+  Future<VwSignIn> connected({String address = 'https://vault.example.com'}) async {
     final signIn = VwSignIn(VwApi(server.newClient()), derive: derive);
     await signIn.connect(address, server.email);
     return signIn;
   }
 
   test('signs in with the master password, and opens the user key', () async {
-    final step = await (await signIn()).signIn(server.password, deviceId: 'device');
+    final step = await (await connected()).signIn(server.password, deviceId: 'device');
 
     final credentials = (step as VwSignInDone).credentials;
     expect(credentials.userId, FakeVaultwarden.userId);
@@ -50,7 +50,7 @@ void main() {
 
   test('a wrong password is an auth problem', () async {
     await expectLater(
-      (await signIn()).signIn('not the password', deviceId: 'device'),
+      (await connected()).signIn('not the password', deviceId: 'device'),
       throwsA(isA<VwError>().having((e) => e.problem, 'problem', VwProblem.auth)),
     );
   });
@@ -63,7 +63,7 @@ void main() {
 
   test('an account with a code as its second step asks for one, and takes it', () async {
     server.twoFactor = {VwTwoFactor.authenticator, VwTwoFactor.email, VwTwoFactor.duo};
-    final signIn = await this.signIn();
+    final signIn = await connected();
 
     final step = await signIn.signIn(server.password, deviceId: 'device') as VwSignInNeedsStep;
 
@@ -86,14 +86,14 @@ void main() {
   test('an account with only a security key offers no code', () async {
     server.twoFactor = {VwTwoFactor.webauthn};
 
-    final step = await (await signIn()).signIn(server.password, deviceId: 'device') as VwSignInNeedsStep;
+    final step = await (await connected()).signIn(server.password, deviceId: 'device') as VwSignInNeedsStep;
 
     expect(step.supported, isEmpty);
   });
 
   test('the email code is asked for once the password hash exists', () async {
     server.twoFactor = {VwTwoFactor.email};
-    final signIn = await this.signIn();
+    final signIn = await connected();
     await signIn.signIn(server.password, deviceId: 'device');
 
     await signIn.sendEmailCode();
@@ -104,7 +104,7 @@ void main() {
   test('the personal API key signs in without a second step, and the master password opens the user key', () async {
     server.twoFactor = {VwTwoFactor.authenticator};
 
-    final done = await (await signIn()).signInWithApiKey(
+    final done = await (await connected()).signInWithApiKey(
       FakeVaultwarden.apiKey.clientId,
       FakeVaultwarden.apiKey.clientSecret,
       server.password,
@@ -118,7 +118,7 @@ void main() {
 
   test('a second try with the same password is one token request and no second key derivation', () async {
     server.twoFactor = {VwTwoFactor.authenticator};
-    final signIn = await this.signIn();
+    final signIn = await connected();
     await signIn.signIn(server.password, deviceId: 'device');
     final before = server.requests.length;
 

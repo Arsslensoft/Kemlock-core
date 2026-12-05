@@ -11,7 +11,6 @@ import 'package:kemlock_core/features/accounts/otpauth.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
 import 'package:kemlock_core/features/sync/sync_crypto.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
-import 'package:kemlock_core/features/sync/vaultwarden/vw_codec.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_formats.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_models.dart';
 import 'package:kemlock_core/models/backup_service.dart';

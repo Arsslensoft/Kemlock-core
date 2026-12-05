@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart' as hash;
 import 'package:cryptography/cryptography.dart';
 import 'package:cryptography/dart.dart';
@@ -294,7 +295,7 @@ class VwWriter {
           if (website != null)
             {
               'uri': await _enc(website, key),
-              'uriChecksum': await _enc(b64(sha256.convert(utf8.encode(website)).bytes), key),
+              'uriChecksum': await _enc(b64(hash.sha256.convert(utf8.encode(website)).bytes), key),
               'match': null,
             },
           for (final rule in listed) await _uriEntry(rule, key),
@@ -307,7 +308,7 @@ class VwWriter {
   /// Bitwarden's number, as the directory's website is written.
   Future<Map<String, Object?>> _uriEntry(WebsiteRule rule, BwKey key) async => {
     'uri': await _enc(rule.uri, key),
-    'uriChecksum': await _enc(b64(sha256.convert(utf8.encode(rule.uri)).bytes), key),
+    'uriChecksum': await _enc(b64(hash.sha256.convert(utf8.encode(rule.uri)).bytes), key),
     'match': rule.match,
   };
 
@@ -370,7 +371,7 @@ class VwWriter {
             'uris': [
               {
                 'uri': await _enc(website, key),
-                'uriChecksum': await _enc(b64(sha256.convert(utf8.encode(website)).bytes), key),
+                'uriChecksum': await _enc(b64(hash.sha256.convert(utf8.encode(website)).bytes), key),
                 'match': null,
               },
             ],

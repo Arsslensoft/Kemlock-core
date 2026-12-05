@@ -164,6 +164,12 @@ void main() {
       expect(await api.list(_server, 'tok'), hasLength(2));
     });
 
+    test('list leaves out a row whose sealedKey is not 64 bytes, as an older server made it', () async {
+      final old = {..._sendDto(), 'sealedKey': b64urlEncode(Uint8List(32))};
+      final api = _api((request) async => _json([_sendDto(), old, _sendDto()]));
+      expect(await api.list(_server, 'tok'), hasLength(2));
+    });
+
     test('refuse a Send of another answer whose sealedKey is not 64 bytes, or not base64url', () async {
       final short = {..._sendDto(), 'sealedKey': b64urlEncode(Uint8List(63))};
       final created = await _error(() => _api((request) async => _json(short, 201)).create(_server, 'tok', newSend));
