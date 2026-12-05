@@ -1,4 +1,4 @@
-/// Files attached to notes, as attachments of their Vaultwarden items.
+/// Files attached to notes, as attachments of their Vaultwarden items, for the move to read.
 ///
 /// Bitwarden encrypts an attachment's data with a 64-byte key of its own
 /// (AES-256-CBC and HMAC-SHA256), into a buffer `2 | iv (16) | mac (32) |
@@ -13,8 +13,7 @@
 /// - plain, the data is the file itself, under its real name, so Bitwarden's
 ///   apps download and open it.
 ///
-/// An attachment is never replaced: a file is written once, and one removed
-/// from a note is deleted.
+/// Nothing here writes an attachment: the move only downloads them.
 library;
 
 import 'dart:convert';
@@ -60,15 +59,6 @@ const _inlineLimit = 1024 * 1024;
 
 final _aesCbc = DartAesCbc.with256bits(macAlgorithm: MacAlgorithm.empty);
 
-/// [data] encrypted as Bitwarden encrypts an attachment, with [key].
-Future<Uint8List> bwEncryptAttachment(Uint8List data, BwKey key) async {
-  if (key.mac == null) throw ArgumentError('An attachment key has a MAC key');
-  if (data.length <= _inlineLimit) return _encrypt(data, key.enc, key.mac!);
-  final enc = key.enc;
-  final mac = key.mac!;
-  return runInBackground(() => _encrypt(data, enc, mac), debugName: 'bitwarden attachment');
-}
-
 /// The data of [buffer], a Bitwarden attachment, opened with [key]. Throws a
 /// [BwCryptoError] when it isn't one, or [key] doesn't open it.
 Future<Uint8List> bwDecryptAttachment(Uint8List buffer, BwKey key) async {
@@ -81,18 +71,6 @@ Future<Uint8List> bwDecryptAttachment(Uint8List buffer, BwKey key) async {
 
 Uint8List _mac(Uint8List key, Uint8List iv, Uint8List data) =>
     Uint8List.fromList(hash.Hmac(hash.sha256, key).convert(concatBytes([iv, data])).bytes);
-
-Future<Uint8List> _encrypt(Uint8List data, Uint8List enc, Uint8List mac) async {
-  final iv = randomBytes(_ivLength);
-  final box = await _aesCbc.encrypt(data, secretKey: SecretKeyData(List<int>.of(enc)), nonce: iv);
-  final cipherText = Uint8List.fromList(box.cipherText);
-  return concatBytes([
-    Uint8List.fromList(const [_bufferType]),
-    iv,
-    _mac(mac, iv, cipherText),
-    cipherText,
-  ]);
-}
 
 Future<Uint8List> _decrypt(Uint8List buffer, Uint8List enc, Uint8List mac) async {
   if (buffer.length < _headerLength + 16 || buffer[0] != _bufferType) {
@@ -119,7 +97,7 @@ Future<Uint8List> _decrypt(Uint8List buffer, Uint8List enc, Uint8List mac) async
 }
 
 /// How long [length] bytes are once encrypted as an attachment, which is
-/// the size an upload announces.
+/// the most a download of that file may be.
 int encryptedAttachmentLength(int length) => _headerLength + (length ~/ 16 + 1) * 16;
 
 /// One attachment of an item, as `/api/sync` lists it: its name and key

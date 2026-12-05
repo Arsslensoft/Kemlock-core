@@ -1,6 +1,5 @@
-/// What Kemlock writes inside Vaultwarden items. Other phones, running other
-/// versions, read these, so once released they don't change: the fixtures
-/// in test/fixtures/vaultwarden pin them.
+/// What Kemlock wrote inside Vaultwarden items, which the move reads: the fixtures in test/fixtures/vaultwarden pin
+/// them.
 ///
 /// Every item Kemlock claims carries a hidden custom field named [fieldName]:
 ///
@@ -39,28 +38,10 @@ import 'vw_models.dart';
 /// The hidden field on every item Kemlock claims.
 const fieldName = 'Kemlock';
 
-/// The folder a new home's items go in.
-const defaultFolderName = 'Kemlock';
-
-/// The home note's name.
-const homeNoteName = 'Kemlock';
-
-/// What the home note's text says.
-const homeNoteText = 'Kemlock keeps its sync settings for this vault in this note. Don’t edit or delete it.';
-
-/// A sealed entry's name.
-const sealedEntryName = 'Kemlock sealed entry';
-
-/// What a sealed entry's text says.
-const sealedEntryText = 'Sealed by Kemlock: open and edit it in Kemlock. Changes made here are lost.';
-
 /// What a list of backup codes is called in Vaultwarden: "GitHub backup codes".
 const backupCodesSuffix = ' backup codes';
 
 const _sealedPrefix = 'kemlock-sealed:1:';
-
-/// A new random id for a home, in base64url.
-String newHomeId() => b64url(randomBytes(12));
 
 /// Which kind of entry an item holds. The names are what the formats write.
 enum EntryKind {

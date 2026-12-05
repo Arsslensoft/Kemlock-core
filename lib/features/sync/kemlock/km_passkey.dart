@@ -29,7 +29,6 @@ import 'dart:typed_data';
 
 import '../../../core/public_suffix_list.dart';
 import '../../../crypto/account/encoding.dart';
-import '../vaultwarden/vw_webauthn.dart' show vwKeyRpIdAllowed;
 import 'km_api.dart' show KmError, KmProblem;
 import 'km_auth_api.dart' show KmPasskeyOptions, KmSignInAnswer;
 import 'km_signin.dart';
@@ -86,9 +85,22 @@ Map<String, Object?> kmPasskeyCredential(KmPasskeyAssertion assertion) {
   };
 }
 
-/// Whether [rpId] from the server's WebAuthn options is valid for [server]:
-/// [server]'s own host, or a registrable parent domain when [suffixes] is given.
-bool kmPasskeyRpIdAllowed(String rpId, Uri server, {PublicSuffixList? suffixes}) => vwKeyRpIdAllowed(rpId, server, suffixes: suffixes);
+/// Whether [rpId] from the server's WebAuthn options is valid for [server]: the address's host, or a parent domain
+/// of it that is no public suffix by the Public Suffix List ([suffixes]), as a browser rules. A suffix anyone can
+/// register a name under, `co.uk` for `vault.example.co.uk` or `herokuapp.com` for an app there, is never one: a
+/// credential for it would answer for every site under it. Without the list, only the host itself. A host that is
+/// an IP address has no parent domain.
+bool kmPasskeyRpIdAllowed(String rpId, Uri server, {PublicSuffixList? suffixes}) {
+  final host = server.host.toLowerCase();
+  final wanted = rpId.trim().toLowerCase();
+  if (wanted.isEmpty || host.isEmpty) return false;
+  if (wanted == host) return true;
+  if (suffixes == null || _ipv4.hasMatch(host) || host.contains(':')) return false;
+  if (!wanted.contains('.') || wanted.startsWith('.') || wanted.endsWith('.') || !host.endsWith('.$wanted')) return false;
+  return suffixes.registrableDomain(wanted) != null;
+}
+
+final _ipv4 = RegExp(r'^\d{1,3}(\.\d{1,3}){3}$');
 
 /// Signs [signIn] in with a passkey and, when the authenticator gave a PRF output and the server a copy of the root
 /// key for it, opens the account with them. Goes on as [KmSignIn.continueWith] does. [email] is only what the

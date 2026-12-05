@@ -1,10 +1,8 @@
-/// What Vaultwarden sync keeps on the phone, encrypted with the vault:
-/// where it syncs and how ([VaultwardenTarget], in the sync settings), and
-/// the session that lets it in ([VwCredentials], stored apart because its
-/// tokens change about every hour).
+/// What the move off Vaultwarden keeps on the phone, encrypted with the vault: the home the vault's own entries
+/// were synced with ([VaultwardenTarget], in the sync settings), and the session that lets the move in
+/// ([VwCredentials], stored apart because its tokens change about every hour).
 ///
-/// Both keep the keys they don't know and write them back, as the other
-/// sync settings do.
+/// Both keep the keys they don't know and write them back, as the other sync settings do.
 library;
 
 import '../../../crypto/bitwarden.dart';
@@ -55,20 +53,17 @@ class VwSeal {
   String toString() => 'VwSeal($kdf)';
 }
 
-/// Where in a Vaultwarden account a vault's own entries sync, kept in the
-/// sync settings under `vaultwarden`.
+/// The home in a Vaultwarden account where a vault's own entries were kept, which the move reads. Kept in the sync
+/// settings under `vaultwarden`; nothing syncs with it.
 class VaultwardenTarget {
   const VaultwardenTarget({
     required this.server,
     required this.email,
     required this.home,
     required this.mode,
-    required this.folderId,
     this.seal,
     this.pickUp = false,
     this.pin,
-    this.plainKinds = const {},
-    this.kemlockOfferDay,
     this.extra = const {},
   });
 
@@ -77,28 +72,21 @@ class VaultwardenTarget {
     email: asString(json['email']),
     home: asString(json['home']),
     mode: VaultwardenMode.parse(json['mode']) ?? VaultwardenMode.sealed,
-    folderId: asString(json['folderId']),
     seal: json['seal'] is Map<String, Object?> ? VwSeal.fromJson(json['seal']! as Map<String, Object?>) : null,
     pickUp: json['pickUp'] == true,
     pin: asOptionalString(json['pin']),
-    plainKinds: {...?asStrings(json['plainKinds'])},
-    kemlockOfferDay: asOptionalString(json['kemlockOfferDay']),
-    extra: extraKeys(json, const {'server', 'email', 'home', 'mode', 'folderId', 'seal', 'pickUp', 'pin', 'plainKinds', 'kemlockOfferDay'}),
+    extra: extraKeys(json, const {'server', 'email', 'home', 'mode', 'seal', 'pickUp', 'pin'}),
   );
 
   /// e.g. https://vault.example.com
   final String server;
   final String email;
 
-  /// The id of the home this vault syncs with.
+  /// The id of the home.
   final String home;
   final VaultwardenMode mode;
 
-  /// The folder new items go in: the home's.
-  final String folderId;
-
-  /// Sealed only: the key entries are sealed with. Kept after a change to
-  /// plain storage until every entry is moved.
+  /// Sealed only: the key entries are sealed with.
   final VwSeal? seal;
 
   /// Plain only: also show logins with codes that no home claims.
@@ -107,16 +95,6 @@ class VaultwardenTarget {
   /// The SHA-256 fingerprint of a self-signed certificate the user pinned.
   final String? pin;
 
-  /// The kinds of entries added after codes (`key`, `note`, `passkey`) the
-  /// user agreed to have written in the clear in a plain home. Until a kind
-  /// is agreed to, plain sync writes none of its entries. Saved only once
-  /// there is one, so settings from before stay as they were.
-  final Set<String> plainKinds;
-
-  /// The day (`yyyy-mm-dd`) the offer to move to Kemlock Server was last read and shown, so it is read and shown
-  /// at most once a day (add-kemlock-server-sync, task 12.2). Saved only once there is one.
-  final String? kemlockOfferDay;
-
   final Map<String, Object?> extra;
 
   Map<String, Object?> toJson() => {
@@ -124,35 +102,11 @@ class VaultwardenTarget {
     'email': email,
     'home': home,
     'mode': mode.name,
-    'folderId': folderId,
     'seal': ?seal?.toJson(),
     'pickUp': pickUp,
     'pin': ?pin,
-    if (plainKinds.isNotEmpty) 'plainKinds': [...plainKinds]..sort(),
-    'kemlockOfferDay': ?kemlockOfferDay,
     ...extra,
   };
-
-  VaultwardenTarget copyWith({
-    VaultwardenMode? mode,
-    Object? seal = keep,
-    bool? pickUp,
-    Object? pin = keep,
-    Set<String>? plainKinds,
-    String? kemlockOfferDay,
-  }) => VaultwardenTarget(
-    server: server,
-    email: email,
-    home: home,
-    mode: mode ?? this.mode,
-    folderId: folderId,
-    seal: pick(seal, this.seal),
-    pickUp: pickUp ?? this.pickUp,
-    pin: pick(pin, this.pin),
-    plainKinds: plainKinds ?? this.plainKinds,
-    kemlockOfferDay: kemlockOfferDay ?? this.kemlockOfferDay,
-    extra: extra,
-  );
 
   @override
   bool operator ==(Object other) => other is VaultwardenTarget && jsonEquals(toJson(), other.toJson());

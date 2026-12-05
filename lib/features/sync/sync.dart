@@ -20,7 +20,7 @@ import 'sync_crypto.dart';
 import 'sync_merge.dart';
 import 'vaultwarden/vw_api.dart';
 import 'vaultwarden/vw_models.dart';
-import 'vaultwarden/vw_sync.dart';
+import 'vaultwarden/vw_move_read.dart';
 import 'webdav.dart';
 
 /// Where one scope syncs to, and the key its file is encrypted with.
@@ -121,22 +121,20 @@ class SyncSettings {
   final SyncTarget? personal;
   final List<Space> spaces;
 
-  /// Where the vault's own entries sync in Vaultwarden, or null. At most one
-  /// of [personal] and this is set. Builds from before Vaultwarden sync keep
-  /// it among the keys they don't know, and see sync as off.
+  /// The Vaultwarden home the vault's own entries were kept in, which Move from Vaultwarden reads, or null.
+  /// Nothing syncs with it: it is no sync target ([syncsOwnEntries]), and it is dropped once the move is done.
   final VaultwardenTarget? vaultwarden;
 
   /// Where the vault's own entries sync in Kemlock Server, or null. At most one of [personal] and
-  /// this holds them ([ownEntriesClash]); [vaultwarden] may sit beside it only as the Bitwarden copy
-  /// `move-off-vaultwarden-sync` keeps, which its scope state marks [copyOfKey]. Builds from before
-  /// Kemlock Server sync keep it among the keys they don't know, and see sync as off.
+  /// this holds them ([ownEntriesClash]). Builds from before Kemlock Server sync keep it among the keys
+  /// they don't know, and see sync as off.
   final KemlockTarget? kemlock;
 
   /// Keys this version doesn't know, kept as they were.
   final Map<String, Object?> extra;
 
   /// Whether the vault's own entries sync anywhere.
-  bool get syncsOwnEntries => personal != null || vaultwarden != null || kemlock != null;
+  bool get syncsOwnEntries => personal != null || kemlock != null;
 
   /// Both WebDAV and Kemlock Server hold the vault's own entries, which an older build that saw sync
   /// as off can leave behind by turning WebDAV on beside Kemlock Server. Neither syncs, and the
@@ -152,7 +150,7 @@ class SyncSettings {
   };
 
   /// A copy with the given settings changed; pass null as [personal],
-  /// [vaultwarden] or [kemlock] to turn that sync off.
+  /// [vaultwarden] or [kemlock] to drop it.
   SyncSettings copyWith({Object? personal = keep, List<Space>? spaces, Object? vaultwarden = keep, Object? kemlock = keep}) => SyncSettings(
     personal: pick(personal, this.personal),
     spaces: spaces ?? this.spaces,
@@ -280,7 +278,7 @@ enum SyncProblem {
 /// Scope id of the vault's own entries; spaces use their own ids.
 const personalScope = 'personal';
 
-/// Scope id of the vault's own entries when they sync with Vaultwarden.
+/// Scope id of the old Vaultwarden home's state while the move off it runs.
 const vaultwardenScope = 'vaultwarden';
 
 /// Scope id of the vault's own entries when they sync with Kemlock Server.
@@ -289,10 +287,6 @@ const kemlockScope = 'kemlock';
 /// The scope the list of the account's server spaces reports under: its problem (the server couldn't be reached, the
 /// session ended) shows beside the ones of each space, whose scope id is the space's UUID.
 const kemlockSpacesScope = 'kemlock-spaces';
-
-/// The key of a scope state that marks the Vaultwarden scope as the Bitwarden copy of a vault whose
-/// own entries sync with Kemlock Server (`move-off-vaultwarden-sync`).
-const copyOfKey = 'copyOf';
 
 /// The vault's own sync file.
 const syncFile = 'backmycodes-sync.json';
@@ -320,7 +314,6 @@ SyncProblem problemOf(Object? error) => switch (error) {
     VwProblem.address => SyncProblem.address,
     VwProblem.auth || VwProblem.code => SyncProblem.auth,
     VwProblem.signedOut => SyncProblem.signedOut,
-    VwProblem.outOfDate => SyncProblem.conflict,
     VwProblem.network => SyncProblem.network,
     VwProblem.unsupported => SyncProblem.unsupported,
     VwProblem.server => SyncProblem.server,

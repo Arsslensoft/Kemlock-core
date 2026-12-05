@@ -1,6 +1,6 @@
 /// One ordinary run of a WebDAV scope, with the files attached to its notes: the scheduler runs it for
 /// the vault's own file and for each space, and the move off WebDAV sync runs it once for the vault's
-/// own file before it copies the vault (move-off-vaultwarden-sync, task 3.1), so both run the same code.
+/// own file before it copies the vault, so both run the same code.
 ///
 /// The files go before the document, so it never names one the folder lacks (`attachment_sync.dart`).
 /// The files the merged notes name that this phone lacks go to [fetchFiles], outside the run, and are

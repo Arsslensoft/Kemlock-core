@@ -1,11 +1,11 @@
 /// How keys, notes and passkeys look as plain Vaultwarden items, the ones
-/// Bitwarden's apps show and use:
+/// the move reads:
 ///
 /// | Entry | Item |
 /// |---|---|
 /// | Note | A secure note: its title, text and pin as the item's name, notes and favourite |
-/// | SSH key | An SSH key item (the private key in OpenSSH form, the public line, the fingerprint), where the server keeps them ([keepsSshKeyItems]); else as other keys |
-/// | Other key | A secure note: the public half in its text, the private half in a hidden field named [privateKeyFieldName] |
+/// | SSH key | An SSH key item (the private key in OpenSSH form, the public line, the fingerprint), where the server keeps them; else as other keys |
+/// | Other key | A secure note: the public half in its text, the private half in a hidden field named `Private key` |
 /// | Passkey | A login for the site: its name and URI from the relying party, the user name, and one `fido2Credentials` entry |
 /// | Contact | A secure note: someone's armored public key, then the contact's note, in its text; no hidden field |
 ///
@@ -23,7 +23,6 @@ library;
 
 import 'dart:convert';
 
-import '../../../crypto/bitwarden.dart';
 import '../../../crypto/bytes.dart';
 import '../../../crypto/keys/keys.dart' as keys;
 import '../../../models/contact.dart';
@@ -35,31 +34,16 @@ import '../../../models/vault_key.dart';
 /// Bitwarden's type for an SSH key item.
 const sshKeyCipherType = 5;
 
-/// The hidden field a key kept as a secure note holds its private half in.
-const privateKeyFieldName = 'Private key';
-
 /// The first Bitwarden server version with SSH key items. Vaultwarden shows
 /// them in `/api/sync` only to clients that say they are at least this
 /// version.
 const sshKeyItemsVersion = '2024.12.0';
-
-/// The longest `notes` Vaultwarden takes, as encrypted text: its default
-/// `_max_note_size`, which is Bitwarden's limit too.
-const maxEncryptedNotes = 10000;
 
 /// What an item gets called when its entry has no name.
 const untitledNoteName = 'Note';
 const untitledKeyName = 'Key';
 
 const _noteRule = '---';
-
-/// Whether a server whose `/api/config` is [config] keeps SSH key items:
-/// it reports a Bitwarden server version of [sshKeyItemsVersion] or later.
-/// Vaultwarden sets no feature flag for them (1.37.5 reports 2026.6.0).
-bool keepsSshKeyItems(Map<String, Object?> config) {
-  final version = config['version'] ?? config['Version'];
-  return version is String && versionAtLeast(version, sshKeyItemsVersion);
-}
 
 /// Whether the dotted version [version] is [minimum] or later. Anything
 /// after the numbers (`-beta`, a build) is ignored; what doesn't read as
@@ -79,17 +63,6 @@ bool versionAtLeast(String version, String minimum) {
   }
   return true;
 }
-
-/// How long [plain] is once encrypted as a Bitwarden string,
-/// `2.<iv>|<ct>|<mac>`, which is what the server's limits count.
-int encryptedLength(String plain) {
-  int base64Length(int bytes) => (bytes + 2) ~/ 3 * 4;
-  final cipherText = (utf8.encode(plain).length ~/ 16 + 1) * 16;
-  return 2 + base64Length(16) + 1 + base64Length(cipherText) + 1 + base64Length(32);
-}
-
-/// Whether [notes] is more than the server keeps in an item's notes.
-bool tooLongForNotes(String? notes) => notes != null && encryptedLength(notes) > maxEncryptedNotes;
 
 // ─── Values ──────────────────────────────────────────────────────────────────
 
@@ -205,34 +178,6 @@ String readKeyNote(String text) {
   return rule < 0 ? '' : lines.sublist(rule + 1).join('\n').trim();
 }
 
-/// The private half as a key note's hidden field holds it, unprotected: an
-/// SSH key in OpenSSH form, a PGP key armored, any other as PKCS#8 PEM. A
-/// key the codecs can't write goes as the base64 the vault keeps.
-Future<String> privateKeyText(VaultKey key) async {
-  try {
-    return await keys.exportPrivateKey(parsedKey(key));
-  } catch (_) {
-    return key.privateKey;
-  }
-}
-
-/// An SSH key item's `sshKey`, unencrypted: the private key in OpenSSH form,
-/// the public line without a comment, and its `SHA256:` fingerprint; null
-/// for a key that has no SSH form.
-Future<({String privateKey, String publicKey, String fingerprint})?> sshKeyValues(VaultKey key) async {
-  if (key.kind != KeyKind.ssh) return null;
-  try {
-    final parsed = parsedKey(key);
-    if (!parsed.hasSshForm) return null;
-    final public = keys.sshPublicKeyLine(parsed, comment: '');
-    final fingerprint = keys.keyFingerprint(parsed);
-    if (public == null || fingerprint == null) return null;
-    return (privateKey: await keys.exportOpenSsh(parsed, comment: key.name), publicKey: public, fingerprint: fingerprint.text);
-  } catch (_) {
-    return null;
-  }
-}
-
 // ─── Contacts ────────────────────────────────────────────────────────────────
 
 /// A contact kept as a secure note: its armored public key, then its own
@@ -249,41 +194,6 @@ String contactNoteText(Contact contact) {
 }
 
 // ─── Passkeys ────────────────────────────────────────────────────────────────
-
-/// A credential id as Bitwarden writes it: 16 bytes as a GUID, any other
-/// length as `b64.` and base64url, the inverse of the Bitwarden importer.
-String bitwardenCredentialId(String credentialId) {
-  final bytes = unb64url(credentialId);
-  if (bytes.length != 16) return 'b64.${b64url(bytes)}';
-  final hex = [for (final byte in bytes) byte.toRadixString(16).padLeft(2, '0')].join();
-  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
-}
-
-/// [passkey] as one of a login's `fido2Credentials`, its values encrypted
-/// with [key] but `creationDate`, as Bitwarden keeps them: an ES256 key,
-/// PKCS#8 in base64url, discoverable, its counter at 0.
-Future<Map<String, Object?>> fido2Credential(Passkey passkey, BwKey key) async {
-  Future<String> enc(String value) => bwEncryptString(value, key);
-  Future<String?> encOrNull(String? value) async => value == null || value.isEmpty ? null : enc(value);
-  return {
-    'credentialId': await enc(bitwardenCredentialId(passkey.credentialId)),
-    'keyType': await enc('public-key'),
-    'keyAlgorithm': await enc('ECDSA'),
-    'keyCurve': await enc('P-256'),
-    'keyValue': await enc(b64url(unb64(passkey.privateKey))),
-    'rpId': await enc(passkey.rpId),
-    'rpName': await encOrNull(passkey.rpName),
-    'userHandle': await enc(passkey.userHandle),
-    'userName': await encOrNull(passkey.userName),
-    'userDisplayName': await encOrNull(passkey.userDisplayName),
-    'counter': await enc('0'),
-    'discoverable': await enc('true'),
-    'creationDate': DateTime.fromMillisecondsSinceEpoch(passkey.addedAt, isUtc: true).toIso8601String(),
-  };
-}
-
-/// The site a passkey signs in to, as a login's URI.
-String passkeyWebsite(Passkey passkey) => 'https://${passkey.rpId}';
 
 /// Whether [login] (a login item's `login`) still holds a passkey.
 bool holdsPasskey(Map<String, Object?>? login) {

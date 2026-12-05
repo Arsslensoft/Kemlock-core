@@ -1,4 +1,4 @@
-/// The check step of a move (move-off-vaultwarden-sync, design 4, task 3.4): after the last batch and the
+/// The check step of a move: after the last batch and the
 /// files, the phone signs one manifest for the user's owner, as `add-account-crypto` design 6 requires
 /// after a move, then reads `GET /kem/v1/sync` from an empty cursor and compares it with what it sent.
 /// Nothing is changed in the old store before this passes.

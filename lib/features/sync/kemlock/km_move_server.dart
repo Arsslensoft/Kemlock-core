@@ -1,6 +1,5 @@
 /// What the move's steps share of the Kemlock API: reading the whole vault from an empty cursor into the
-/// cache's form, sealing and sending a batch, and the errors a move stops with
-/// (move-off-vaultwarden-sync, designs 3 and 4).
+/// cache's form, sealing and sending a batch, and the errors a move stops with.
 ///
 /// The server has no route for one item (`GET /items/{id}` is not served), so a step that must know what
 /// is stored reads the vault through `GET /kem/v1/sync` and opens each item with the account crypto, as a
