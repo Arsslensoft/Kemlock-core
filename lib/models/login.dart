@@ -1,4 +1,5 @@
 import 'custom_field.dart';
+import 'health_ignore.dart';
 import 'item_link.dart';
 import 'json.dart';
 import 'vault_entry.dart';
@@ -211,7 +212,8 @@ class Login implements VaultEntry<Login> {
     ...extra,
   };
 
-  /// A copy with the given fields changed. Pass [unset] to remove an optional field.
+  /// A copy with the given fields changed. Pass [unset] to remove an optional field. [extra] replaces the keys this version
+  /// doesn't know, which `healthIgnore` is one of (see `health_ignore.dart`).
   Login copyWith({
     String? id,
     String? name,
@@ -232,6 +234,7 @@ class Login implements VaultEntry<Login> {
     Object? updatedAt = keep,
     List<ItemLink>? links,
     List<CustomField>? fields,
+    Map<String, Object?>? extra,
   }) => Login(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -254,7 +257,7 @@ class Login implements VaultEntry<Login> {
     links: links ?? this.links,
     fields: fields ?? this.fields,
     extra: extraSetting(
-      extraWithUrls(extra, (websites: this.websites, uris: this.uris), _changed(websites, uris)),
+      extraWithUrls(extra ?? this.extra, (websites: this.websites, uris: this.uris), _changed(websites, uris)),
       links: links != null,
       fields: fields != null,
     ),
@@ -272,12 +275,18 @@ class Login implements VaultEntry<Login> {
 
   /// A copy whose password is [next], changed [at]: the password it replaces
   /// is kept among the previous passwords, and [next] leaves them if it was
-  /// one of them. The same password changes nothing.
+  /// one of them. The same password changes nothing. The dismissals of findings about the password ([passwordFindingKinds] in
+  /// `healthIgnore`) go with it.
   Login withPassword(String? next, int at) {
     final value = next == null || next.isEmpty ? null : next;
     if (value == password) return this;
     final rest = [...?previousPasswords]..removeWhere((p) => p.password == value);
-    final changed = copyWith(password: value ?? unset, passwordChangedAt: at, previousPasswords: rest.isEmpty ? unset : rest);
+    final changed = copyWith(
+      password: value ?? unset,
+      passwordChangedAt: at,
+      previousPasswords: rest.isEmpty ? unset : rest,
+      extra: withoutPasswordIgnores(extra),
+    );
     return password == null ? changed : changed.keepingPrevious(password!, at);
   }
 
