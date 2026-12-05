@@ -116,7 +116,8 @@ Field rules:
   table below, then `id`.
 - **`counts`** holds the number of findings per kind after dismissals. A kind with zero findings is
   left out.
-- Dismissed findings are not in `findings`. `dismissed` holds their ids, sorted.
+- Dismissed findings are not in `findings`. `dismissed` holds their ids, sorted by code unit. The result's JSON spells it as
+  a fourth key beside `findings`, `counts` and `score`: `"dismissed": ["weak:l2"]`.
 - **`score`** is null in phase 1. Plan 18 adds it in phase 2.
 
 | kind | severity | plan | one finding per | context | detail |
@@ -147,24 +148,36 @@ and `historyReused`.
 - **reused** (plan 2): logins grouped by exact password. A group of two or more logins makes one
   finding. Implementations group on a per-run random-keyed HMAC-SHA-256 of the password, never the
   plaintext. Vectors can't observe the key.
-- **weak** (plan 3): `strength(password, userInputs).score < 3`. `userInputs` holds:
-  - the login's `name` and `username`, lower-cased, and the `username` local part before `@`;
-  - each of `domains`, plus its first label (`example` for `example.com`).
+- **weak** (plan 3): `strength(password, userInputs).score < 3`. `userInputs` holds, in this order, because the order ranks
+  them and so changes a guess count:
+  - the login's `name`, lower-cased;
+  - its `username`, lower-cased;
+  - the `username` local part before the first `@`, when there is an `@` and something before it;
+  - for each of `domains` in order: the domain, then its first label (`example` for `example.com`; the domain again when it
+    has no dot).
+
+  An empty string is left out. Nothing is de-duplicated.
 - **unsecured** (plan 10): a `uris` entry whose `uri`, trimmed and lower-cased, starts with `http://`,
   whose `match` is not 4 or 5, and whose host is not:
   - `localhost`, `*.localhost` or `*.local`;
   - an IPv4 address in 127/8, 10/8, 172.16/12, 192.168/16 or 169.254/16;
   - an IPv6 loopback, link-local or ULA address (`[::1]`, `[fe80::…]`, `[fc..]`/`[fd..]`).
 
-  A bare host without a scheme is never flagged.
+  A bare host without a scheme is never flagged. The host is what follows `http://` up to the first `/`, `?`, `#` or `\`,
+  after any `user@`, without a `:port` or a final dot; an IPv6 host is the text between its brackets, without a `%zone`. An
+  empty host is never flagged. A host in 127/8 and the rest is only read as an IPv4 address when it is four numbers of
+  one to three digits. IPv6 `::1` is the loopback, `fe80:` a link-local and a first group starting `fc` or `fd` a ULA.
+  `detail.uris` lists the stored `uri` strings that are flagged, unchanged (not trimmed or lower-cased) and in stored order.
 - **noTwoStep** (plan 11): not `hasCode`, some domain is in `data.twoFactor`, and no `linkedPasskeyIds`
-  entry has an `rpId` whose registrable domain (the passkey's `domains`) is among the login's domains.
+  entry names a passkey in `passkeys` whose `domains` (the registrable domain of its `rpId`) are among the login's
+  domains. An id that matches no passkey is ignored.
   The detail takes the first such domain in sorted order, with its documentation URL when that is an
   `https://` URL, else null.
 - **compromisedSite** (plan 7): the breach rows with `passwords == 1` whose `domain` is among the
   login's domains, and that are newer than the password:
   - When `passwordChangedAt` is set, a breach is newer when `passwordChangedAt < start of breachDate (UTC)`.
-  - When `passwordChangedAt` is null and `imported` is false, `addedAt` is used the same way.
+  - When `passwordChangedAt` is null and `imported` is false, `addedAt` is used the same way; an `addedAt` that is null too
+    counts as no date, so every matching breach counts.
   - When `passwordChangedAt` is null and `imported` is true, every matching breach counts.
   - The finding names all matching breaches, sorted by name. The newest `breachDate` is the context.
 - **old** (plan 4, phase 2): the date is `passwordChangedAt`, or `addedAt` when that is null and
@@ -217,6 +230,8 @@ Every item kind may carry a top-level key in its sealed body:
     so a newer breach alerts again;
   - for `reused`: the entry's `context ==` the finding's `itemIds.join(",")`, so a new member of the
     group alerts again. A reuse group is dismissed only when every login in it carries the matching entry.
+- **Entries without a rule above:** for the other kinds, and for a password kind's `context`, an entry of the kind is
+  enough (apart from the `passwordChangedAt` rule for the password kinds); its `context` is not compared.
 - **Writing an entry:** dismissing writes `{at: now, context: finding.context}`. For `reused`, the
   context is `itemIds.join(",")`, and the entry goes on every login in the group.
 - **`noTwoStep`:** dismissing it also writes `codeWarning: false` on logins, so clients that don't read
