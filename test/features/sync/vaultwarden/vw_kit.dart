@@ -11,11 +11,7 @@ import 'fake_vaultwarden.dart';
 import 'vw_writer.dart';
 
 /// Makes a home in [server]'s vault, as the old setup did, and the settings for it.
-Future<VaultwardenTarget> makeHome(
-  FakeVaultwarden server,
-  VaultwardenMode mode, {
-  bool pickUp = false,
-}) async {
+Future<VaultwardenTarget> makeHome(FakeVaultwarden server, VaultwardenMode mode, {bool pickUp = false}) async {
   final writer = VwWriter(userKey: server.userKey, userId: FakeVaultwarden.userId);
   final folder = server.putFolder(await bwEncryptString('Kemlock', server.userKey));
   final id = newHomeId();
@@ -33,14 +29,7 @@ Future<VaultwardenTarget> makeHome(
       folderId: folder['id']! as String,
     ),
   );
-  return VaultwardenTarget(
-    server: FakeVaultwarden.url.toString(),
-    email: server.email,
-    home: id,
-    mode: mode,
-    seal: seal,
-    pickUp: pickUp,
-  );
+  return VaultwardenTarget(server: FakeVaultwarden.url.toString(), email: server.email, home: id, mode: mode, seal: seal, pickUp: pickUp);
 }
 
 /// Puts the user's own GitHub login in [server]'s vault, as a Bitwarden

@@ -168,10 +168,7 @@ class VaultwardenMoveRead {
     return (
       doc: plan.doc,
       known: plan.known,
-      state: <String, Object?>{
-        'skipped': plan.skipped,
-        if (guard.lostNow.isNotEmpty) lostKey: guard.lostJson,
-      },
+      state: <String, Object?>{'skipped': plan.skipped, if (guard.lostNow.isNotEmpty) lostKey: guard.lostJson},
       skipped: plan.skipped,
     );
   }

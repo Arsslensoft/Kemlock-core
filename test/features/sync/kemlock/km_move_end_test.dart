@@ -17,7 +17,12 @@ const _kemlock = KemlockTarget(
   deviceId: 'device-1',
 );
 
-const _vaultwarden = VaultwardenTarget(server: 'https://vault.example.com', email: 'me@example.com', home: 'home-1', mode: VaultwardenMode.plain);
+const _vaultwarden = VaultwardenTarget(
+  server: 'https://vault.example.com',
+  email: 'me@example.com',
+  home: 'home-1',
+  mode: VaultwardenMode.plain,
+);
 
 final _personal = SyncTarget(
   dav: const DavAccount(url: 'https://dav.example.com/f', username: 'u', password: 'p'),
@@ -26,22 +31,25 @@ final _personal = SyncTarget(
 );
 
 void main() {
-  test('a Vaultwarden home is left as it is, the settings and scope of it are dropped, and the Kemlock scope starts from the checked ids', () {
-    final end = kmEndOfMove(
-      settings: const SyncSettings(vaultwarden: _vaultwarden, kemlock: _kemlock),
-      states: {
-        vaultwardenScope: const ScopeState(known: ['a']),
-      },
-      result: const KmOldStoreResult(KmOldStore.homeLeft),
-      confirmed: ['a', 'b'],
-      now: 9,
-    );
-    expect(end.settings.vaultwarden, isNull);
-    expect(end.settings.kemlock, isNotNull);
-    expect(end.states.containsKey(vaultwardenScope), isFalse);
-    expect(end.states[kemlockScope]!.known, ['a', 'b']);
-    expect(end.states[kemlockScope]!.lastSyncAt, 9);
-  });
+  test(
+    'a Vaultwarden home is left as it is, the settings and scope of it are dropped, and the Kemlock scope starts from the checked ids',
+    () {
+      final end = kmEndOfMove(
+        settings: const SyncSettings(vaultwarden: _vaultwarden, kemlock: _kemlock),
+        states: {
+          vaultwardenScope: const ScopeState(known: ['a']),
+        },
+        result: const KmOldStoreResult(KmOldStore.homeLeft),
+        confirmed: ['a', 'b'],
+        now: 9,
+      );
+      expect(end.settings.vaultwarden, isNull);
+      expect(end.settings.kemlock, isNotNull);
+      expect(end.states.containsKey(vaultwardenScope), isFalse);
+      expect(end.states[kemlockScope]!.known, ['a', 'b']);
+      expect(end.states[kemlockScope]!.lastSyncAt, 9);
+    },
+  );
 
   test('a WebDAV file is left alone: personal is null and spaces stay', () {
     final space = Space(id: 'space-1', name: 'Family', target: _personal, joinedAt: 1);

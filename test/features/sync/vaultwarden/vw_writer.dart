@@ -18,7 +18,6 @@ import 'package:kemlock_core/features/sync/vaultwarden/vw_formats.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_items.dart';
 import 'package:kemlock_core/features/sync/vaultwarden/vw_models.dart';
 import 'package:kemlock_core/models/backup_service.dart';
-import 'package:kemlock_core/models/json.dart';
 import 'package:kemlock_core/models/otp_account.dart';
 import 'package:kemlock_core/models/passkey.dart';
 import 'package:kemlock_core/models/vault_key.dart';
@@ -41,21 +40,17 @@ const sealedEntryName = 'Kemlock sealed entry';
 /// What a sealed entry's text says.
 const sealedEntryText = 'Sealed by Kemlock: open and edit it in Kemlock. Changes made here are lost.';
 
-
 /// A new random id for a home, in base64url.
 String newHomeId() => b64url(randomBytes(12));
-
 
 // ─── Item values ───
 
 /// The hidden field a key kept as a secure note holds its private half in.
 const privateKeyFieldName = 'Private key';
 
-
 /// The longest `notes` Vaultwarden takes, as encrypted text: its default
 /// `_max_note_size`, which is Bitwarden's limit too.
 const maxEncryptedNotes = 10000;
-
 
 /// Whether a server whose `/api/config` is [config] keeps SSH key items:
 /// it reports a Bitwarden server version of [sshKeyItemsVersion] or later.
@@ -64,7 +59,6 @@ bool keepsSshKeyItems(Map<String, Object?> config) {
   final version = config['version'] ?? config['Version'];
   return version is String && versionAtLeast(version, sshKeyItemsVersion);
 }
-
 
 /// How long [plain] is once encrypted as a Bitwarden string,
 /// `2.<iv>|<ct>|<mac>`, which is what the server's limits count.
@@ -76,7 +70,6 @@ int encryptedLength(String plain) {
 
 /// Whether [notes] is more than the server keeps in an item's notes.
 bool tooLongForNotes(String? notes) => notes != null && encryptedLength(notes) > maxEncryptedNotes;
-
 
 /// The private half as a key note's hidden field holds it, unprotected: an
 /// SSH key in OpenSSH form, a PGP key armored, any other as PKCS#8 PEM. A
@@ -105,7 +98,6 @@ Future<({String privateKey, String publicKey, String fingerprint})?> sshKeyValue
     return null;
   }
 }
-
 
 /// A credential id as Bitwarden writes it: 16 bytes as a GUID, any other
 /// length as `b64.` and base64url, the inverse of the Bitwarden importer.
@@ -142,7 +134,6 @@ Future<Map<String, Object?>> fido2Credential(Passkey passkey, BwKey key) async {
 /// The site a passkey signs in to, as a login's URI.
 String passkeyWebsite(Passkey passkey) => 'https://${passkey.rpId}';
 
-
 // ─── Attachments ─────────────────────────────────────────────────────────────
 
 const _bufferType = 2;
@@ -163,7 +154,6 @@ Future<Uint8List> bwEncryptAttachment(Uint8List data, BwKey key) async {
   return runInBackground(() => _encrypt(data, enc, mac), debugName: 'bitwarden attachment');
 }
 
-
 Future<Uint8List> _encrypt(Uint8List data, Uint8List enc, Uint8List mac) async {
   final iv = randomBytes(_ivLength);
   final box = await _aesCbc.encrypt(data, secretKey: SecretKeyData(List<int>.of(enc)), nonce: iv);
@@ -175,7 +165,6 @@ Future<Uint8List> _encrypt(Uint8List data, Uint8List enc, Uint8List mac) async {
     cipherText,
   ]);
 }
-
 
 // ─── Reading helpers the writer shares ───
 

@@ -299,12 +299,7 @@ class KmSecondStep extends KmSignInStep {
 /// with the trusted-device copy, an approval or the password, or, when it has no keys yet, make them
 /// ([KmSignIn.enrolKeys]).
 class KmSignedIn extends KmSignInStep {
-  const KmSignedIn({
-    required this.session,
-    this.account,
-    this.newAccount = false,
-    this.mfaViaSso = false,
-  });
+  const KmSignedIn({required this.session, this.account, this.newAccount = false, this.mfaViaSso = false});
 
   final KmSession session;
   final KmAccount? account;
@@ -673,12 +668,7 @@ class KmSignIn {
     try {
       final KmSignInStep step;
       if (_route == _Route.opaque) {
-        step = KmSignedIn(
-          session: session,
-          account: await _openWithPassword(session),
-          newAccount: _newAccount,
-          mfaViaSso: _mfaViaSso,
-        );
+        step = KmSignedIn(session: session, account: await _openWithPassword(session), newAccount: _newAccount, mfaViaSso: _mfaViaSso);
       } else {
         step = KmSignedIn(session: session, newAccount: _newAccount, mfaViaSso: _mfaViaSso);
       }

@@ -45,7 +45,13 @@ KmMoveEnd kmEndOfMove({
 ({String name, String server, String? home, String? mode, VaultwardenTarget? vaultwarden})? kmMoveSourceOf(SyncSettings settings) {
   final vaultwarden = settings.vaultwarden;
   if (vaultwarden != null) {
-    return (name: vaultwardenSource, server: vaultwarden.server, home: vaultwarden.home, mode: vaultwarden.mode.name, vaultwarden: vaultwarden);
+    return (
+      name: vaultwardenSource,
+      server: vaultwarden.server,
+      home: vaultwarden.home,
+      mode: vaultwarden.mode.name,
+      vaultwarden: vaultwarden,
+    );
   }
   final personal = settings.personal;
   if (personal != null) {

@@ -32,7 +32,8 @@ const _secret = 'JBSWY3DPEHPK3PXP';
 OtpAccount _account(String id, {String issuer = 'GitHub', String secret = _secret, int at = 1}) =>
     OtpAccount(id: id, issuer: issuer, label: 'me@example.com', secret: secret, addedAt: at);
 
-SecureNote _note(String id, {List<NoteAttachment>? files}) => SecureNote(id: id, title: 'Lease', text: 'Signed', attachments: files, addedAt: 1);
+SecureNote _note(String id, {List<NoteAttachment>? files}) =>
+    SecureNote(id: id, title: 'Lease', text: 'Signed', attachments: files, addedAt: 1);
 
 /// What a phone has in the scope, as ids.
 List<String> _ids(SyncDoc doc) => [...doc.accounts.map((a) => a.id), ...doc.notes.map((n) => n.id)];
@@ -90,7 +91,12 @@ void main() {
   );
 
   Future<VwReadResult> read(VaultwardenTarget target, {Lists local = const Lists(), ScopeState? state, RemovalChoice? choice}) =>
-      moveRead(target).read(local, state ?? const ScopeState(known: []), now: server.revision + 500, choice: choice);
+      moveRead(target).read(
+        local,
+        state ?? const ScopeState(known: []),
+        now: server.revision + 500,
+        choice: choice,
+      );
 
   for (final mode in VaultwardenMode.values) {
     group('a ${mode.name} home', () {
@@ -113,7 +119,12 @@ void main() {
         final target = await makeHome(server, mode);
         await put(target, _account('acc-1'));
 
-        final result = await read(target, local: Lists(accounts: [_account('acc-2', issuer: 'GitLab', secret: 'KRSXG5CTMVRXEZLU')]));
+        final result = await read(
+          target,
+          local: Lists(
+            accounts: [_account('acc-2', issuer: 'GitLab', secret: 'KRSXG5CTMVRXEZLU')],
+          ),
+        );
 
         expect(_ids(result.doc), unorderedEquals(['acc-1', 'acc-2']));
       });
@@ -160,11 +171,25 @@ void main() {
         final state = ScopeState(known: [for (final account in local) account.id], lastSyncAt: 1000);
 
         await expectLater(
-          read(target, local: Lists(accounts: local), state: state),
+          read(
+            target,
+            local: Lists(accounts: local),
+            state: state,
+          ),
           throwsA(isA<VwSyncError>().having((e) => e.count, 'count', 8)),
         );
-        final remove = await read(target, local: Lists(accounts: local), state: state, choice: RemovalChoice.remove);
-        final keep = await read(target, local: Lists(accounts: local), state: state, choice: RemovalChoice.keep);
+        final remove = await read(
+          target,
+          local: Lists(accounts: local),
+          state: state,
+          choice: RemovalChoice.remove,
+        );
+        final keep = await read(
+          target,
+          local: Lists(accounts: local),
+          state: state,
+          choice: RemovalChoice.keep,
+        );
 
         expect(remove.doc.accounts, isEmpty);
         expect(keep.doc.accounts, hasLength(8));
@@ -261,11 +286,10 @@ void main() {
       await attach(await put(target, _note('note-1', files: [file])));
       final store = _Files();
 
-      final result = await moveRead(target, files: VwDownloads(store: store, vaultId: 'vault')).read(
-        const Lists(),
-        const ScopeState(known: []),
-        now: server.revision + 500,
-      );
+      final result = await moveRead(
+        target,
+        files: VwDownloads(store: store, vaultId: 'vault'),
+      ).read(const Lists(), const ScopeState(known: []), now: server.revision + 500);
 
       expect(result.doc.notes.single.files.single.id, file.id);
       expect(kma1DecryptSync(store.sealed[file.id]!, fileKey), plainFile);
@@ -273,15 +297,14 @@ void main() {
 
     test('a file on another host is never requested, and the note moves without it', () async {
       final target = await makeHome(server, VaultwardenMode.sealed);
-      await attach(await put(target, _note('note-1', files: [file])));
       server.filesHost = 'files.example.net';
+      await attach(await put(target, _note('note-1', files: [file])));
       final store = _Files();
 
-      final result = await moveRead(target, files: VwDownloads(store: store, vaultId: 'vault')).read(
-        const Lists(),
-        const ScopeState(known: []),
-        now: server.revision + 500,
-      );
+      final result = await moveRead(
+        target,
+        files: VwDownloads(store: store, vaultId: 'vault'),
+      ).read(const Lists(), const ScopeState(known: []), now: server.revision + 500);
 
       expect(result.doc.notes, hasLength(1));
       expect(store.sealed, isEmpty);

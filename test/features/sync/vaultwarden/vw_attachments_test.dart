@@ -139,10 +139,7 @@ void main() {
         return http.Response.bytes([1, 2, 3], 200);
       });
 
-      await expectLater(
-        client.attachmentAddress(_server, 'token', _cipher, 'att-1'),
-        throwsA(isA<VwFilesRefused>()),
-      );
+      await expectLater(client.attachmentAddress(_server, 'token', _cipher, 'att-1'), throwsA(isA<VwFilesRefused>()));
       await expectLater(
         client.downloadAttachment(_server, Uri.parse('https://bucket.s3.example.net/att-1'), maxBytes: 10),
         throwsA(isA<VwFilesRefused>()),

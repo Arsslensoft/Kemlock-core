@@ -35,12 +35,7 @@ class KmDeviceInfo {
   /// Edge). The server refuses it with any other kind, so only the browser extension sets it.
   final int? deviceType;
 
-  Map<String, Object?> toJson() => {
-    'id': ?id,
-    'name': name,
-    'kind': kind,
-    'deviceType': ?deviceType,
-  };
+  Map<String, Object?> toJson() => {'id': ?id, 'name': name, 'kind': kind, 'deviceType': ?deviceType};
 }
 
 /// How the server reaches this phone, and the service that gave it: `apns` on iOS (the token is the APNs device token),

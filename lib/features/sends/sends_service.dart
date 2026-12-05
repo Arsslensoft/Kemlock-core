@@ -377,9 +377,7 @@ class SendsService {
   Future<List<OwnedSend>> list() => _run((connection, sends, itemWrapKey, account) async {
     final listed = await connection.call((token) => sends.list(connection.server, token));
     final now = clock();
-    return [
-      for (final send in listed) OwnedSend(send: send, status: sendStatus(send, now), meta: await _readMeta(itemWrapKey, send)),
-    ];
+    return [for (final send in listed) OwnedSend(send: send, status: sendStatus(send, now), meta: await _readMeta(itemWrapKey, send))];
   });
 
   Future<SendMeta?> _readMeta(Uint8List itemWrapKey, KmSend send) async {

@@ -25,10 +25,7 @@ const _device = KmDeviceInfo(name: 'Kemlock on Pixel 9', kind: 'kemlock-android'
 
 late KmTestAccount _account;
 
-({KmSignIn signIn, SoftwareDeviceKey key}) _signIn(
-  FakeKemlockAccountServer server, {
-  KmDeviceInfo device = _device,
-}) {
+({KmSignIn signIn, SoftwareDeviceKey key}) _signIn(FakeKemlockAccountServer server, {KmDeviceInfo device = _device}) {
   final key = SoftwareDeviceKey.generate();
   final signIn = KmSignIn(
     api: KmApi(server.client, proofs: KmDpop(key)),

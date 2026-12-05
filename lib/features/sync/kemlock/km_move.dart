@@ -151,11 +151,7 @@ class KmMoveRunner {
           final dealt = await oldStore.finish(record.sent.keys.toSet());
           await onOldStore?.call(dealt);
           finished = dealt;
-          record = record.copyWith(
-            step: KmMoveStep.done,
-            finishedAt: _now,
-            result: _result(record, dealt, skipped),
-          );
+          record = record.copyWith(step: KmMoveStep.done, finishedAt: _now, result: _result(record, dealt, skipped));
           await store.save(record);
           onProgress?.call(KmMoveStep.oldStore, 1, 1);
         case KmMoveStep.done:
@@ -180,11 +176,6 @@ class KmMoveRunner {
         moved.update(item.kind, (n) => n + 1, ifAbsent: () => 1);
       }
     }
-    return {
-      'moved': moved,
-      'files': plan.files.length,
-      'oldStore': result.outcome.name,
-      if (skipped.isNotEmpty) 'skipped': skipped.length,
-    };
+    return {'moved': moved, 'files': plan.files.length, 'oldStore': result.outcome.name, if (skipped.isNotEmpty) 'skipped': skipped.length};
   }
 }
