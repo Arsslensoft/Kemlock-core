@@ -158,7 +158,10 @@ bool _isUnsecured(String uri) {
   if (at >= 0) host = host.substring(at + 1);
   if (host.startsWith('[')) {
     final close = host.indexOf(']');
-    return close > 0 && !_isLocalIpv6(host.substring(1, close));
+    if (close <= 0) return false;
+    // An empty address (`[]`, `[%zone]`) is no host: never flagged
+    final inner = host.substring(1, close).split('%').first;
+    return inner.isNotEmpty && !_isLocalIpv6(inner);
   }
   final colon = host.indexOf(':');
   if (colon >= 0) host = host.substring(0, colon);

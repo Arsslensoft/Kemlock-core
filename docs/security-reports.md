@@ -165,7 +165,7 @@ and `historyReused`.
 
   A bare host without a scheme is never flagged. The host is what follows `http://` up to the first `/`, `?`, `#` or `\`,
   after any `user@`, without a `:port` or a final dot; an IPv6 host is the text between its brackets, without a `%zone`. An
-  empty host is never flagged. A host in 127/8 and the rest is only read as an IPv4 address when it is four numbers of
+  empty host is never flagged, and that includes an empty IPv6 host: `[]`, or brackets holding only a zone (`[%eth0]`). A host in 127/8 and the rest is only read as an IPv4 address when it is four numbers of
   one to three digits. IPv6 `::1` is the loopback, `fe80:` a link-local and a first group starting `fc` or `fd` a ULA.
   `detail.uris` lists the stored `uri` strings that are flagged, unchanged (not trimmed or lower-cased) and in stored order.
 - **noTwoStep** (plan 11): not `hasCode`, some domain is in `data.twoFactor`, and no `linkedPasskeyIds`
