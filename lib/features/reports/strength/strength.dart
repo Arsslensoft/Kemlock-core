@@ -8,6 +8,7 @@
 /// ```
 library;
 
+import 'js_lower_case.dart';
 import 'strength_data.dart';
 import 'strength_matching.dart';
 import 'strength_scoring.dart';
@@ -56,7 +57,7 @@ class StrengthResult {
 StrengthResult estimateStrength(String password, {List<String> userInputs = const [], required StrengthData data}) {
   final capped = _firstCodePoints(password, strengthMaxPasswordCodePoints);
   final inputs = [
-    for (final input in userInputs.take(strengthMaxUserInputs)) _firstCodePoints(input, strengthMaxUserInputCodePoints).toLowerCase(),
+    for (final input in userInputs.take(strengthMaxUserInputs)) jsLowerCase(_firstCodePoints(input, strengthMaxUserInputCodePoints)),
   ];
   final matches = StrengthMatcher(data, inputs).omnimatch(capped);
   final result = mostGuessableMatchSequence(capped, matches, data);

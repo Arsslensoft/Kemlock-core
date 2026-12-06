@@ -16,6 +16,7 @@ import 'package:crypto/crypto.dart' as hash;
 import '../../models/health_ignore.dart';
 import '../breaches/breach_list.dart';
 import 'report_types.dart';
+import 'strength/js_lower_case.dart';
 import 'strength/strength.dart';
 
 /// The findings of [input], with the dismissals of section 6 applied. [strength] is the estimator's data, loaded from
@@ -100,8 +101,8 @@ List<String> reportUserInputs(ReportLogin login) {
     if (text.isNotEmpty) inputs.add(text);
   }
 
-  add(login.name.toLowerCase());
-  final username = login.username.toLowerCase();
+  add(jsLowerCase(login.name));
+  final username = jsLowerCase(login.username);
   add(username);
   final at = username.indexOf('@');
   if (at > 0) add(username.substring(0, at));
@@ -155,7 +156,7 @@ List<String> _unsecuredUris(ReportLogin login) => [
 ];
 
 bool _isUnsecured(String uri) {
-  final text = uri.trim().toLowerCase();
+  final text = jsLowerCase(uri.trim());
   if (!text.startsWith('http://')) return false;
   var host = text.substring(7);
   final end = host.indexOf(RegExp(r'[/?#\\]'));

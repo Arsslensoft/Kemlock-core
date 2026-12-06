@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'js_lower_case.dart';
 import 'strength_data.dart';
 import 'strength_match.dart';
 import 'strength_scoring.dart';
@@ -79,7 +80,7 @@ class StrengthMatcher {
   List<StrengthMatch> dictionaryMatch(String password) {
     final matches = <StrengthMatch>[];
     final len = password.length;
-    final passwordLower = password.toLowerCase();
+    final passwordLower = jsLowerCase(password);
     for (final dictionary in _dictionaries) {
       for (var i = 0; i < len; i++) {
         // No word is longer than the dictionary's longest, so no slice past that needs a look.
@@ -197,7 +198,7 @@ class StrengthMatcher {
       for (final match in dictionaryMatch(subbedPassword)) {
         final token = jsSlice(password, match.i, match.j + 1);
         // Only a word that is not just the password's own lower-cased text.
-        if (token.toLowerCase() == match.matchedWord) continue;
+        if (jsLowerCase(token) == match.matchedWord) continue;
         final matchSub = <String, String>{};
         sub.forEach((subbedChr, chr) {
           if (token.contains(subbedChr)) matchSub[subbedChr] = chr;

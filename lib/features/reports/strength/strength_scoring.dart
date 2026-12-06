@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'js_lower_case.dart';
 import 'strength_data.dart';
 import 'strength_match.dart';
 
@@ -258,7 +259,7 @@ double dictionaryGuesses(StrengthMatch match) {
 /// else the number of ways to place the fewer of the capitals and the lower-case letters.
 double uppercaseVariations(StrengthMatch match) {
   final word = match.token;
-  if (_allLower(word) || word.toLowerCase() == word) return 1;
+  if (_allLower(word) || jsLowerCase(word) == word) return 1;
   if (_startUpper(word) || _endUpper(word) || _allUpper(word)) return 2;
   var upper = 0;
   var lower = 0;
@@ -278,7 +279,7 @@ double uppercaseVariations(StrengthMatch match) {
 double l33tVariations(StrengthMatch match) {
   if (!match.l33t) return 1;
   var variations = 1.0;
-  final lower = match.token.toLowerCase();
+  final lower = jsLowerCase(match.token);
   match.sub.forEach((subbed, unsubbed) {
     var s = 0;
     var u = 0;
