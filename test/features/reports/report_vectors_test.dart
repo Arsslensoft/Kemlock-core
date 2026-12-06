@@ -76,7 +76,9 @@ void main() {
           final result = jsonDecode(jsonEncode(report(parsed, strength: strength, phase: phase).toJson()));
           expect(_differences(result, expected, ''), isEmpty);
 
-          // The order the logins and dated items come in changes nothing, nor does the random key the grouping uses
+          // The order the logins and dated items come in changes nothing, nor does the random key the grouping uses, unless the file
+          // says its vectors are order sensitive (contract section 1): there the first entry of a repeated id is the one that counts
+          if (doc['orderSensitive'] == true) return;
           final shuffled = ReportInput.fromJson({
             ...input,
             'logins': (input['logins']! as List<Object?>).reversed.toList(),
