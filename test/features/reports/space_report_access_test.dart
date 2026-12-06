@@ -97,14 +97,26 @@ void main() {
     }
   });
 
-  test('a collection hides passwords from a person only when they have access and every grant they hold hides them', () {
+  test('a known collection hides passwords from a person with no grant of it, or when every grant they hold of it hides them', () {
     expect(hidesPasswordsFrom(state, erin.id, finance), isTrue);
     expect(hidesPasswordsFrom(state, carol.id, finance), isTrue, reason: 'an Admin with a hiding grant is hidden from too');
     expect(hidesPasswordsFrom(state, erin.id, everyone), isFalse);
     expect(hidesPasswordsFrom(state, bob.id, finance), isFalse);
     expect(hidesPasswordsFrom(state, dan.id, finance), isFalse);
-    expect(hidesPasswordsFrom(state, stranger.id, finance), isFalse, reason: 'no access, nothing to hide');
-    expect(hidesPasswordsFrom(state, alice.id, null), isFalse);
+    expect(hidesPasswordsFrom(state, carol.id, everyone), isTrue, reason: 'an Admin with no grant of it is hidden from: it fails closed');
+    expect(hidesPasswordsFrom(state, stranger.id, finance), isTrue, reason: 'no access at all');
+  });
+
+  test('a collection that is not in the space hides, whoever asks', () {
+    expect(hidesPasswordsFrom(state, alice.id, uuid(0xdd)), isTrue);
+  });
+
+  test('an unknown collection hides unless some collection the person holds lets them read passwords', () {
+    expect(hidesPasswordsFrom(state, alice.id, null), isFalse, reason: 'alice manages both collections');
+    expect(hidesPasswordsFrom(state, bob.id, null), isFalse, reason: 'bob edits one and manages the other');
+    expect(hidesPasswordsFrom(state, dan.id, null), isFalse, reason: 'dan views finance, passwords shown');
+    expect(hidesPasswordsFrom(state, carol.id, null), isTrue, reason: 'an Admin whose only grant hides passwords');
+    expect(hidesPasswordsFrom(state, stranger.id, null), isTrue, reason: 'no collection at all');
   });
 
   group('the scope of a report', () {
@@ -117,10 +129,23 @@ void main() {
       expect(scope.hiddenPasswordIds, isEmpty);
     });
 
-    test('an Admin covers every item, and the passwords their grants hide are hidden', () {
+    test('an Admin covers every item, and every password is hidden that their grants hide, that they hold no grant of, or whose collection is unknown', () {
       final scope = spaceReportScope(state: state, member: carol.id, itemCollections: collections, itemIds: ids);
       expect(scope.itemIds, {'i1', 'i2', 'i3'});
-      expect(scope.hiddenPasswordIds, {'i1'});
+      // i1: a grant that hides. i2: no grant of everyone. i3: no collection known, and the only collection carol holds hides
+      expect(scope.hiddenPasswordIds, {'i1', 'i2', 'i3'});
+    });
+
+    test('an Admin who holds a collection that shows passwords is not hidden from in an item whose collection is unknown', () {
+      final shown = (ChainBuilder(space)
+            ..create(alice)
+            ..invite(alice, carol, role: SpaceRole.admin, grants: {everyone: CollectionPermission.edit})
+            ..confirm(alice, carol)
+            ..seal(alice, [spaceKey, everyoneKey]))
+          .state;
+      final scope = spaceReportScope(state: shown, member: carol.id, itemCollections: const {'i1': 'unlisted'}, itemIds: const ['i1', 'i2']);
+      expect(scope.itemIds, {'i1', 'i2'});
+      expect(scope.hiddenPasswordIds, {'i1'}, reason: 'i1 is in a collection the chain doesn\'t have; i2\'s collection is unknown, and carol reads everyone');
     });
 
     test('a member with manage on one collection covers that collection\'s items only', () {

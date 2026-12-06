@@ -5,7 +5,8 @@
 /// The rights are read from the chain's state ([SpaceState]): the member's role, and `accessOf`, which puts together the member's
 /// grants of a collection, direct and by group. Items whose collection hides passwords from the person (`hide_passwords`, in every
 /// grant they hold of it) stay in the report with their password hidden: the engine skips the password checks and still checks the
-/// site.
+/// site. That rule fails closed, as the app's `HiddenPasswords.hides` does ([hidesPasswordsFrom]): no grant, or an item whose collection
+/// this device doesn't know yet, counts as hidden unless a collection the person holds lets them read passwords.
 ///
 /// Pure Dart, no Flutter.
 library;
@@ -33,10 +34,21 @@ bool canRunSpaceReport(SpaceState state, String member) {
   return state.collections.keys.any((collection) => canManageCollection(state, member, collection));
 }
 
-/// Whether [collection] hides its items' passwords from [member]: they have access to it, and every grant that gives it hides them.
+/// Whether the passwords of an item in [collection] are hidden from [member]. It fails closed, as the app's `HiddenPasswords.hides`
+/// does:
+///
+/// - for a known [collection]: hidden when the person has no access to it (no grant), or every grant they hold of it hides passwords;
+///   an Owner or Admin is no exception;
+/// - for a null [collection] (the device doesn't know the item's collection, say before the collections map has loaded): hidden when
+///   the person holds no collection at all, or every collection they hold hides passwords, and visible only when some collection
+///   they hold lets them read passwords.
 bool hidesPasswordsFrom(SpaceState state, String member, String? collection) {
-  if (collection == null) return false;
-  return state.accessOf(member, collection)?.hidePasswords ?? false;
+  if (collection != null) {
+    final access = state.accessOf(member, collection);
+    return access == null || access.hidePasswords;
+  }
+  final mine = state.collectionsOf(member);
+  return mine.isEmpty || mine.every((id) => state.accessOf(member, id)?.hidePasswords ?? true);
 }
 
 /// What a person's space report covers.
@@ -45,7 +57,8 @@ typedef SpaceReportScope = ({Set<String> itemIds, Set<String> hiddenPasswordIds}
 /// The items of [itemIds] that [member] manages, and among them those whose password the person's grants hide.
 ///
 /// [itemCollections] gives each entry's collection by the entry's own id (`spaceCollectionsOf`). An item that is not there is
-/// covered for an Owner or Admin and left out for anyone else. [itemIds] not managed are left out of both sets.
+/// covered for an Owner or Admin and left out for anyone else, and its password is hidden unless a collection the person holds lets
+/// them read passwords ([hidesPasswordsFrom]). [itemIds] not managed are left out of both sets.
 SpaceReportScope spaceReportScope({
   required SpaceState state,
   required String member,
