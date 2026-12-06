@@ -22,6 +22,28 @@ kinds (`exposed`, `compromisedSite`, `reused`, `weak`, `unsecured`, `noTwoStep`)
 runners read the `phase` of a vector file's header (`"phase": 1` or `"phase": 2`) and pass it, so the phase 1 vectors, which are never
 edited, still hold. Whatever `phase` a vector file declares, its `input` and `expected` are spelled as sections 2 and 3 say.
 
+Every vector file of `test/vectors/reports/phase1` and `phase2` has a header with a `format`, a `version`, a `phase` and a `check`, and
+its `cases`, each with a unique `name`. A runner reads the `format` first and runs only the files it knows:
+
+- **`kemlock-report-vectors`** files hold engine vectors: each case has an `input` (a `ReportInput`) and the `expected` result. A runner
+  also runs each case once more with `logins` and `expiring` reversed, since the order of either changes nothing. A file whose header
+  has `"orderSensitive": true` is the exception: its cases are run in the order written and never reversed. They exist for the rules
+  that depend on the order of `expiring`, namely that the first accepted entry of an id counts and that an ignored entry never takes
+  the id (§2). Absent or `false` means the file is reversed as before.
+- **`kemlock-report-link-vectors`** (`phase2/links.json`, `check` `links`): each case has a `host` and an `expected` object with
+  `publicHostname`, `changePasswordUrl` and `siteUrl`, each a string or null (§4, "Change-password links"). The host is passed as
+  written, with no trimming.
+- **`kemlock-report-builder-vectors`** (`phase2/dated_builder.json`, `check` `dated_builder`): each case has a `kind` and the
+  builder's input, and `expected` has what the client's builder must give (§2, `ReportDated`):
+  - `date`: `input.text` (a string or null), `expected.expiresAt` (an integer or null);
+  - `card`: `input.expMonth` and `input.expYear` (integers or null), `expected.expiresAt`;
+  - `identity`: `input.documents`, a list of `{type, expiresOn}` or null (`expiresOn` a string or null), `expected.type`
+    (`passport` or `identity`) and `expected.expiresAt`; both are null for an identity that reports no expiry.
+
+  A client runs each case through the function that does the work, so that every port reads the same dates the same way.
+
+A runner skips a file of a `format` it doesn't know, so a new format never breaks an older runner.
+
 Each client does three things itself:
 - builds `ReportInput` from its own vault model (§2);
 - does the network work (Pwned Passwords counts, list refresh, the email lookup);
