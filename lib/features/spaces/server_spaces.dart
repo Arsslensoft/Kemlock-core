@@ -79,6 +79,7 @@ import 'space_keys.dart';
 import 'space_manifest.dart';
 import 'space_move.dart';
 import 'space_replace.dart';
+import 'space_report_store.dart';
 import 'space_scope.dart';
 import 'space_seals.dart';
 import 'space_state.dart';
@@ -614,6 +615,9 @@ class KmSpaceSync {
 
       var rotated = <KeyRef>{};
       var keyring = old;
+      // The old and the new space key, when this run replaced the space key: the report settings are sealed again from one to the other
+      ({Uint8List oldKey, int oldVersion, Uint8List newKey, int newVersion})? resealReport;
+      var resealAgain = false;
       // The items the `keys` record this phone appended named held: the server keeps them, so they count as covered
       var named = <String>{};
       if (chain.keysNeedReplacing) {
@@ -679,6 +683,13 @@ class KmSpaceSync {
             },
           );
           fresh = keyring;
+          final newSpaceKey = made.newKeys[const KeyRef.space()];
+          final oldSpaceKey = old.spaceKey;
+          if (newSpaceKey != null && oldSpaceKey != null && chain.spaceKeyVersion > old.spaceKeyVersion) {
+            resealReport = (oldKey: oldSpaceKey, oldVersion: old.spaceKeyVersion, newKey: newSpaceKey, newVersion: chain.spaceKeyVersion);
+            // A space still waiting for keys answers 423: the run tries once more when it is done
+            resealAgain = await _resealReport(resealReport) is SpaceReportMetaKeysPending;
+          }
         } else {
           // Someone else replaced the keys first: the ones the chain now gives are theirs, and the server seals them to us
           keyring = await _openKeyring(chain, me.id);
@@ -745,6 +756,9 @@ class KmSpaceSync {
       if (wrote && mayWriteItems(chain, me.id)) {
         await _signManifest(work);
       }
+      if (resealAgain && resealReport != null) {
+        await _resealReport(resealReport);
+      }
       await _readBack(work, crypto, chain);
       await saveCache(work);
       return (
@@ -758,6 +772,25 @@ class KmSpaceSync {
     } finally {
       old.dispose();
       fresh?.dispose();
+    }
+  }
+
+  /// Seals the space's report settings (its critical sites) again under the new space key, which the report data is bound to, so a
+  /// key replacement doesn't leave the list unreadable (`resealSpaceReportMeta`). Best effort: a member who may not write them (only an
+  /// Owner or Admin may), a space with none, an unreadable blob or a server that can't be reached all leave the replacement as it is,
+  /// and the outcome is null then.
+  Future<SpaceReportMetaOutcome?> _resealReport(({Uint8List oldKey, int oldVersion, Uint8List newKey, int newVersion}) keys) async {
+    try {
+      return await resealSpaceReportMeta(
+        connection: connection,
+        space: space,
+        oldKey: keys.oldKey,
+        oldVersion: keys.oldVersion,
+        newKey: keys.newKey,
+        newVersion: keys.newVersion,
+      );
+    } on Exception {
+      return null;
     }
   }
 

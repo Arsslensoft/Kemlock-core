@@ -534,7 +534,8 @@ All the routes need a signed-in account (the usual `/kem` auth) and return `Cach
   Changes are audited by name only. When SMTP is off and lookup is on, the admin console shows a
   warning about open-registration servers.
 
-Phase 3 routes (spaces, admin report) are specified when phase 3 starts.
+The space routes of phase 3 (change-password requests and the sealed report data) are in section 13; the admin account report is
+the server's alone.
 
 ## 10. Names in the UI
 
@@ -580,3 +581,162 @@ missing finding is read as "not checked", not as "clean":
   only.
 - **The web vault** reads no PGP expiry from key material: it passes no `pgpKey` entry, and a PGP key's expiry is not reported there.
   The `expiresOn` of other keys is read as in §2.
+## 13. Spaces: the space report, critical sites, change-password requests (plan 20 and 21)
+
+Phase 3 for spaces. The server keeps two things for it and reads neither: a row per change-password request, and one sealed blob per
+space. The report itself runs on the client, over the items of the space, with the engine of sections 1 to 6.
+
+### 13.1 Who is a manager
+
+The server has no manager role. Here a *space manager* is, for the items of one collection:
+
+- a confirmed Owner or Admin of the space (any collection, and an item whose collection the client doesn't know); or
+- a confirmed member whose grants of that collection (direct and by group, combined) give `manage`.
+
+A Custom member, or a Member with `view`, `edit` or a `-hide-passwords` grant, is no manager of it. The space report covers the items
+of the collections the person manages. A person who manages none has no space report.
+
+**Hidden passwords.** An item whose password the person's grants hide is passed to the engine with its password hidden: `password:
+null`, `hiddenPassword: true`, no previous passwords (section 1). The password checks skip it and the site checks still apply. The
+rule fails closed, the same as the apps' `HiddenPasswords.hides`, and it can happen to a manager (an Owner or Admin is no exception).
+For an item whose collection is *known*:
+
+- hidden when the person has **no grant** of that collection (no access at all, or a collection that is not in the space), or when
+  **every** grant they hold of it hides passwords (grants of one collection combine, direct and by group: the passwords stay hidden
+  only when every grant hides them);
+- shown when some grant they hold of it does not hide them.
+
+For an item whose collection the device **does not know** (null: before the collection of each entry has loaded, or a gap in the
+scope state), hidden when the person holds no collection at all, or when every collection they hold hides passwords; shown only when
+some collection they hold lets them read passwords. So an Admin whose only grants are `view-hide-passwords` has every password hidden
+until the collections are known, and an Admin with no grant of a collection has its passwords hidden. An item whose collection is
+unknown is still covered by the report for an Owner or Admin (they manage every collection), but with the rule above.
+
+### 13.2 The routes
+
+All under `/kem/v1/spaces/{id}`, behind the usual sign-in with DPoP. Times are Unix seconds, binary values unpadded base64url. The
+server's own description is its `docs/security-reports.md`.
+
+| Route | Body and answer |
+|---|---|
+| `POST .../items/{item}/change-password-request` | no body; `201` or `200` with `{"itemId", "requestedAt", "requestedBy"}` |
+| `DELETE .../items/{item}/change-password-request` | no body; `204` whether or not a request stood |
+| `GET .../change-password-requests` | `{"requests": [{"itemId", "requestedAt", "requestedBy"}]}`, oldest first |
+| `GET .../report-meta` | `{"sealed", "keyVersion", "revision", "updatedAt"}`; none yet reads `{"revision": 0}` with the other three null |
+| `PUT .../report-meta` | `{"sealed", "keyVersion", "expectedRevision"}`, answer as the `GET` with the new revision |
+
+`PUT report-meta` is refused with `409 stale-revision` (`currentRevision`), `409 stale-key-version` (`currentKeyVersion`), `423
+space-keys-pending`, `403` (not an Owner or Admin) and `400` (not base64url, empty, over 64 KiB, an unknown field). Core's client is
+`KmSpaceReportsApi` (`lib/features/sync/kemlock/km_space_reports_api.dart`), whose `putReportMeta` gives the three refusals that are
+about the data as results.
+
+**Replicated spaces: the stores live at the home only.** The change-password requests and the sealed report data are kept at the
+space's home server. They are not copied to replicas, and they are not carried over by a promotion: after a promotion the new home
+starts with no requests and no report data (the critical sites are marked again, and open requests are asked again). A replica
+answers *every* route above, reads included, with `409` and the problem `urn:kemlock:problem:home-only`, which names the home
+(`"home": {"server", "address"}`) and carries its address in the `X-Kemlock-Home` header. Core throws it as `KmSpaceHomeOnly` (a
+`stale` `KmError` with the slug `home-only`, with `homeServer` and `homeAddress`). A client shows "This space's report data is kept
+on its home server" (with a way to open the space at `homeAddress`) in place of the list, the banner and the buttons, and does not
+treat it as an error of the space or retry on the replica.
+
+### 13.3 The space report
+
+`spaceReport(input, strength, criticalSites) -> SpaceReport`: run `report(input)` (section 1, phase 2) over the logins and dated items
+of the space the person manages, then group the findings by site. `input` is built as for the personal report, with the hidden
+passwords of 13.1 and the person's own `localIgnore`s; the dismissals of the items (`healthIgnore`, section 6) count as they do there.
+
+```json
+{
+  "score": 78,
+  "bySite": [
+    { "domain": "bank.example", "critical": true, "findings": [Finding], "itemIds": ["l1", "l9"] }
+  ],
+  "counts": { "reused": 2, "unsecured": 1 }
+}
+```
+
+- **`score`** and **`counts`** are the engine's `score` and `counts` over the whole input (null score for an input with no logins).
+- **The sites of an item:** a login's `domains` (section 2). Any other item, and a login with no domain, has none, and is put under
+  the domain `""` (the group of "no site"), which is never critical.
+- **Grouping:** for each finding, and for each item in its `itemIds`, for each site of the item: the finding is added to that site's
+  `findings` (once per site, whole, with all its `itemIds`) and the item to that site's `itemIds`. A `reused` finding of two logins on
+  two sites is in both groups, each listing its own login. A site with no finding is not listed (a critical site with none is
+  known from the critical-sites list).
+- **`findings`** of a group keep the engine's order (severity, kind, id). **`itemIds`** are unique and sorted ascending by code unit.
+- **`critical`** is whether the group's domain is in the space's critical sites (13.4).
+- **Order of `bySite`:** critical sites first; then the most serious severity of a group's findings (critical, high, medium, info);
+  then the number of findings, more first; then the group `""` after the sites it ties with; then by domain ascending by code unit.
+
+### 13.4 Critical sites: the sealed report data
+
+The list of critical sites is the plaintext of `report-meta`'s blob, sealed under the **space key** so the server never reads it. It
+is a `kem1` envelope (`docs/crypto.md`) the way a space's names are, under a child key of its own:
+
+```text
+report_key = HKDF-SHA256(space_key, salt = absent, info = "kemlock/v1/space-report", L = 32)
+aad        = "kemlock/v1/item" || space id (16) || u64be(key version) || lp("space-report") || 0x02 || space id (16)
+sealed     = nonce (12) || AES-256-GCM(report_key, nonce, JSON as UTF-8, aad) || tag (16)
+```
+
+- The item id is the space's id and the owner is the space (`0x02 || space id`). The `revision` of the envelope is the **space key
+  version** the blob is sealed under, which is the `keyVersion` of the `PUT`, and not the server's `revision` of the blob.
+- The sealed blob is at most 64 KiB. A client reads the blob, opens it with the key of the `keyVersion` the server names, and writes
+  it only with the space's current key. A key replacement moves the blob to the new key, or it is lost (below).
+- The plaintext is compact JSON, with the keys in this order:
+
+```json
+{"format":"kemlock-space-report-v1","criticalSites":["bank.example","mail.example"],"changedAt":1764892800000}
+```
+
+  - **`format`** is the version label, `kemlock-space-report-v1`. A blob with another label, or none, is not opened, and a client
+    never writes over it: a later version may mean something else by the same keys.
+  - **`criticalSites`**: registrable domains (eTLD+1, section 2's rule), trimmed, lower case, each once, sorted ascending by UTF-16
+    code unit. A reader puts a list written otherwise in this form; entries that are not strings are dropped.
+  - **`changedAt`**: epoch ms of the last change by a manager's client, 0 when never.
+  - Keys this version doesn't know are kept, whole, and written after these three, in their order of reading.
+- **Editing under optimistic concurrency.** Two managers may write at once, so a change is a function of the settings as they stand,
+  never a finished list. A client: reads (`GET`), opens, applies the change, seals, and `PUT`s with `expectedRevision` set to the
+  `revision` it read (0 when the space has none). On `409 stale-revision` it reads again, applies *the same change* to what it now
+  finds and tries again: 4 attempts in all, then gives up (the change is not made). A change that leaves the settings as they were is
+  not written. `409 stale-key-version` and `423 space-keys-pending` end the attempt: the client fetches the space's keys and tries
+  later. `403` is a member who may not write.
+- **Key replacement: sealing it again.** The blob is bound to a key version and a keyring holds only the current key, so a space key
+  replacement leaves it unreadable for everyone unless it is moved while both keys are in hand. The client that makes the new space
+  key (`KmSpaceSync.replaceKeys`), right after the server accepts the `keys` record, reads the blob (`GET`), opens it with the old key
+  (`oldVersion`), seals it under the new key (`newVersion`) and `PUT`s it with `expectedRevision` set to the `revision` it read:
+  `resealSpaceReportMeta`. A space with no blob, and a blob already under `newVersion`, are left alone. `409 stale-revision` reads
+  again (4 attempts; another manager may have done it); `409 stale-key-version` and `423 space-keys-pending` are plain results, and a
+  `423` is tried once more when the replacement run is done. It is best effort and never fails the replacement: a replacer who is not
+  an Owner or Admin gets `403`, and an unreadable blob or an unreachable server is ignored. Then the blob can be lost.
+- **Key replacement: starting over.** A reader that finds the blob under a key version *older* than the space's current one, for
+  which it holds no key, can never open it: `SpaceReportKeyMissing` with `canReset` (the reader passes its current key version). An
+  Owner or Admin may then offer "Reset critical sites": `resetSpaceReportMeta` `PUT`s an empty list (`criticalSites: []`, `changedAt`
+  now) sealed under the current key, with `expectedRevision` set to the revision it read. It writes only in that state: a blob that
+  still opens, one under the current or a newer version, and a space with none are left alone (`NotResettable`). A lost race reads
+  again and re-checks. The managers mark their critical sites again afterwards. An implementation never wipes a list it can open.
+- **Fixture:** `test/fixtures/reports/phase3/space-report-meta.json` holds known-answer cases (space key, derived report key, aad,
+  plaintext text, nonce and sealed bytes, as lower-case hex), made apart from core's code. Another implementation opens them and
+  seals the same plaintext with the same nonce to the same bytes. The fixture's own `description` says "section 12": it was written
+  before phase 2 took that number, and means this section, 13 (fixtures are never edited).
+
+### 13.5 Change-password requests
+
+A manager (13.1) asks the editors of one item to change its password; the server keeps `{itemId, requestedAt, requestedBy}` and
+nothing else, until it is cleared.
+
+- **Making one:** `POST` (13.2), for an item the person manages. A second `POST` keeps the first request. The server sends the
+  editors of the item's collection a content-free "sync now". A client reads `GET .../change-password-requests` after every sync of
+  a space it manages or edits, and shows a banner on the item of each request while it stands. The item id of a request is the
+  server's id of the item: the entry's own id when it is a UUID, else the id `serverItemUuid` gives it (the legacy-id UUID under the
+  space), compared in lower case.
+- **Clearing, by the edit:** when an edit of a login in the space changes its password (the new password is not the old one, a
+  missing and an empty password being the same; a new item changes nothing) and the item has a request, the editor's client sends
+  `DELETE` for it. A client that may not clear it (`403`) leaves it.
+- **Clearing, the fallback:** for a request on a login of the space that this client holds, when the login's `passwordChangedAt`
+  (client clock, epoch ms) is **greater than** `requestedAt * 1000` (`requestedAt` is the server's clock, in Unix seconds), the
+  client sends `DELETE` for it. The clocks are not otherwise compared, and the server does not compare them at all. This only
+  catches a `DELETE` a client missed, so a clock that is a little off leaves a request standing, or clears one early, at worst. A
+  login with no `passwordChangedAt` never clears a request.
+- Core: `requestsClearedByEdit`, `requestsClearedByDate`, `requestsByEntryId` (`lib/features/reports/change_password_requests.dart`)
+  and `KmSpaceReportsApi`.
+

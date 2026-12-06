@@ -90,6 +90,9 @@ class KmError implements Exception {
     this.spaceId,
     this.itemId,
     this.currentRevision,
+    this.currentKeyVersion,
+    this.homeServer,
+    this.homeAddress,
     this.slug,
     this.tagVersion,
     this.retryAfter,
@@ -118,6 +121,15 @@ class KmError implements Exception {
   /// (null when it holds none).
   final String? itemId;
   final int? currentRevision;
+
+  /// For a `stale-key-version` problem (a space's report data sealed under a key version that is not the current one):
+  /// the space key version the server holds (`currentKeyVersion`).
+  final int? currentKeyVersion;
+
+  /// For a `home-only` problem (a write, or a read of a home-only store, at a server that is not the space's home): the home's
+  /// server id (`home.server`) and the address to send it to (`home.address`, else the `X-Kemlock-Home` header).
+  final String? homeServer;
+  final String? homeAddress;
 
   /// The server's problem slug, the end of `urn:kemlock:problem:<slug>`, when the answer named one: it tells a
   /// stale revision (`stale-revision`) from the tag routes' `server-matching-off` and `stale-dedup-version`, which
@@ -1147,12 +1159,16 @@ KmError _failure(http.Response res, Map<String, Object?>? json) {
     return KmError(KmProblem.ssoRequired, status: status, message: message, spaceId: asOptionalString(json?['spaceId']));
   }
   if (status == 409) {
+    final home = json?['home'];
     return KmError(
       KmProblem.stale,
       status: status,
       message: message,
       itemId: asOptionalString(json?['itemId']),
       currentRevision: asInt(json?['currentRevision']),
+      currentKeyVersion: asInt(json?['currentKeyVersion']),
+      homeServer: home is Map<String, Object?> ? asOptionalString(home['server']) : null,
+      homeAddress: (home is Map<String, Object?> ? asOptionalString(home['address']) : null) ?? res.headers['x-kemlock-home'],
       head: json?['head'],
       slug: slug,
       tagVersion: asInt(json?['currentTagVersion']),

@@ -27,6 +27,9 @@ abstract final class KeyLabel {
   /// Seals the names of a space, its collections and its groups, from the space key.
   static const spaceName = 'kemlock/v1/space-name';
 
+  /// Seals the report settings of a space (its critical sites), from the space key.
+  static const spaceReport = 'kemlock/v1/space-report';
+
   /// Seals the account's exchange and signing private keys.
   static const privateKeys = 'kemlock/v1/private-keys';
 
