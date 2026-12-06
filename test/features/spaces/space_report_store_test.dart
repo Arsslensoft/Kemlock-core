@@ -93,10 +93,7 @@ KmConnection _connection(_FakeServer server) => KmConnection(
 );
 
 Future<void> _storeMeta(_FakeServer server, SpaceReportMeta meta, {int version = 1}) async {
-  server.store(
-    await sealSpaceReportMeta(spaceKey: version == 1 ? _key1 : _key2, space: _space, keyVersion: version, meta: meta),
-    version,
-  );
+  server.store(await sealSpaceReportMeta(spaceKey: version == 1 ? _key1 : _key2, space: _space, keyVersion: version, meta: meta), version);
 }
 
 Future<SpaceReportMeta> _stored(_FakeServer server) =>

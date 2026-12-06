@@ -58,12 +58,15 @@ void main() {
   group('change-password requests', () {
     test('the list is read from the space route, with a token and a proof, in the order the server gave', () async {
       final seen = <http.Request>[];
-      final api = _api((_) async => _json({
-        'requests': [
-          {'itemId': _item, 'requestedAt': 1800000000, 'requestedBy': _member},
-          {'itemId': 'b', 'requestedAt': 1800000100, 'requestedBy': _member},
-        ],
-      }), seen);
+      final api = _api(
+        (_) async => _json({
+          'requests': [
+            {'itemId': _item, 'requestedAt': 1800000000, 'requestedBy': _member},
+            {'itemId': 'b', 'requestedAt': 1800000100, 'requestedBy': _member},
+          ],
+        }),
+        seen,
+      );
 
       final requests = await api.changePasswordRequests(_server, 'tok', _space);
 

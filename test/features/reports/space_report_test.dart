@@ -19,16 +19,17 @@ const _p1 = 'Zx9#hQ4!mW2\$kP7&';
 const _p2 = 'Tg5@nR8*vL3#cJ6!';
 const _p3 = 'Qm7!dB2\$xK9&wF4#';
 
-ReportLogin _login(String id, {String? password = _p1, List<String> sites = const [], bool hidden = false, bool http = false}) => ReportLogin(
-  id: id,
-  name: id,
-  password: hidden ? null : password,
-  hiddenPassword: hidden,
-  uris: [for (final site in sites) ReportUri('${http ? 'http' : 'https'}://$site/')],
-  domains: sites,
-  passwordChangedAt: _now - _day,
-  addedAt: _now - 2 * _day,
-);
+ReportLogin _login(String id, {String? password = _p1, List<String> sites = const [], bool hidden = false, bool http = false}) =>
+    ReportLogin(
+      id: id,
+      name: id,
+      password: hidden ? null : password,
+      hiddenPassword: hidden,
+      uris: [for (final site in sites) ReportUri('${http ? 'http' : 'https'}://$site/')],
+      domains: sites,
+      passwordChangedAt: _now - _day,
+      addedAt: _now - 2 * _day,
+    );
 
 void main() {
   final strength = StrengthData.fromJson(jsonDecode(File('data/reports/strength_data.json').readAsStringSync()) as Map<String, Object?>);
@@ -120,7 +121,10 @@ void main() {
   });
 
   test('a space with no logins and nothing to report has no score and no sites', () {
-    final result = spaceReport(input: const ReportInput(now: _now), strength: strength);
+    final result = spaceReport(
+      input: const ReportInput(now: _now),
+      strength: strength,
+    );
     expect(result.score, isNull);
     expect(result.bySite, isEmpty);
     expect(result.counts, isEmpty);

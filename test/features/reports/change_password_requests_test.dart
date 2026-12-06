@@ -22,7 +22,12 @@ void main() {
   group('an edit', () {
     test('that changes the password clears the request on its item, and only that one', () {
       final requests = [_request(_a), _request(_b)];
-      final cleared = requestsClearedByEdit(requests: requests, before: _login(_a), after: _login(_a, password: 'new'), space: _space);
+      final cleared = requestsClearedByEdit(
+        requests: requests,
+        before: _login(_a),
+        after: _login(_a, password: 'new'),
+        space: _space,
+      );
       expect(cleared, [_request(_a)]);
     });
 
@@ -44,8 +49,24 @@ void main() {
     });
 
     test('of an item with no request clears nothing', () {
-      expect(requestsClearedByEdit(requests: [_request(_b)], before: _login(_a), after: _login(_a, password: 'new'), space: _space), isEmpty);
-      expect(requestsClearedByEdit(requests: const [], before: _login(_a), after: _login(_a, password: 'new'), space: _space), isEmpty);
+      expect(
+        requestsClearedByEdit(
+          requests: [_request(_b)],
+          before: _login(_a),
+          after: _login(_a, password: 'new'),
+          space: _space,
+        ),
+        isEmpty,
+      );
+      expect(
+        requestsClearedByEdit(
+          requests: const [],
+          before: _login(_a),
+          after: _login(_a, password: 'new'),
+          space: _space,
+        ),
+        isEmpty,
+      );
     });
 
     test('finds the request of an entry whose id is not a UUID by the server id it goes by', () {

@@ -42,7 +42,10 @@ void main() {
   });
 
   test('a blob of another format is refused, and so is one with no label', () {
-    expect(() => SpaceReportMeta.fromJson({'format': 'kemlock-space-report-v2', 'criticalSites': <String>[]}), throwsA(isA<MalformedException>()));
+    expect(
+      () => SpaceReportMeta.fromJson({'format': 'kemlock-space-report-v2', 'criticalSites': <String>[]}),
+      throwsA(isA<MalformedException>()),
+    );
     expect(() => SpaceReportMeta.fromJson({'criticalSites': <String>[]}), throwsA(isA<MalformedException>()));
   });
 

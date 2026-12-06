@@ -5,7 +5,6 @@ library;
 // collection's items; and which of those items the person's grants hide the password of.
 import 'package:kemlock_core/features/reports/space_report_access.dart';
 import 'package:kemlock_core/features/spaces/space_state.dart';
-import 'package:kemlock_core/features/spaces/space_types.dart';
 import 'package:test/test.dart';
 
 import '../spaces/chain_kit.dart';
