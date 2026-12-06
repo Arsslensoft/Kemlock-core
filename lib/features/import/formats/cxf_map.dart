@@ -141,6 +141,7 @@ class _Mapper {
     final cardSources = <CxfCreditCard>[];
     final sshSources = <CxfSshKey>[];
     final customLines = <String>[];
+    String? keyExpiry;
     final names = <CxfPersonName>[];
     final addresses = <CxfAddress>[];
     final documents = <CxfFielded>[];
@@ -171,10 +172,16 @@ class _Mapper {
             noteTexts.add(keyComment.trim());
           }
         case CxfCustomFields(:final fields):
-          customLines.addAll([
-            for (final field in fields)
-              if (field.value.trim().isNotEmpty) _line(field.label, field),
-          ]);
+          // The date the writer puts beside an SSH key is the key's expiry, and no note line
+          final holdsKey = item.credentials.any((other) => other is CxfSshKey);
+          for (final field in fields) {
+            if (field.value.trim().isEmpty) continue;
+            if (holdsKey && keyExpiry == null && field.fieldType == 'date' && field.label?.trim() == cxfKeyExpiryLabel) {
+              keyExpiry = _date(field.value.trim());
+              if (keyExpiry != null) continue;
+            }
+            customLines.add(_line(field.label, field));
+          }
         case CxfPersonName():
           names.add(credential);
         case CxfAddress():
@@ -302,7 +309,15 @@ class _Mapper {
 
     final madeKeys = <VaultKey>[];
     for (final source in sshSources) {
-      final made = await readCxfSshKey(source, id: _placed(unit), name: name, addedAt: addedAt, tags: tags, pinned: item.favorite);
+      final made = await readCxfSshKey(
+        source,
+        id: _placed(unit),
+        name: name,
+        addedAt: addedAt,
+        tags: tags,
+        pinned: item.favorite,
+        expiresOn: keyExpiry,
+      );
       if (made.key == null) {
         skips.add(ImportSkip(skipTitle, made.skip!));
       } else {
