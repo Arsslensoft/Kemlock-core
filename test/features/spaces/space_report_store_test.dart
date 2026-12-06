@@ -2,7 +2,8 @@
 library;
 
 // Reading and editing a space's sealed report settings through a fake of the server's report-meta route: the revision a write
-// names, the retry on a stale revision that applies the change again, and the refusals that are results.
+// names, the retry on a stale revision that applies the change again, the refusals that are results, and sealing the blob again (or
+// starting it over) when the space key was replaced.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -91,6 +92,9 @@ KmConnection _connection(_FakeServer server) => KmConnection(
   ),
   save: (_) async {},
 );
+
+/// The keyring after a replacement: the current key only.
+Uint8List? _onlyNew(int version) => version == 2 ? _key2 : null;
 
 Future<void> _storeMeta(_FakeServer server, SpaceReportMeta meta, {int version = 1}) async {
   server.store(await sealSpaceReportMeta(spaceKey: version == 1 ? _key1 : _key2, space: _space, keyVersion: version, meta: meta), version);
@@ -365,6 +369,206 @@ void main() {
       );
       expect(error, isA<KmError>().having((e) => e.status, 'status', 403));
       expect(server.puts, 0);
+    });
+  });
+
+  group('a key replacement', () {
+    final meta = SpaceReportMeta(criticalSites: ['a.example', 'b.example'], changedAt: 4, extra: const {'later': 1});
+
+    Future<SpaceReportMetaOutcome> reseal(_FakeServer server, {int attempts = 4}) => resealSpaceReportMeta(
+      connection: _connection(server),
+      space: _space,
+      oldKey: _key1,
+      oldVersion: 1,
+      newKey: _key2,
+      newVersion: 2,
+      attempts: attempts,
+    );
+
+    test('seals the blob again, opened with the old key and written under the new one, naming the revision it read', () async {
+      final server = _FakeServer()..currentKeyVersion = 2;
+      await _storeMeta(server, meta);
+      final outcome = await reseal(server);
+      expect(outcome, isA<SpaceReportMetaWritten>().having((o) => o.revision, 'revision', 2));
+      expect(server.keyVersion, 2);
+      expect(await _stored(server), meta, reason: 'the same list, and the keys it does not know');
+    });
+
+    test('leaves a space that has no settings alone', () async {
+      final server = _FakeServer()..currentKeyVersion = 2;
+      expect(await reseal(server), isA<SpaceReportMetaUnchanged>());
+      expect(server.puts, 0);
+    });
+
+    test('leaves settings that are under the new key already', () async {
+      final server = _FakeServer()..currentKeyVersion = 2;
+      await _storeMeta(server, meta, version: 2);
+      expect(await reseal(server), isA<SpaceReportMetaUnchanged>().having((o) => o.meta, 'meta', meta));
+      expect(server.puts, 0);
+    });
+
+    test('that another manager sealed again first is read again, and found done', () async {
+      final server = _FakeServer()..currentKeyVersion = 2;
+      await _storeMeta(server, meta);
+      server.beforePut = (put) async {
+        if (put == 1) await _storeMeta(server, meta, version: 2);
+      };
+      expect(await reseal(server), isA<SpaceReportMetaUnchanged>());
+      expect(server.puts, 1);
+    });
+
+    test('is Contended after as many lost races as attempts', () async {
+      final server = _FakeServer()..currentKeyVersion = 2;
+      await _storeMeta(server, meta);
+      server.beforePut = (put) => _storeMeta(server, meta);
+      expect(await reseal(server, attempts: 2), isA<SpaceReportMetaContended>());
+      expect(server.puts, 2);
+    });
+
+    test('a moved key version and a space waiting for keys are results', () async {
+      final moved = _FakeServer()..currentKeyVersion = 3;
+      await _storeMeta(moved, meta);
+      expect(await reseal(moved), isA<SpaceReportMetaKeysMoved>().having((o) => o.currentKeyVersion, 'currentKeyVersion', 3));
+
+      final pending = _FakeServer()
+        ..currentKeyVersion = 2
+        ..pending = true;
+      await _storeMeta(pending, meta);
+      expect(await reseal(pending), isA<SpaceReportMetaKeysPending>());
+    });
+
+    test('a blob under neither key throws SpaceReportKeyMissing, and one that does not open throws, and neither is written over', () async {
+      final other = _FakeServer()
+        ..currentKeyVersion = 2
+        ..store(Uint8List(60), 7);
+      expect(await _error(() => reseal(other)), isA<SpaceReportKeyMissing>().having((e) => e.keyVersion, 'keyVersion', 7));
+
+      final corrupt = _FakeServer()
+        ..currentKeyVersion = 2
+        ..store(Uint8List(60), 1);
+      expect(await _error(() => reseal(corrupt)), isA<CorruptedException>());
+      expect(other.puts + corrupt.puts, 0);
+    });
+
+    test('a member who may not write gets the server\'s 403', () async {
+      final connection = KmConnection(
+        api: KmApi(
+          MockClient(
+            (request) async => request.method == 'GET'
+                ? _json({'sealed': b64urlEncode(await sealSpaceReportMeta(spaceKey: _key1, space: _space, keyVersion: 1, meta: meta)), 'keyVersion': 1, 'revision': 1})
+                : _problem(403, 'forbidden'),
+          ),
+        ),
+        server: _server,
+        session: KmSession(
+          userId: 'u',
+          deviceId: 'd',
+          tokens: const KmTokens(access: 'a', refresh: 'r', accessExpiresAt: 1 << 50, refreshExpiresAt: 1 << 50),
+        ),
+        save: (_) async {},
+      );
+      final error = await _error(
+        () => resealSpaceReportMeta(connection: connection, space: _space, oldKey: _key1, oldVersion: 1, newKey: _key2, newVersion: 2),
+      );
+      expect(error, isA<KmError>().having((e) => e.status, 'status', 403));
+    });
+  });
+
+  group('a list that is lost', () {
+    // The device holds the key of version 2 only; the blob is under version 1
+    Future<SpaceReportMetaOutcome> reset(_FakeServer server, {SpaceKeyAt spaceKeyAt = _onlyNew, int keyVersion = 2}) => resetSpaceReportMeta(
+      connection: _connection(server),
+      space: _space,
+      key: _key2,
+      keyVersion: keyVersion,
+      spaceKeyAt: spaceKeyAt,
+      now: 99,
+    );
+
+    test('is reported as one that can be reset, when the blob is under an older key than the current one', () async {
+      final server = _FakeServer();
+      await _storeMeta(server, SpaceReportMeta(criticalSites: ['a.example']));
+      final read = readSpaceReportMeta(connection: _connection(server), space: _space, spaceKeyAt: _onlyNew, currentKeyVersion: 2);
+      expect(await _error(() => read), isA<SpaceReportKeyMissing>().having((e) => e.canReset, 'canReset', isTrue));
+    });
+
+    test('can not be reset when the reader does not know the current version, or the blob is not older', () async {
+      final server = _FakeServer();
+      await _storeMeta(server, SpaceReportMeta(criticalSites: ['a.example']));
+      final unknown = await _error(() => readSpaceReportMeta(connection: _connection(server), space: _space, spaceKeyAt: _onlyNew));
+      expect(unknown, isA<SpaceReportKeyMissing>().having((e) => e.canReset, 'canReset', isFalse));
+      final newer = await _error(
+        () => readSpaceReportMeta(connection: _connection(server), space: _space, spaceKeyAt: _onlyNew, currentKeyVersion: 1),
+      );
+      expect(newer, isA<SpaceReportKeyMissing>().having((e) => e.canReset, 'canReset', isFalse));
+    });
+
+    test('an edit that finds it says so too', () async {
+      final server = _FakeServer()..currentKeyVersion = 2;
+      await _storeMeta(server, SpaceReportMeta(criticalSites: ['a.example']));
+      final error = await _error(
+        () => editSpaceReportMeta(
+          connection: _connection(server),
+          space: _space,
+          keyVersion: 2,
+          spaceKeyAt: _onlyNew,
+          change: (meta) => meta.withSite('b.example', now: 1),
+        ),
+      );
+      expect(error, isA<SpaceReportKeyMissing>().having((e) => e.canReset, 'canReset', isTrue));
+      expect(server.puts, 0);
+    });
+
+    test('is replaced by an empty list under the current key, naming the revision it read', () async {
+      final server = _FakeServer()..currentKeyVersion = 2;
+      await _storeMeta(server, SpaceReportMeta(criticalSites: ['a.example']));
+      final outcome = await reset(server);
+      expect(outcome, isA<SpaceReportMetaWritten>().having((o) => o.revision, 'revision', 2));
+      expect(server.keyVersion, 2);
+      final stored = await _stored(server);
+      expect(stored.criticalSites, isEmpty);
+      expect(stored.changedAt, 99);
+    });
+
+    test('is never wiped when it can still be opened, is under the current key, is newer, or does not exist', () async {
+      final readable = _FakeServer()..currentKeyVersion = 2;
+      await _storeMeta(readable, SpaceReportMeta(criticalSites: ['a.example']));
+      expect(await reset(readable, spaceKeyAt: _keys), isA<SpaceReportMetaNotResettable>());
+
+      final current = _FakeServer()..currentKeyVersion = 2;
+      await _storeMeta(current, SpaceReportMeta(criticalSites: ['a.example']), version: 2);
+      expect(await reset(current), isA<SpaceReportMetaNotResettable>());
+
+      final newer = _FakeServer()
+        ..currentKeyVersion = 3
+        ..store(Uint8List(60), 3);
+      expect(await reset(newer), isA<SpaceReportMetaNotResettable>());
+
+      expect(await reset(_FakeServer()), isA<SpaceReportMetaNotResettable>());
+      expect(readable.puts + current.puts + newer.puts, 0);
+      expect((await _stored(readable)).criticalSites, ['a.example']);
+    });
+
+    test('reads again after a lost race and stops if the list was sealed again meanwhile', () async {
+      final server = _FakeServer()..currentKeyVersion = 2;
+      await _storeMeta(server, SpaceReportMeta(criticalSites: ['a.example']));
+      server.beforePut = (put) async {
+        if (put == 1) await _storeMeta(server, SpaceReportMeta(criticalSites: ['kept.example']), version: 2);
+      };
+      expect(await reset(server), isA<SpaceReportMetaNotResettable>());
+      expect((await _stored(server)).criticalSites, ['kept.example']);
+    });
+
+    test('a moved key version and a space waiting for keys are results', () async {
+      final moved = _FakeServer()..currentKeyVersion = 3;
+      await _storeMeta(moved, SpaceReportMeta(criticalSites: ['a.example']));
+      expect(await reset(moved), isA<SpaceReportMetaKeysMoved>().having((o) => o.currentKeyVersion, 'currentKeyVersion', 3));
+
+      final pending = _FakeServer()
+        ..currentKeyVersion = 2
+        ..pending = true;
+      await _storeMeta(pending, SpaceReportMeta(criticalSites: ['a.example']));
+      expect(await reset(pending), isA<SpaceReportMetaKeysPending>());
     });
   });
 }
