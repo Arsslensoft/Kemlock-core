@@ -90,6 +90,7 @@ class KmError implements Exception {
     this.spaceId,
     this.itemId,
     this.currentRevision,
+    this.currentKeyVersion,
     this.slug,
     this.tagVersion,
     this.retryAfter,
@@ -118,6 +119,10 @@ class KmError implements Exception {
   /// (null when it holds none).
   final String? itemId;
   final int? currentRevision;
+
+  /// For a `stale-key-version` problem (a space's report data sealed under a key version that is not the current one):
+  /// the space key version the server holds (`currentKeyVersion`).
+  final int? currentKeyVersion;
 
   /// The server's problem slug, the end of `urn:kemlock:problem:<slug>`, when the answer named one: it tells a
   /// stale revision (`stale-revision`) from the tag routes' `server-matching-off` and `stale-dedup-version`, which
@@ -1153,6 +1158,7 @@ KmError _failure(http.Response res, Map<String, Object?>? json) {
       message: message,
       itemId: asOptionalString(json?['itemId']),
       currentRevision: asInt(json?['currentRevision']),
+      currentKeyVersion: asInt(json?['currentKeyVersion']),
       head: json?['head'],
       slug: slug,
       tagVersion: asInt(json?['currentTagVersion']),
