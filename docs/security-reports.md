@@ -246,8 +246,8 @@ and `historyReused`.
   null). An imported login without `passwordChangedAt`, and a login with no date, is never old.
   `days = floor((now - date) / 86400000)` (a floor, so a date after `now` gives a negative number), and the login is old when
   `days >= oldPasswordDays`. An `oldPasswordDays` of 0 or less turns the check off. The detail is `{"days": days}`.
-  The default of the synced setting is 365 (1 year). The choices a client offers are 3 months, 6 months, 1 year (the default), 2 years
-  and off (a value of 0). The setting stores a number of days, and any whole number of days from the synced setting is still honoured:
+  The default of the synced setting is 365 (1 year). The choices a client offers are 3 months (90), 6 months (180), 1 year (365, the
+  default), 2 years (730) and off (0). The setting stores a number of days, and any whole number of days from the synced setting is still honoured:
   a value that matches none of the choices (one another version or client wrote) is used as it is, and a client shows it as it is and
   keeps it until the person picks a choice.
 - **expired** and **expiring** (plan 14): for each `ReportDated` the engine accepts (§2), with `remaining = expiresAt - now`:
