@@ -557,6 +557,10 @@ Dates of expiry live where the item already keeps them, and one field is new:
   This is an additive change of the item body, with no new version number: a body without it reads and writes as before, and a build
   that predates the field keeps the member in `extra` (the web vault's merge, Amethystora's `base`) and writes it back as found. A
   member that is not a string is kept in `extra`, untouched.
+- **Certificates:** a certificate's `expiresOn` is the day of its own end date (`not_after`), in UTC, when the certificate carries one.
+  A client that reads the certificate (Amethystora) writes `expiresOn` itself from it. The other clients
+  show it read-only on such an item, and never let the person type another date there, so the two can't disagree. Only a certificate
+  with no readable end date takes a typed date, like any other key.
 - **Credential Exchange:** a key's `expiresOn` is written as a `custom-fields` credential beside the `ssh-key`, holding one
   `date` field labelled `Expires on`, and read back into `expiresOn` from an item that holds an SSH key. Kemlock Server sync and
   WebDAV carry whole bodies, so the field travels with the key.
