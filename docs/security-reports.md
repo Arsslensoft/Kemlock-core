@@ -17,6 +17,11 @@ Every implementation computes the report as a pure function:
 
 It does no I/O and reads no clock: `input.now` is the time.
 
+The function also takes a `phase`, 1 or 2 (default 2, and a client never passes it). With `phase` 1 it computes only the six phase 1
+kinds (`exposed`, `compromisedSite`, `reused`, `weak`, `unsecured`, `noTwoStep`) and leaves `score` null, as phase 1 did. The vector
+runners read the `phase` of a vector file's header (`"phase": 1` or `"phase": 2`) and pass it, so the phase 1 vectors, which are never
+edited, still hold. Whatever `phase` a vector file declares, its `input` and `expected` are spelled as sections 2 and 3 say.
+
 Each client does three things itself:
 - builds `ReportInput` from its own vault model (§2);
 - does the network work (Pwned Passwords counts, list refresh, the email lookup);
@@ -90,11 +95,38 @@ Field rules:
 - **`localIgnore`**: optional, absent means `{}`. This device's own dismissals of a read-only shared item (§6), in the shape of
   `healthIgnore`. The client passes them as they are and never merges them into `healthIgnore`.
 
-`ReportDated` covers plan 14 and is computed in phase 2. Phase 1 passes `[]`:
+`ReportDated` covers plan 14: an item with an expiry (a card, an identity document, a key). Phase 1 passes `[]`:
 
 ```json
-{ "id": "c1", "type": "card|identity|passport|pgpKey|sshKey", "expiresAt": 1767225599999, "pinned": false, "healthIgnore": {} }
+{ "id": "c1", "type": "card|identity|passport|pgpKey|sshKey", "expiresAt": 1767225599999, "pinned": false,
+  "healthIgnore": {}, "localIgnore": {} }
 ```
+
+- **`expiresAt`** is the epoch ms of the last instant at which the item is still valid, inclusive: the end of a day or month, as
+  below, written as `23:59:59.999` UTC. An item with no expiry is not passed. The engine ignores a `ReportDated` whose `type` is not one
+  of the five above, whose `expiresAt` is below 1 or above 253402300799999 (9999-12-31T23:59:59.999Z), or whose `id` an earlier
+  entry already used: it makes no finding and does not count in the score.
+- **`localIgnore`**: as on a login (optional, absent means `{}`).
+- **`pinned`** and **`healthIgnore`** are copied from the item.
+
+How a client works `expiresAt` out (core's `reportInputFromVault` does exactly this, and the other clients must agree). A *UTC date*
+`yyyy-mm-dd` is read strictly: four digits, two, two, and a real calendar day; anything else is no expiry. A date's `expiresAt` is the
+last millisecond of that UTC day. No other time zone is used anywhere.
+
+- **Cards** (`type` `card`). `expYear` is four digits, or one or two digits for 2000 + the number (0 to 99, as `cardYear` reads it);
+  any other year (or none) means no expiry. `expMonth` is 1 to 12, or absent, which means December; any other month means no expiry.
+  `expiresAt` is the last millisecond of that month, UTC. A card is valid through the end of its `expMonth`.
+- **Identity documents.** Each document of an identity with a valid `expiresOn` date is a candidate, and an identity makes at most one
+  `ReportDated`, with the identity's id. A document is *superseded*, and dropped, when another document of the same stored `type`
+  (the raw string) has a later `expiresOn`. (Two documents that expire the same day are neither superseded.) Of those left, the one
+  whose alert window opens first is used: the smallest `expiresAt - lead * 86400000`, where `lead` is that document's lead time (§4), and
+  of equals the earlier in the identity's list of documents. Its `type` is `passport` when the document's stored `type` is `passport`,
+  else `identity`.
+- **PGP keys** (`type` `pgpKey`, a `VaultKey` of kind `pgp`). The primary key's expiry as the key material gives it (the creation
+  time plus the key lifetime of its latest self-signature, to the second): `expiresAt` is that instant in ms. It is read from the
+  transferable public key when there is one, else from the secret key. A key that never expires, whose primary key is revoked,
+  or that can't be read has no expiry.
+- **Other keys** (`type` `sshKey`: every key that is not a PGP key). The key's `expiresOn` (§11), a UTC date.
 
 `BreachRow` is core's trimmed row, `[name, title, domain, breachDate, addedDate, pwnCount, passwords]`.
 `breachDate` and `addedDate` are `YYYY-MM-DD`, and `passwords` is 1 or 0.
@@ -123,7 +155,8 @@ Field rules:
   left out.
 - Dismissed findings are not in `findings`. `dismissed` holds their ids, sorted by code unit. The result's JSON spells it as
   a fourth key beside `findings`, `counts` and `score`: `"dismissed": ["weak:l2"]`.
-- **`score`** is null in phase 1. Plan 18 adds it in phase 2.
+- **`score`** is an integer 0 to 100 (§4, "The score"), or null when there is no score yet: always in phase 1, and in phase 2 for an input
+  with no logins.
 
 | kind | severity | plan | one finding per | context | detail |
 |---|---|---|---|---|---|
@@ -134,14 +167,15 @@ Field rules:
 | `unsecured` | high | 10 | login | `""` | `{"uris": ["http://…"]}` |
 | `noTwoStep` | medium | 11 | login | `""` | `{"domain": "…", "documentation": "https://…" or null}` |
 | `old` | medium | 4 | login | `""` | `{"days": n}` |
-| `expired` | medium | 14 | item | `""` | `{"type": "…"}` |
+| `expired` | medium | 14 | item | the expiry date, `YYYY-MM-DD` (UTC) | `{"type": "…"}` |
 | `historyReused` | info | 5 | login | `""` | `{"with": [ids]}` |
 | `passkeyAvailable` | info | 12 | login | `""` | `{"domain": "…"}` |
-| `expiring` | info | 14 | item | `""` | `{"type": "…", "days": n}` |
-| `missingFields` | info | 6 | login | `""` | `{"password": bool, "website": bool}` |
+| `expiring` | info | 14 | item | the expiry date, `YYYY-MM-DD` (UTC) | `{"type": "…", "days": n}` |
+| `missingFields` | info | 6 | login | `""` | `{"password": bool, "website": bool}` (true: that part is missing) |
 
 Phase 1 computes `exposed`, `compromisedSite`, `reused`, `weak`, `unsecured` and `noTwoStep`.
-Phase 2 adds `old`, `expired`, `expiring`, `historyReused`, `passkeyAvailable`, `missingFields` and the score.
+Phase 2 adds `old`, `expired`, `expiring`, `historyReused`, `passkeyAvailable`, `missingFields` and the score. An `expired` or
+`expiring` finding has a `context`, so its `id` is `expired:c1@2026-12-31`. The `itemIds` of those two kinds name a card, identity or key.
 
 ## 4. The checks
 
@@ -185,10 +219,97 @@ and `historyReused`.
     counts as no date, so every matching breach counts.
   - When `passwordChangedAt` is null and `imported` is true, every matching breach counts.
   - The finding names all matching breaches, sorted by name. The newest `breachDate` is the context.
-- **old** (plan 4, phase 2): the date is `passwordChangedAt`, or `addedAt` when that is null and
-  `imported` is false. An imported login without `passwordChangedAt` is never old.
-  `days = floor((now - date) / 86400000)`, and the login is old when `days >= oldPasswordDays`.
-  An `oldPasswordDays` of 0 turns the check off.
+- **old** (plan 4): the date is `passwordChangedAt`, or `addedAt` when that is null and `imported` is false (and `addedAt` is not
+  null). An imported login without `passwordChangedAt`, and a login with no date, is never old.
+  `days = floor((now - date) / 86400000)` (a floor, so a date after `now` gives a negative number), and the login is old when
+  `days >= oldPasswordDays`. An `oldPasswordDays` of 0 or less turns the check off. The detail is `{"days": days}`.
+  The default of the synced setting is 365 (1 year; the choices are 6 months, 1 year, 2 years and off).
+- **expired** and **expiring** (plan 14): for each `ReportDated` the engine accepts (§2), with `remaining = expiresAt - now`:
+  - `expired` when `remaining < 0`, and nothing more: the item is expired from the first millisecond after `expiresAt`.
+  - Otherwise, `days = floor(remaining / 86400000)`, and the item is `expiring` when `days <= lead`, where `lead` is in whole days:
+
+    | `type` | `lead` | stands for |
+    |---|---|---|
+    | `card` | 61 | 2 months |
+    | `identity` | 183 | 6 months |
+    | `passport` | 274 | 9 months |
+    | `pgpKey` | 60 | 60 days |
+    | `sshKey` | 60 | 60 days |
+
+  - A date-only expiry is the last millisecond of its day, so `days` is the number of whole days from the day of `now` to the expiry
+    day: `0` throughout the expiry day itself, `1` on the day before. A card that expires in December 2026
+    (`expiresAt` 2026-12-31T23:59:59.999Z) is not expiring at 2026-10-30T23:59:59.999Z (`days` 62) and is from 2026-10-31T00:00:00Z
+    (`days` 61). At `now == expiresAt` it is still expiring with `days` 0, and one millisecond later it is expired.
+  - The detail of `expired` is `{"type": type}`, of `expiring` `{"type": type, "days": days}`; the `context` of both is the UTC date
+    of `expiresAt` (`YYYY-MM-DD`). Each item makes one finding, `expired` or `expiring`, never both. An expired item ranks above
+    an expiring one by severity (medium, info).
+- **historyReused** (plan 5): a login with a password (not hidden, not empty) whose current password equals a non-empty password in
+  the `previousPasswords` of another login that does not hide its password. A login's own history never counts. Passwords are
+  compared as `reused` compares them, through the per-run keyed HMAC, and never as plaintext keys. One finding per such login, with
+  `itemIds: [login.id]` and `detail.with` the sorted ids (by code unit) of the other logins that hold that password in their history.
+  A password that is also the current password of another login is `reused` as well; the two findings are independent.
+- **passkeyAvailable** (plan 12): some domain of the login is in `data.passkeySites`, and no passkey of `passkeys` has among its
+  `domains` a domain of the login. (Any passkey item counts, linked or not; the match is by registrable domain, as `noTwoStep`'s is for a
+  linked passkey.) The login's password does not matter, and a hidden password is still checked. `detail.domain` is the first such
+  domain of the login in sorted order.
+- **missingFields** (plan 6): the login has no password, or no website, or neither. It has no password when `password` is null or
+  `""` and `hiddenPassword` is false (a hidden password is a password this person can't see, not a missing one). It has no website when
+  none of its `uris` has an `uri` that is not empty after trimming (a rule of the kind regular expression or never still is a
+  website). `detail` is `{"password": true|false, "website": true|false}`, true meaning that part is missing; a finding exists when
+  either is true.
+
+### The score (plan 18)
+
+`score` is computed from the findings that survive dismissals, and it is an integer from 0 to 100, or null.
+
+- **No score yet:** the input has no `logins`. (Dated items alone don't make one.)
+- **Item weight:** `m(item) = 2` for a pinned login or dated item, `1` otherwise.
+- **Total, `T`:** the sum of `m` over every login of the input, and over every `ReportDated` the engine accepts (§2).
+  A login whose password is hidden counts.
+- **Severity weight, `w`:** critical 8, high 4, medium 2, info 0.
+- **Penalty, `P`:** the sum over the kept findings of `w(finding.severity) * (sum of m(item) over finding.itemIds)`. A `reused` group
+  of three logins counts each of them; an item that no longer exists in the input counts as `m = 1`. Dismissed findings are not kept, so they don't count.
+- **Score:** with integer arithmetic only,
+
+      score = floor((1005 * T + 2 * P) / (10 * T + 4 * P))
+
+  This is `round_half_up(100 * 5T / (5T + 2P))`: a ratio curve, 100 for `P = 0`, and falling toward 0 without ever clamping, so a large
+  vault with many findings still shows how it improves when one is fixed (a fix lowers `P`, which raises the score before rounding; of
+  two vaults with the same `T`, the one with the smaller `P` never scores lower). `T` is at least 1 whenever there is a login, so the
+  divisor is positive. The division is the integer division of non-negative numbers, so it is the same in Dart, TypeScript
+  (`Math.floor(a / b)` on safe integers) and Rust (`u64`).
+- **Worked example:** four logins, `l1` pinned. `l1` has a `weak` finding (high: `4 * 2 = 8`), `l2` and `l3` share a password (`reused`,
+  high: `4 * (1 + 1) = 8`), `l4` has a `noTwoStep` finding (medium: `2 * 1 = 2`), and `l4` also has a `passkeyAvailable` finding (info,
+  worth 0). `T = 2 + 1 + 1 + 1 = 5`, `P = 8 + 8 + 2 = 18`, so `score = floor((5025 + 36) / (50 + 72)) = floor(5061 / 122) = 41`.
+  Dismissing the `weak` finding of `l1` gives `P = 10` and `floor((5025 + 20) / (50 + 40)) = floor(5045 / 90) = 56`.
+
+### Change-password links (plan 13)
+
+Two pure helpers turn a host into the addresses of the "Change on site" and "Open site" actions. Both return null for a host that is
+not a public hostname, and a client then shows no such action.
+
+- **Input:** a host, as the client takes it from a website rule (`WebsiteRule.host` in core): a name only. The client passes a
+  non-ASCII (IDN) host in its A-label (punycode) form; a host with any non-ASCII character is not valid.
+- **Normalise:** remove one trailing `.`, then lower-case the letters `A` to `Z` (ASCII only). The result is at most 253 characters.
+- **Valid when** all of these hold:
+  - it has at least two labels separated by `.`;
+  - each label is 1 to 63 characters from `a-z`, `0-9` and `-`, and does not begin or end with `-` (this rejects userinfo `@`, a
+    `:port`, a path `/`, `?`, `#`, `\`, `[ ]` (IPv6), `%`, spaces, underscores and every non-ASCII character);
+  - the last label is not all digits and does not match `0x` followed by hexadecimal digits, so an IPv4 address (`127.0.0.1`, `10.1`,
+    `0x7f.1`) is not a hostname;
+  - the last label is not one of `local`, `localhost`, `internal`, `localdomain`, `lan`, `arpa`, `invalid`. A single label such as `intranet` is
+    rejected by the first rule.
+- **`changePasswordUrl(host)`** is `https://<normalised host>/.well-known/change-password`, and **`siteUrl(host)`** is `https://<normalised host>/`;
+  null for an invalid host. No client probes the address (plan 13), and a client opens it with `noopener noreferrer`.
+
+### Notifications for a refreshed list (plan §5, phase 2)
+
+`newCompromisedSites(before, after)` takes the findings of a report made before a breach-list refresh (or before the app last looked)
+and the findings of a report made after it, over the same vault, and returns the `compromisedSite` findings of `after` whose
+`id` is not the `id` of a `compromisedSite` finding of `before`, in the order of `after`. A finding is new when its login was not hit
+before, or when a newer breach moved its `id` (the `context` is the breach date). Dismissed findings are not in either list. A client
+that has no earlier report (its first run) stores the ids and notifies nothing. The notification carries no names: a client says only
+that some logins are on a breached site, with the count (plan §4, "Security & privacy invariants").
 
 ## 5. Strength (plan 3)
 
@@ -234,9 +355,16 @@ Every item kind may carry a top-level key in its sealed body:
   - for `compromisedSite`: the entry's `context >= finding.context`, compared as `YYYY-MM-DD` strings,
     so a newer breach alerts again;
   - for `reused`: the entry's `context ==` the finding's `itemIds.join(",")`, so a new member of the
-    group alerts again. A reuse group is dismissed only when every login in it carries the matching entry.
-- **Entries without a rule above:** for the other kinds, and for a password kind's `context`, an entry of the kind is
-  enough (apart from the `passwordChangedAt` rule for the password kinds); its `context` is not compared.
+    group alerts again. A reuse group is dismissed only when every login in it carries the matching entry;
+  - for `expired` and `expiring`: the entry's `context ==` the finding's `context`, the UTC expiry date, so a card, document or key
+    that is renewed with a new date alerts again. The two kinds are dismissed separately: dismissing `expiring` does not hide the
+    `expired` finding that follows it.
+- **Entries without a rule above:** for the other kinds (`unsecured`, `noTwoStep`, `passkeyAvailable`, `missingFields`), and for a
+  password kind's `context`, an entry of the kind is enough (apart from the `passwordChangedAt` rule for the password kinds); its
+  `context` is not compared.
+- **Items that are not logins:** a card, an identity, or a key (the items of `expiring`) carries `healthIgnore` in its body like a
+  login, and a dismissal of `expired` or `expiring` is written there. They have no password: the `passwordChangedAt` rule does not
+  apply. Their `localIgnore` is the `ReportDated`'s.
 - **Writing an entry:** dismissing writes `{at: now, context: finding.context}`. For `reused`, the
   context is `itemIds.join(",")`, and the entry goes on every login in the group.
 - **`noTwoStep`:** dismissing it also writes `codeWarning: false` on logins, so clients that don't read
@@ -390,3 +518,23 @@ sync files and older clients:
 - the sync list `backupServices`;
 - the class `BackupService`;
 - the `backmycodes_` storage keys.
+
+## 11. Item format: `expiresOn` (plan 14)
+
+Dates of expiry live where the item already keeps them, and one field is new:
+
+- **Cards:** `expMonth` and `expYear`, as before.
+- **Identities:** each document of `documents` already has an optional `expiresOn` (`yyyy-mm-dd`) and a `type` (`passport`,
+  `driversLicence`, `idCard`, `taxNumber`, `other`, or a later version's). Nothing new is needed, and the Credential Exchange exporter
+  and importer already carry it (`expiryDate`).
+- **PGP keys:** the expiry is read from the key material.
+- **Other keys (new):** a `VaultKey` body may carry `"expiresOn": "yyyy-mm-dd"`, the last UTC day the key is valid, for a key with an
+  expiry the key doesn't carry (an SSH certificate's, say; core stores no certificate material). It is optional and written only when set.
+  This is an additive change of the item body, with no new version number: a body without it reads and writes as before, and a build
+  that predates the field keeps the member in `extra` (the web vault's merge, Amethystora's `base`) and writes it back as found. A
+  member that is not a string is kept in `extra`, untouched.
+- **Credential Exchange:** a key's `expiresOn` is written as a `custom-fields` credential beside the `ssh-key`, holding one
+  `date` field labelled `Expires on`, and read back into `expiresOn` from an item that holds an SSH key. Kemlock Server sync and
+  WebDAV carry whole bodies, so the field travels with the key.
+- **Fixtures:** `test/fixtures/reports/phase2/key-expiry.json` holds key bodies from before the field, with it, and with a member of
+  another shape; `report_dated_test.dart` opens them.
