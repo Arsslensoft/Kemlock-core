@@ -61,8 +61,9 @@ class SiteMatcher {
 /// - [hiddenPasswordIds] are the ids of the logins whose password a space rule hides from this person: they go in with no password
 ///   and no previous passwords, and `hiddenPassword: true`.
 /// - [pwned] are the Pwned Passwords counts by password; leave it empty unless the check is on and confirmed on this device.
-/// - [deviceIgnores] are this device's own dismissals of read-only shared items, by item id, in the shape of `healthIgnore`; they are
-///   merged with the item's own, the later `at` of an entry of one kind winning.
+/// - [deviceIgnores] are this device's own dismissals of read-only shared items, by item id, in the shape of `healthIgnore`; they go in
+///   as the login's `localIgnore`, beside the item's own `healthIgnore`, and the engine takes the union: a finding is dismissed when
+///   either one dismisses it.
 /// - [account] is the Kemlock Server account's user owner, for links to an entry whose id is not a UUID (`linkIdOf`).
 ///
 /// A login linked to a code (`accountId`, or a two-way link with an OTP account) has a code; one linked to a passkey lists it. The
@@ -159,10 +160,6 @@ ReportLogin _reportLogin(
   if (login.codeWarning == false && !ignores.containsKey(FindingKind.noTwoStep)) {
     ignores[FindingKind.noTwoStep] = const HealthIgnoreEntry(at: 0);
   }
-  for (final MapEntry(:key, :value) in (device ?? const <String, HealthIgnoreEntry>{}).entries) {
-    final held = ignores[key];
-    if (held == null || value.at > held.at) ignores[key] = value;
-  }
   final password = login.password;
   return ReportLogin(
     id: login.id,
@@ -182,5 +179,6 @@ ReportLogin _reportLogin(
         : [for (final previous in login.previousPasswords ?? const <PreviousPassword>[]) previous.password],
     pinned: login.isPinned,
     healthIgnore: ignores,
+    localIgnore: device ?? const {},
   );
 }

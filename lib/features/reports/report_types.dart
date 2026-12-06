@@ -126,6 +126,7 @@ class ReportLogin {
     this.previousPasswords = const [],
     this.pinned = false,
     this.healthIgnore = const {},
+    this.localIgnore = const {},
   });
 
   factory ReportLogin.fromJson(Map<String, Object?> json) => ReportLogin(
@@ -147,6 +148,7 @@ class ReportLogin {
     previousPasswords: _strings(json['previousPasswords']),
     pinned: json['pinned'] == true,
     healthIgnore: _ignores(json['healthIgnore']),
+    localIgnore: _ignores(json['localIgnore']),
   );
 
   final String id;
@@ -171,7 +173,13 @@ class ReportLogin {
   final List<String> linkedPasskeyIds;
   final List<String> previousPasswords;
   final bool pinned;
+
+  /// The dismissals the item itself carries (synced).
   final Map<String, HealthIgnoreEntry> healthIgnore;
+
+  /// This device's own dismissals of the item, for a read-only shared item (never synced). A finding is dismissed when an entry of
+  /// either map dismisses it. Left out of the JSON while empty.
+  final Map<String, HealthIgnoreEntry> localIgnore;
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -189,6 +197,7 @@ class ReportLogin {
     'previousPasswords': previousPasswords,
     'pinned': pinned,
     'healthIgnore': {for (final MapEntry(:key, :value) in healthIgnore.entries) key: value.toJson()},
+    if (localIgnore.isNotEmpty) 'localIgnore': {for (final MapEntry(:key, :value) in localIgnore.entries) key: value.toJson()},
   };
 }
 

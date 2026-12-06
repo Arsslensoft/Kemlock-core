@@ -62,7 +62,8 @@ but the site checks still apply.
   "linkedPasskeyIds": ["p1"],
   "previousPasswords": ["old1"],
   "pinned": false,
-  "healthIgnore": { "<kind>": { "at": 1764000000000, "context": "…" } }
+  "healthIgnore": { "<kind>": { "at": 1764000000000, "context": "…" } },
+  "localIgnore": { "<kind>": { "at": 1764000000000, "context": "…" } }
 }
 ```
 
@@ -84,6 +85,8 @@ Field rules:
 - **`hasCode`**: the login has a linked one-time code: `accountId != null`, or a linked OTP item.
 - **`healthIgnore`**: copied from the item (§6). Core also turns the legacy `codeWarning == false` into
   `{"noTwoStep": {"at": 0, "context": ""}}` before it calls the engine.
+- **`localIgnore`**: optional, absent means `{}`. This device's own dismissals of a read-only shared item (§6), in the shape of
+  `healthIgnore`. The client passes them as they are and never merges them into `healthIgnore`.
 
 `ReportDated` covers plan 14 and is computed in phase 2. Phase 1 passes `[]`:
 
@@ -238,8 +241,11 @@ Every item kind may carry a top-level key in its sealed body:
   `healthIgnore` still honour it.
 - **Password changes:** changing a login's password removes its password-kind entries.
 - **Read-only shared items:** a member without edit rights on the item's collection gets a device-local
-  dismissal of the same shape instead. It is kept in local storage and never synced. The engine takes
-  the union of both, because the client merges them into `healthIgnore` before it calls the engine.
+  dismissal of the same shape instead. It is kept in local storage and never synced. The client passes it as the login's
+  `localIgnore` (§2), beside the item's own `healthIgnore`, and does not merge the two. The engine takes the union: a finding is
+  dismissed when the entry of its kind in `healthIgnore` dismisses it by the rules above, or the entry of its kind in
+  `localIgnore` does. The later `at` does not win: a newer entry that no longer holds (a `reused` context of an older group, say)
+  never hides an older one that does.
 
 ## 7. Synced report settings: item kind `settings`
 

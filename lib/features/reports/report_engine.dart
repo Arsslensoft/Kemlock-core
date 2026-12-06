@@ -120,26 +120,30 @@ int _compareFindings(Finding a, Finding b) {
   return a.id.compareTo(b.id);
 }
 
-/// Whether the person dismissed [finding] (section 6): every item it names carries an entry of its kind that still holds.
+/// Whether the person dismissed [finding] (section 6): every item it names carries an entry of its kind that still holds, in its
+/// synced `healthIgnore` or in this device's `localIgnore` (the union of both: either one dismisses).
 bool _isDismissed(Finding finding, Map<String, ReportLogin> byId) {
-  bool holds(ReportLogin login) {
-    final entry = login.healthIgnore[finding.kind];
-    if (entry == null) return false;
-    if (passwordFindingKinds.contains(finding.kind)) {
-      final changed = login.passwordChangedAt;
-      if (changed != null && entry.at < changed) return false;
-    }
-    return switch (finding.kind) {
-      FindingKind.compromisedSite => entry.context.compareTo(finding.context) >= 0,
-      FindingKind.reused => entry.context == finding.itemIds.join(','),
-      _ => true,
-    };
-  }
+  bool holds(ReportLogin login) =>
+      _entryHolds(finding, login, login.healthIgnore[finding.kind]) || _entryHolds(finding, login, login.localIgnore[finding.kind]);
 
   return finding.itemIds.every((id) {
     final login = byId[id];
     return login != null && holds(login);
   });
+}
+
+/// Whether [entry], one dismissal of [finding]'s kind on [login], still holds.
+bool _entryHolds(Finding finding, ReportLogin login, HealthIgnoreEntry? entry) {
+  if (entry == null) return false;
+  if (passwordFindingKinds.contains(finding.kind)) {
+    final changed = login.passwordChangedAt;
+    if (changed != null && entry.at < changed) return false;
+  }
+  return switch (finding.kind) {
+    FindingKind.compromisedSite => entry.context.compareTo(finding.context) >= 0,
+    FindingKind.reused => entry.context == finding.itemIds.join(','),
+    _ => true,
+  };
 }
 
 /// The stored `uri`s of [login] that name an `http://` site that is not on this device or network (plan 10).
