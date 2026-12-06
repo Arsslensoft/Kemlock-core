@@ -596,11 +596,21 @@ The server has no manager role. Here a *space manager* is, for the items of one 
 A Custom member, or a Member with `view`, `edit` or a `-hide-passwords` grant, is no manager of it. The space report covers the items
 of the collections the person manages. A person who manages none has no space report.
 
-**Hidden passwords.** An item of a collection whose combined grants have `hide_passwords` (every grant the person holds of it hides
-them) is passed to the engine with its password hidden: `password: null`, `hiddenPassword: true`, no previous passwords (section 1).
-The password checks skip it and the site checks still apply. This is the same rule as everywhere and it can happen to a manager: an
-Admin with a `view-hide-passwords` grant of a collection has its passwords hidden from them in the report. An Owner or Admin with no
-grant of a collection is not hidden from.
+**Hidden passwords.** An item whose password the person's grants hide is passed to the engine with its password hidden: `password:
+null`, `hiddenPassword: true`, no previous passwords (section 1). The password checks skip it and the site checks still apply. The
+rule fails closed, the same as the apps' `HiddenPasswords.hides`, and it can happen to a manager (an Owner or Admin is no exception).
+For an item whose collection is *known*:
+
+- hidden when the person has **no grant** of that collection (no access at all, or a collection that is not in the space), or when
+  **every** grant they hold of it hides passwords (grants of one collection combine, direct and by group: the passwords stay hidden
+  only when every grant hides them);
+- shown when some grant they hold of it does not hide them.
+
+For an item whose collection the device **does not know** (null: before the collection of each entry has loaded, or a gap in the
+scope state), hidden when the person holds no collection at all, or when every collection they hold hides passwords; shown only when
+some collection they hold lets them read passwords. So an Admin whose only grants are `view-hide-passwords` has every password hidden
+until the collections are known, and an Admin with no grant of a collection has its passwords hidden. An item whose collection is
+unknown is still covered by the report for an Owner or Admin (they manage every collection), but with the rule above.
 
 ### 13.2 The routes
 
@@ -616,10 +626,18 @@ server's own description is its `docs/security-reports.md`.
 | `PUT .../report-meta` | `{"sealed", "keyVersion", "expectedRevision"}`, answer as the `GET` with the new revision |
 
 `PUT report-meta` is refused with `409 stale-revision` (`currentRevision`), `409 stale-key-version` (`currentKeyVersion`), `423
-space-keys-pending`, `403` (not an Owner or Admin) and `400` (not base64url, empty, over 64 KiB, an unknown field). A write to a
-replicated space is the home's: a replica answers `409 home-only`. Core's client is `KmSpaceReportsApi`
-(`lib/features/sync/kemlock/km_space_reports_api.dart`), whose `putReportMeta` gives the three refusals that are about the data as
-results.
+space-keys-pending`, `403` (not an Owner or Admin) and `400` (not base64url, empty, over 64 KiB, an unknown field). Core's client is
+`KmSpaceReportsApi` (`lib/features/sync/kemlock/km_space_reports_api.dart`), whose `putReportMeta` gives the three refusals that are
+about the data as results.
+
+**Replicated spaces: the stores live at the home only.** The change-password requests and the sealed report data are kept at the
+space's home server. They are not copied to replicas, and they are not carried over by a promotion: after a promotion the new home
+starts with no requests and no report data (the critical sites are marked again, and open requests are asked again). A replica
+answers *every* route above, reads included, with `409` and the problem `urn:kemlock:problem:home-only`, which names the home
+(`"home": {"server", "address"}`) and carries its address in the `X-Kemlock-Home` header. Core throws it as `KmSpaceHomeOnly` (a
+`stale` `KmError` with the slug `home-only`, with `homeServer` and `homeAddress`). A client shows "This space's report data is kept
+on its home server" (with a way to open the space at `homeAddress`) in place of the list, the banner and the buttons, and does not
+treat it as an error of the space or retry on the replica.
 
 ### 13.3 The space report
 
@@ -663,8 +681,7 @@ sealed     = nonce (12) || AES-256-GCM(report_key, nonce, JSON as UTF-8, aad) ||
 - The item id is the space's id and the owner is the space (`0x02 || space id`). The `revision` of the envelope is the **space key
   version** the blob is sealed under, which is the `keyVersion` of the `PUT`, and not the server's `revision` of the blob.
 - The sealed blob is at most 64 KiB. A client reads the blob, opens it with the key of the `keyVersion` the server names, and writes
-  it only with the space's current key. After a key replacement a manager's client opens the blob with the old key and seals it
-  again under the new one (a write that changes nothing but the key).
+  it only with the space's current key. A key replacement moves the blob to the new key, or it is lost (below).
 - The plaintext is compact JSON, with the keys in this order:
 
 ```json
@@ -683,9 +700,24 @@ sealed     = nonce (12) || AES-256-GCM(report_key, nonce, JSON as UTF-8, aad) ||
   finds and tries again: 4 attempts in all, then gives up (the change is not made). A change that leaves the settings as they were is
   not written. `409 stale-key-version` and `423 space-keys-pending` end the attempt: the client fetches the space's keys and tries
   later. `403` is a member who may not write.
+- **Key replacement: sealing it again.** The blob is bound to a key version and a keyring holds only the current key, so a space key
+  replacement leaves it unreadable for everyone unless it is moved while both keys are in hand. The client that makes the new space
+  key (`KmSpaceSync.replaceKeys`), right after the server accepts the `keys` record, reads the blob (`GET`), opens it with the old key
+  (`oldVersion`), seals it under the new key (`newVersion`) and `PUT`s it with `expectedRevision` set to the `revision` it read:
+  `resealSpaceReportMeta`. A space with no blob, and a blob already under `newVersion`, are left alone. `409 stale-revision` reads
+  again (4 attempts; another manager may have done it); `409 stale-key-version` and `423 space-keys-pending` are plain results, and a
+  `423` is tried once more when the replacement run is done. It is best effort and never fails the replacement: a replacer who is not
+  an Owner or Admin gets `403`, and an unreadable blob or an unreachable server is ignored. Then the blob can be lost.
+- **Key replacement: starting over.** A reader that finds the blob under a key version *older* than the space's current one, for
+  which it holds no key, can never open it: `SpaceReportKeyMissing` with `canReset` (the reader passes its current key version). An
+  Owner or Admin may then offer "Reset critical sites": `resetSpaceReportMeta` `PUT`s an empty list (`criticalSites: []`, `changedAt`
+  now) sealed under the current key, with `expectedRevision` set to the revision it read. It writes only in that state: a blob that
+  still opens, one under the current or a newer version, and a space with none are left alone (`NotResettable`). A lost race reads
+  again and re-checks. The managers mark their critical sites again afterwards. An implementation never wipes a list it can open.
 - **Fixture:** `test/fixtures/reports/phase3/space-report-meta.json` holds known-answer cases (space key, derived report key, aad,
   plaintext text, nonce and sealed bytes, as lower-case hex), made apart from core's code. Another implementation opens them and
-  seals the same plaintext with the same nonce to the same bytes.
+  seals the same plaintext with the same nonce to the same bytes. The fixture's own `description` says "section 12": it was written
+  before phase 2 took that number, and means this section, 13 (fixtures are never edited).
 
 ### 13.5 Change-password requests
 
