@@ -201,9 +201,17 @@ class ReportLogin {
   };
 }
 
-/// A card, identity, passport or key with an expiry (plan 14, phase 2). Phase 1 passes none.
+/// A card, identity, passport or key with an expiry (plan 14, docs/security-reports.md section 2). `expiresAt` is the epoch ms of the
+/// last instant the item is valid, inclusive. Phase 1 passes none.
 class ReportDated {
-  const ReportDated({required this.id, required this.type, required this.expiresAt, this.pinned = false, this.healthIgnore = const {}});
+  const ReportDated({
+    required this.id,
+    required this.type,
+    required this.expiresAt,
+    this.pinned = false,
+    this.healthIgnore = const {},
+    this.localIgnore = const {},
+  });
 
   factory ReportDated.fromJson(Map<String, Object?> json) => ReportDated(
     id: asString(json['id']),
@@ -211,15 +219,21 @@ class ReportDated {
     expiresAt: asInt(json['expiresAt']) ?? 0,
     pinned: json['pinned'] == true,
     healthIgnore: _ignores(json['healthIgnore']),
+    localIgnore: _ignores(json['localIgnore']),
   );
 
   final String id;
 
-  /// `card`, `identity`, `passport`, `pgpKey` or `sshKey`.
+  /// `card`, `identity`, `passport`, `pgpKey` or `sshKey` (see [DatedType]).
   final String type;
+
+  /// Epoch ms of the last instant the item is valid. The engine ignores one outside 1 to [maxExpiresAt].
   final int expiresAt;
   final bool pinned;
   final Map<String, HealthIgnoreEntry> healthIgnore;
+
+  /// This device's own dismissals of the item, as on [ReportLogin.localIgnore]. Left out of the JSON while empty.
+  final Map<String, HealthIgnoreEntry> localIgnore;
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -227,8 +241,24 @@ class ReportDated {
     'expiresAt': expiresAt,
     'pinned': pinned,
     'healthIgnore': {for (final MapEntry(:key, :value) in healthIgnore.entries) key: value.toJson()},
+    if (localIgnore.isNotEmpty) 'localIgnore': {for (final MapEntry(:key, :value) in localIgnore.entries) key: value.toJson()},
   };
 }
+
+/// The types of a [ReportDated], with the days before the expiry from which each is `expiring` (contract section 4).
+abstract final class DatedType {
+  static const card = 'card';
+  static const identity = 'identity';
+  static const passport = 'passport';
+  static const pgpKey = 'pgpKey';
+  static const sshKey = 'sshKey';
+
+  /// The lead time of each type, in whole days: 2 months, 6 months, 9 months, and 60 days for a key.
+  static const leadDays = {card: 61, identity: 183, passport: 274, pgpKey: 60, sshKey: 60};
+}
+
+/// 9999-12-31T23:59:59.999Z, the last `expiresAt` the engine accepts.
+const maxExpiresAt = 253402300799999;
 
 /// What a directory knows of one site: the address of its documentation, an `https://` one or null.
 class SiteInfo {
@@ -397,7 +427,7 @@ class ReportResult {
   /// The ids of the findings the person dismissed, sorted.
   final List<String> dismissed;
 
-  /// Null in phase 1.
+  /// 0 to 100, or null when there is no score yet: always in phase 1, and for an input with no logins (section 4, "The score").
   final int? score;
 
   Map<String, Object?> toJson() => {
