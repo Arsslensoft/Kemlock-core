@@ -8,8 +8,10 @@
 ///   critical sites, `SpaceReportMeta`), replaced under optimistic concurrency.
 ///
 /// Times are Unix seconds and binary values unpadded base64url. The server never learns why a change is asked for, or the item's
-/// title: a request is `{itemId, requestedAt, requestedBy}`. A write to a replicated space is the home's, so a replica answers `409`
-/// with the slug `home-only`, which is a `stale` [KmError] like any 409 and is thrown as it is.
+/// title: a request is `{itemId, requestedAt, requestedBy}`. Both stores live at the space's home only, and are neither copied to
+/// replicas nor carried over by a promotion: a replica answers every one of these routes, reads included, with `409 home-only`,
+/// naming the home. The calls throw that as a [KmSpaceHomeOnly] (a `stale` [KmError] with the slug `home-only`), which a screen
+/// shows as "This space's report data is kept on its home server" and may retry at [KmSpaceHomeOnly.homeAddress].
 ///
 /// Pure Dart, no Flutter.
 library;
@@ -21,6 +23,18 @@ import 'km_api.dart';
 
 /// The largest sealed blob the server takes for a space's report data, 64 KiB.
 const maxReportMetaBytes = 64 * 1024;
+
+/// A replica answered `409 home-only`: the space's change-password requests and sealed report data are kept at its home server, which
+/// the problem and the `X-Kemlock-Home` header name. It is a [KmError] of [KmProblem.stale] with the slug `home-only`, so code that
+/// handles those keeps working; the home is in [KmError.homeServer] and [KmError.homeAddress].
+class KmSpaceHomeOnly extends KmError {
+  const KmSpaceHomeOnly({super.message, super.homeServer, super.homeAddress}) : super(KmProblem.stale, status: 409, slug: 'home-only');
+
+  /// [error] as a home-only refusal, when it is one (a 409 with the slug `home-only`), else null.
+  static KmSpaceHomeOnly? of(KmError error) => error.status == 409 && error.slug == 'home-only'
+      ? KmSpaceHomeOnly(message: error.message, homeServer: error.homeServer, homeAddress: error.homeAddress)
+      : null;
+}
 
 /// One live request to change an item's password, as `GET .../change-password-requests` lists it.
 class KmChangePasswordRequest {
@@ -156,7 +170,7 @@ class KmSpaceReportsApi {
   /// edits.
   Future<List<KmChangePasswordRequest>> changePasswordRequests(Uri server, String token, String spaceId) async {
     final space = kmPathSegment(spaceId, label: 'spaceId');
-    final json = await api.call('GET', server, '/spaces/$space/change-password-requests', token: token);
+    final json = await _home(() => api.call('GET', server, '/spaces/$space/change-password-requests', token: token));
     final list = json?['requests'];
     if (list is! List<Object?>) {
       throw const KmError(KmProblem.server, message: 'a change-password requests answer');
@@ -172,7 +186,7 @@ class KmSpaceReportsApi {
   /// first (the same time and member come back). Needs a space Owner or Admin, or `manage` on the item's collection (else a
   /// `403` [KmError]).
   Future<KmChangePasswordRequest> requestPasswordChange(Uri server, String token, String spaceId, String itemId) async {
-    final json = await api.call('POST', server, _requestRoute(spaceId, itemId), token: token);
+    final json = await _home(() => api.call('POST', server, _requestRoute(spaceId, itemId), token: token));
     try {
       return KmChangePasswordRequest.fromJson(json);
     } on FormatException catch (e) {
@@ -183,18 +197,18 @@ class KmSpaceReportsApi {
   /// Takes the request for [itemId] back, as an editor does once the password is changed. It is a success whether or not a request
   /// stood. Needs the right to ask, or `edit` on the item's collection.
   Future<void> clearPasswordChangeRequest(Uri server, String token, String spaceId, String itemId) async {
-    await api.call('DELETE', server, _requestRoute(spaceId, itemId), token: token);
+    await _home(() => api.call('DELETE', server, _requestRoute(spaceId, itemId), token: token));
   }
 
   /// The sealed report data of [spaceId]: revision 0 and no blob when the space has none. Any confirmed member may read it.
   Future<KmReportMeta> getReportMeta(Uri server, String token, String spaceId) async {
     final space = kmPathSegment(spaceId, label: 'spaceId');
-    return _meta(await api.call('GET', server, '/spaces/$space/report-meta', token: token));
+    return _meta(await _home(() => api.call('GET', server, '/spaces/$space/report-meta', token: token)));
   }
 
   /// Replaces the report data of [spaceId] with [sealed] (1 byte to 64 KiB, sealed under the space key at [keyVersion], which must
   /// be the space's current one), when the server's revision is [expectedRevision] (0 for the first write). Needs a space Owner
-  /// or Admin.
+  /// or Admin. A replica throws [KmSpaceHomeOnly].
   Future<KmReportMetaPut> putReportMeta(
     Uri server,
     String token,
@@ -214,12 +228,14 @@ class KmSpaceReportsApi {
       throw ArgumentError.value(expectedRevision, 'expectedRevision', 'a revision is not negative');
     }
     try {
-      final json = await api.call(
-        'PUT',
-        server,
-        '/spaces/$space/report-meta',
-        token: token,
-        body: {'sealed': b64urlEncode(sealed), 'keyVersion': keyVersion, 'expectedRevision': expectedRevision},
+      final json = await _home(
+        () => api.call(
+          'PUT',
+          server,
+          '/spaces/$space/report-meta',
+          token: token,
+          body: {'sealed': b64urlEncode(sealed), 'keyVersion': keyVersion, 'expectedRevision': expectedRevision},
+        ),
       );
       return KmReportMetaStored(_meta(json));
     } on KmError catch (e) {
@@ -233,6 +249,15 @@ class KmSpaceReportsApi {
         return const KmReportMetaKeysPending();
       }
       rethrow;
+    }
+  }
+
+  /// Runs [request], and turns a `409 home-only` into a [KmSpaceHomeOnly].
+  Future<T> _home<T>(Future<T> Function() request) async {
+    try {
+      return await request();
+    } on KmError catch (e) {
+      throw KmSpaceHomeOnly.of(e) ?? e;
     }
   }
 
