@@ -61,6 +61,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     required this.addedAt,
     this.updatedAt,
     this.card,
+    this.expiresOn,
     this.links = const [],
     this.fields = const [],
     this.extra = const {},
@@ -83,9 +84,11 @@ class VaultKey implements VaultEntry<VaultKey> {
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
     card: json['card'] is Map ? Map<String, Object?>.from(json['card']! as Map) : null,
+    expiresOn: asOptionalString(json['expiresOn']),
     links: readLinks(json['links']),
     fields: readFields(json['fields']),
-    extra: extraKeysOfBody(json, {..._keys, if (json['card'] is Map) 'card'}),
+    // `expiresOn` of another shape stays among the keys this version doesn't know, written back as it was
+    extra: extraKeysOfBody(json, {..._keys, if (json['card'] is Map) 'card', if (json['expiresOn'] is String) 'expiresOn'}),
   );
 
   static const _keys = {
@@ -152,6 +155,11 @@ class VaultKey implements VaultEntry<VaultKey> {
   /// key. It is not one of the halves, and may change.
   final Map<String, Object?>? card;
 
+  /// The day after which the key is no longer valid, `yyyy-mm-dd` (UTC; the key is valid through the end of that day), for a key
+  /// that has an expiry the key material doesn't carry, such as an SSH certificate's. Absent for a key with none, and for every
+  /// PGP key, whose expiry is read from its key material. Older versions keep it in [extra].
+  final String? expiresOn;
+
   /// The items linked to this one, as a body holds them (see [ItemLink]); none when it holds no `links`.
   @override
   final List<ItemLink> links;
@@ -186,6 +194,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     'addedAt': addedAt,
     'updatedAt': ?updatedAt,
     'card': ?card,
+    'expiresOn': ?expiresOn,
     'links': ?writeLinks(links),
     'fields': ?writeFields(fields),
     ...extra,
@@ -204,6 +213,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     int? addedAt,
     Object? updatedAt = keep,
     Object? card = keep,
+    Object? expiresOn = keep,
     List<ItemLink>? links,
     List<CustomField>? fields,
   }) => VaultKey(
@@ -223,6 +233,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     addedAt: addedAt ?? this.addedAt,
     updatedAt: pick(updatedAt, this.updatedAt),
     card: pick(card, this.card),
+    expiresOn: pick(expiresOn, this.expiresOn),
     links: links ?? this.links,
     fields: fields ?? this.fields,
     extra: extraSetting(extra, links: links != null, fields: fields != null),
@@ -250,6 +261,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     addedAt: addedAt,
     updatedAt: at,
     card: card,
+    expiresOn: expiresOn,
     links: links,
     fields: fields,
     extra: extra,
@@ -280,6 +292,7 @@ class VaultKey implements VaultEntry<VaultKey> {
       addedAt: addedAt,
       updatedAt: updatedAt,
       card: card,
+      expiresOn: expiresOn,
       links: links,
       fields: fields,
       extra: extra,
