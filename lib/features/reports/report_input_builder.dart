@@ -1,6 +1,6 @@
 /// Builds the engine's input from the vault's models (docs/security-reports.md, section 2): the registrable domains of each login's
-/// sites, which logins have a linked one-time code or passkey, which passwords a space rule hides, and the dismissals. The engine
-/// itself takes no model and no Public Suffix List.
+/// sites, which logins have a linked one-time code or passkey, which passwords a space rule hides, the dismissals, and when each
+/// card, identity document and key expires. The engine itself takes no model and no Public Suffix List.
 ///
 /// Pure Dart, no Flutter.
 library;
@@ -8,13 +8,17 @@ library;
 import '../../core/public_suffix_list.dart';
 import '../../crypto/account/encoding.dart' show Owner;
 import '../../models/health_ignore.dart';
+import '../../models/identity.dart';
 import '../../models/item_link.dart' show ItemLinks;
 import '../../models/login.dart';
 import '../../models/otp_account.dart';
 import '../../models/passkey.dart';
+import '../../models/payment_card.dart';
+import '../../models/vault_key.dart';
 import '../../models/website_rule.dart';
 import '../../vault/item_links.dart' show linkIdOf;
 import '../duplicates/duplicate_sites.dart' show registrableDomain;
+import 'report_expiry.dart';
 import 'report_types.dart';
 
 final _ipv4 = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');
@@ -64,6 +68,8 @@ class SiteMatcher {
 /// - [deviceIgnores] are this device's own dismissals of read-only shared items, by item id, in the shape of `healthIgnore`; they go in
 ///   as the login's `localIgnore`, beside the item's own `healthIgnore`, and the engine takes the union: a finding is dismissed when
 ///   either one dismisses it.
+/// - [cards], [identities] and [keys] are the items with an expiry; each that has one becomes an `expiring` entry (`cardExpiresAt`,
+///   `identityExpiry` and `keyExpiry` say when). Their dismissals are the item's own `healthIgnore`, and [deviceIgnores] by item id.
 /// - [account] is the Kemlock Server account's user owner, for links to an entry whose id is not a UUID (`linkIdOf`).
 ///
 /// A login linked to a code (`accountId`, or a two-way link with an OTP account) has a code; one linked to a passkey lists it. The
@@ -72,6 +78,9 @@ ReportInput reportInputFromVault({
   required List<Login> logins,
   List<Passkey> passkeys = const [],
   List<OtpAccount> accounts = const [],
+  List<PaymentCard> cards = const [],
+  List<Identity> identities = const [],
+  List<VaultKey> keys = const [],
   required SiteMatcher sites,
   required int now,
   int oldPasswordDays = 365,
@@ -142,9 +151,36 @@ ReportInput reportInputFromVault({
           domains: passkey.rpId.trim().isEmpty ? const [] : [sites.registrable(passkey.rpId)],
         ),
     ],
+    expiring: _dated(cards, identities, keys, deviceIgnores),
     pwned: pwned,
     data: data,
   );
+}
+
+/// The `expiring` entries of the cards, identity documents and keys that have an expiry.
+List<ReportDated> _dated(
+  List<PaymentCard> cards,
+  List<Identity> identities,
+  List<VaultKey> keys,
+  Map<String, Map<String, HealthIgnoreEntry>> deviceIgnores,
+) {
+  ReportDated make(String id, String type, int expiresAt, bool pinned, Map<String, Object?> extra) => ReportDated(
+    id: id,
+    type: type,
+    expiresAt: expiresAt,
+    pinned: pinned,
+    healthIgnore: readHealthIgnore(extra),
+    localIgnore: deviceIgnores[id] ?? const {},
+  );
+
+  return [
+    for (final card in cards)
+      if (cardExpiresAt(card) case final at?) make(card.id, DatedType.card, at, card.isPinned, card.extra),
+    for (final identity in identities)
+      if (identityExpiry(identity) case final expiry?) make(identity.id, expiry.type, expiry.expiresAt, identity.isPinned, identity.extra),
+    for (final key in keys)
+      if (keyExpiry(key) case final expiry?) make(key.id, expiry.type, expiry.expiresAt, key.isPinned, key.extra),
+  ];
 }
 
 ReportLogin _reportLogin(
