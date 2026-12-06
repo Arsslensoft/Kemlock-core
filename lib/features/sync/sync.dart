@@ -441,6 +441,7 @@ SyncDoc _counted(SyncDoc doc, int seq) => SyncDoc(
   cards: doc.cards,
   identities: doc.identities,
   files: doc.files,
+  settings: doc.settings,
   deleted: doc.deleted,
   seq: seq,
   extra: doc.extra,

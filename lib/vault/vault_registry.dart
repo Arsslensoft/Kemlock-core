@@ -60,6 +60,11 @@ const _deviceKeys = {
   keyTheme,
   'backmycodes_breach_list',
   'backmycodes_breach_check',
+  // The security reports' public lists and when they were last fetched (report_lists_refresh.dart)
+  'backmycodes_report_breaches',
+  'backmycodes_report_two_factor',
+  'backmycodes_report_passkeys',
+  'backmycodes_report_lists_check',
   // The password generator's last choices (generator_sheet.dart), for every vault of the phone
   'backmycodes_generator',
   keyUnlockFailuresDevice,

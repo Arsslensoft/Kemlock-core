@@ -141,6 +141,7 @@ class _Mapper {
     final cardSources = <CxfCreditCard>[];
     final sshSources = <CxfSshKey>[];
     final customLines = <String>[];
+    String? keyExpiry;
     final names = <CxfPersonName>[];
     final addresses = <CxfAddress>[];
     final documents = <CxfFielded>[];
@@ -171,10 +172,16 @@ class _Mapper {
             noteTexts.add(keyComment.trim());
           }
         case CxfCustomFields(:final fields):
-          customLines.addAll([
-            for (final field in fields)
-              if (field.value.trim().isNotEmpty) _line(field.label, field),
-          ]);
+          // The date the writer puts beside an SSH key is the key's expiry, and no note line
+          final holdsKey = item.credentials.any((other) => other is CxfSshKey);
+          for (final field in fields) {
+            if (field.value.trim().isEmpty) continue;
+            if (holdsKey && keyExpiry == null && field.fieldType == 'date' && field.label?.trim() == cxfKeyExpiryLabel) {
+              keyExpiry = _realDate(field.value.trim());
+              if (keyExpiry != null) continue;
+            }
+            customLines.add(_line(field.label, field));
+          }
         case CxfPersonName():
           names.add(credential);
         case CxfAddress():
@@ -302,7 +309,15 @@ class _Mapper {
 
     final madeKeys = <VaultKey>[];
     for (final source in sshSources) {
-      final made = await readCxfSshKey(source, id: _placed(unit), name: name, addedAt: addedAt, tags: tags, pinned: item.favorite);
+      final made = await readCxfSshKey(
+        source,
+        id: _placed(unit),
+        name: name,
+        addedAt: addedAt,
+        tags: tags,
+        pinned: item.favorite,
+        expiresOn: keyExpiry,
+      );
       if (made.key == null) {
         skips.add(ImportSkip(skipTitle, made.skip!));
       } else {
@@ -547,3 +562,13 @@ List<String>? _tagList(Iterable<String> tags) {
 
 /// `YYYY-MM-DD` as it is; null for anything else.
 String? _date(String? value) => value != null && _fullDate.hasMatch(value) ? value : null;
+
+/// [value] when it is `yyyy-mm-dd` and names a day that exists (`2027-02-30` doesn't), else null.
+String? _realDate(String? value) {
+  final date = _date(value);
+  if (date == null) return null;
+  final month = int.parse(date.substring(5, 7));
+  final day = int.parse(date.substring(8));
+  final real = DateTime.utc(int.parse(date.substring(0, 4)), month, day);
+  return real.month == month && real.day == day ? date : null;
+}

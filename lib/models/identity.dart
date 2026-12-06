@@ -347,6 +347,7 @@ class Identity implements VaultEntry<Identity> {
   };
 
   /// A copy with the given fields changed. Pass [unset] to remove an optional field.
+  /// [extra] replaces the keys this version doesn't know, which `healthIgnore` is one of (see `health_ignore.dart`).
   Identity copyWith({
     String? id,
     String? name,
@@ -370,6 +371,7 @@ class Identity implements VaultEntry<Identity> {
     Object? updatedAt = keep,
     List<ItemLink>? links,
     List<CustomField>? fields,
+    Map<String, Object?>? extra,
   }) => Identity(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -393,7 +395,7 @@ class Identity implements VaultEntry<Identity> {
     updatedAt: pick(updatedAt, this.updatedAt),
     links: links ?? this.links,
     fields: fields ?? this.fields,
-    extra: extraSetting(extra, links: links != null, fields: fields != null),
+    extra: extraSetting(extra ?? this.extra, links: links != null, fields: fields != null),
   );
 
   @override

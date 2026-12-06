@@ -30,6 +30,7 @@ import '../../../models/payment_card.dart';
 import '../../../models/secure_note.dart';
 import '../../../models/vault_key.dart';
 import '../../../models/website_rule.dart';
+import 'cxf_ssh_key.dart' show cxfKeyExpiryLabel;
 
 /// The relying party id Kemlock names itself with in an export's header.
 const cxfExporterRpId = 'kemlock.app';
@@ -474,6 +475,13 @@ class _Writer {
       key.name,
       [
         {'type': 'ssh-key', 'keyType': keyType, 'privateKey': b64url(unb64(key.privateKey))},
+        if (key.expiresOn != null && key.expiresOn!.isNotEmpty)
+          {
+            'type': 'custom-fields',
+            'fields': [
+              {'fieldType': 'date', 'value': key.expiresOn, 'label': cxfKeyExpiryLabel},
+            ],
+          },
         ..._noteCredential(key.note),
       ],
       addedAt: key.addedAt,

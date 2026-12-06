@@ -1,0 +1,62 @@
+{
+ "note": "Item bodies as the vault stores them, written by hand when the optional expiresOn joined VaultKey (security reports, phase 2). 'before' is a key body from every earlier version, which has no such member; 'with' carries it; 'odd' holds the name with another shape, which older and newer builds both keep untouched. Never edited: a version that can't open these has broken a vault on someone's device.",
+ "bodies": {
+  "before": {
+   "id": "k-before",
+   "name": "deploy key",
+   "kind": "ssh",
+   "algorithm": "ed25519",
+   "private": "MC4CAQAwBQYDK2VwBCIEIA==",
+   "public": "MCowBQYDK2VwAyEA",
+   "origin": "generated",
+   "tags": ["work"],
+   "addedAt": 100,
+   "updatedAt": 200,
+   "agentHint": "later"
+  },
+  "with": {
+   "id": "k-with",
+   "name": "deploy key",
+   "kind": "ssh",
+   "algorithm": "ed25519",
+   "private": "MC4CAQAwBQYDK2VwBCIEIA==",
+   "public": "MCowBQYDK2VwAyEA",
+   "origin": "generated",
+   "expiresOn": "2027-03-15",
+   "addedAt": 100,
+   "healthIgnore": {"expiring": {"at": 1764000000000, "context": "2027-03-15"}},
+   "agentHint": "later"
+  },
+  "odd": {
+   "id": "k-odd",
+   "name": "deploy key",
+   "kind": "ssh",
+   "algorithm": "ed25519",
+   "private": "MC4CAQAwBQYDK2VwBCIEIA==",
+   "origin": "imported",
+   "expiresOn": 20270315,
+   "addedAt": 100
+  },
+  "card": {
+   "id": "card-old",
+   "name": "Everyday Visa",
+   "number": "4111111111111111",
+   "expMonth": 12,
+   "expYear": 2026,
+   "pinned": true,
+   "addedAt": 100,
+   "healthIgnore": {"expiring": {"at": 1764000000000, "context": "2026-12-31"}},
+   "futureField": [1, 2]
+  },
+  "identity": {
+   "id": "identity-old",
+   "name": "Me",
+   "documents": [
+    {"id": "d1", "type": "passport", "number": "P1", "issuingCountry": "GB", "expiresOn": "2030-01-01", "futureField": true},
+    {"id": "d2", "type": "driversLicence", "number": "L1", "expiresOn": "2028-06-30"}
+   ],
+   "addedAt": 100,
+   "healthIgnore": {"expired": {"at": 1764000000000, "context": "2020-01-01"}}
+  }
+ }
+}

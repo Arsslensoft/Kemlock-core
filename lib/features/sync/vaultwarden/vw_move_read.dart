@@ -340,6 +340,7 @@ SyncDoc _keepOnKey(SyncDoc merged, Lists local) => SyncDoc(
   cards: local.cards,
   identities: local.identities,
   files: local.files,
+  settings: local.settings,
   deleted: merged.deleted,
   extra: merged.extra,
 );

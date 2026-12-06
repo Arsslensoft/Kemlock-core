@@ -250,4 +250,5 @@ SyncDoc listsAsDoc(Lists lists) => SyncDoc(
   cards: lists.cards,
   identities: lists.identities,
   files: lists.files,
+  settings: lists.settings,
 );

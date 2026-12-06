@@ -11,6 +11,11 @@ import '../../keys/key_bridge.dart' show vaultKeyOf;
 import 'cxf.dart';
 import 'import_extras.dart';
 
+/// The label of the `custom-fields` date that carries a key's `expiresOn` in a Credential Exchange file. The format's `ssh-key`
+/// has no expiry member, so the writer puts the date in a field of this name beside it, and the reader takes it back from
+/// the same place; an app that doesn't know the name shows it in the item's note as it does any custom field.
+const cxfKeyExpiryLabel = 'Expires on';
+
 /// What [readCxfSshKey] made of a key: the [key], or the [skip] reason.
 typedef CxfSshKeyResult = ({VaultKey? key, SkipReason? skip});
 
@@ -26,6 +31,7 @@ Future<CxfSshKeyResult> readCxfSshKey(
   String? note,
   List<String>? tags,
   bool pinned = false,
+  String? expiresOn,
 }) async {
   final bytes = <int>[];
   try {
@@ -52,6 +58,7 @@ Future<CxfSshKeyResult> readCxfSshKey(
       note: note == null || note.isEmpty ? unset : note,
       tags: tags == null || tags.isEmpty ? unset : tags,
       pinned: pinned ? true : unset,
+      expiresOn: expiresOn ?? unset,
     ),
     skip: null,
   );

@@ -278,6 +278,7 @@ SyncDoc _withItems(SyncDoc doc, List<SecureNote> notes, List<VaultFile> files) =
   cards: doc.cards,
   identities: doc.identities,
   files: files,
+  settings: doc.settings,
   deleted: doc.deleted,
   seq: doc.seq,
   extra: doc.extra,
