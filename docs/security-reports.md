@@ -277,8 +277,20 @@ Its body:
   written until the person changes a setting.
 - **Per-device confirmation (plan 1):** before a device makes its first Pwned Passwords request with
   the synced `leakCheck` on, it needs the person's local confirmation. The decision is stored
-  device-locally: confirmed, declined, or not asked. It is never synced. When the synced value turns
-  false, a device clears its local confirmation.
+  device-locally, under the key `kemlock_report_leakcheck_confirm` (`backmycodes_report_leakcheck_confirm` in core), as JSON
+  `{"choice": "confirmed" | "declined", "stamp": <int>}`. It is never synced. `stamp` is `settings.leakCheck.changedAt` at the
+  moment of the answer.
+  - **The stored choice** is the answer only when `stamp` equals the current `leakCheck.changedAt` and `leakCheck.value` is true;
+    otherwise there is none ("not asked"). A stored value that is not this JSON (an older version stored the plain word
+    `confirmed` or `declined`), has no integer `stamp` or has another `choice` is no answer.
+  - **A lookup may be sent** when `leakCheck.value` is true and the stored choice is `confirmed`. **The person is asked** when
+    `leakCheck.value` is true and there is no stored choice. A `declined` choice neither sends nor asks.
+  - **Turning the check on here:** the device writes the new synced value first (its `changedAt` is the new stamp), then records
+    `confirmed` with the new settings, so the stamps match.
+  - **Another device turns the check off and on again** while this one is closed: the setting's `changedAt` moved on, so the
+    old answer no longer matches and the person is asked again. A device doesn't need to have seen the "off".
+  - **Tidying:** a device may delete the stored answer whenever `leakCheck.value` is false. It is no longer needed for
+    correctness.
 - **Other clients:** the web vault and Amethystora must hide this kind from the item lists. They read
   and merge it like any other item.
 
