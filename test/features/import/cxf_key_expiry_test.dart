@@ -8,6 +8,7 @@ import 'package:kemlock_core/features/import/formats/cxf.dart';
 import 'package:kemlock_core/features/import/formats/cxf_map.dart';
 import 'package:kemlock_core/features/import/formats/cxf_ssh_key.dart';
 import 'package:kemlock_core/features/import/formats/cxf_writer.dart';
+import 'package:kemlock_core/features/import/importers.dart' show ForeignImport;
 import 'package:kemlock_core/models/vault_key.dart';
 import 'package:test/test.dart';
 
@@ -15,9 +16,9 @@ typedef Json = Map<String, Object?>;
 
 // Throwaway keys made for the import tests; see the README next to them.
 final _ed25519 =
-    ((jsonDecode(File('test/fixtures/import/cxf/keys.json').readAsStringSync()) as Json)['keys']! as List<Object?>)
-            .cast<Json>()
-            .firstWhere((key) => key['name'] == 'ed25519')['privateKey']!
+    ((jsonDecode(File('test/fixtures/import/cxf/keys.json').readAsStringSync()) as Json)['keys']! as List<Object?>).cast<Json>().firstWhere(
+          (key) => key['name'] == 'ed25519',
+        )['privateKey']!
         as String;
 
 const _now = 1800000000000;
@@ -36,7 +37,7 @@ Future<VaultKey> _key({String? expiresOn}) async => (await readCxfSshKey(
 )).key!;
 
 Future<ForeignImport> _roundTrip(VaultKey key, {void Function(Json credential)? edit}) async {
-  final written = await writeCxf(CxfExportItems(keys: [key]), now: _now);
+  final written = writeCxf(CxfExportItems(keys: [key]), now: _now);
   final document = jsonDecode(written.json) as Json;
   if (edit != null) {
     for (final account in document['accounts']! as List<Object?>) {
@@ -61,7 +62,7 @@ List<Json> _credentials(String json, String type) => [
 void main() {
   test('a key\'s expiresOn is written as a date field named "Expires on" and read back as the key\'s expiry', () async {
     final key = await _key(expiresOn: '2027-03-15');
-    final written = await writeCxf(CxfExportItems(keys: [key]), now: _now);
+    final written = writeCxf(CxfExportItems(keys: [key]), now: _now);
 
     final custom = _credentials(written.json, 'custom-fields').single;
     expect(custom['fields'], [
@@ -79,7 +80,7 @@ void main() {
 
   test('a key with no expiry is written as before, and read back with none', () async {
     final key = await _key();
-    final written = await writeCxf(CxfExportItems(keys: [key]), now: _now);
+    final written = writeCxf(CxfExportItems(keys: [key]), now: _now);
     expect(_credentials(written.json, 'custom-fields'), isEmpty);
     expect(_credentials(written.json, 'ssh-key'), hasLength(1));
     expect((await _roundTrip(key)).keys.single.expiresOn, isNull);
