@@ -1,4 +1,4 @@
-/// The space report (docs/security-reports.md, section 12): the same engine as the personal report, run over the items of a space
+/// The space report (docs/security-reports.md, section 13): the same engine as the personal report, run over the items of a space
 /// that the person manages, with its findings grouped by site and the sites a manager marked critical put first.
 ///
 /// [spaceReport] is a pure function of the engine's input: it runs [report] and groups. [spaceReportFromVault] builds the input from

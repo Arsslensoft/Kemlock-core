@@ -1,4 +1,4 @@
-/// Who may run a space's report, and over which items (docs/security-reports.md, section 12). The server has no manager role: a
+/// Who may run a space's report, and over which items (docs/security-reports.md, section 13). The server has no manager role: a
 /// manager is a confirmed Owner or Admin of the space, or, for the items of one collection, a member whose grants give `manage` on
 /// it. The server enforces the same rule when it takes a change-password request; the client applies it to decide what to show.
 ///

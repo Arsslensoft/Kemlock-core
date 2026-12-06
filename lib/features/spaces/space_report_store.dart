@@ -1,4 +1,4 @@
-/// Reads and edits the report settings of a space on Kemlock Server (docs/security-reports.md, section 12): the sealed blob of
+/// Reads and edits the report settings of a space on Kemlock Server (docs/security-reports.md, section 13): the sealed blob of
 /// `GET` and `PUT /spaces/{id}/report-meta`, opened with the space key, changed by the caller's function, sealed again and written
 /// back under optimistic concurrency.
 ///

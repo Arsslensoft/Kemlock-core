@@ -1,4 +1,4 @@
-/// The client's side of change-password requests (docs/security-reports.md, section 12): which open requests an edit clears, which
+/// The client's side of change-password requests (docs/security-reports.md, section 13): which open requests an edit clears, which
 /// ones a client may clear by comparing times, and which items to put a banner on. A request is the server's row
 /// (`KmChangePasswordRequest`); everything here is pure, and the client sends the `DELETE` itself
 /// (`KmSpaceReportsApi.clearPasswordChangeRequest`).

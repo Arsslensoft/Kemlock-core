@@ -1,4 +1,4 @@
-/// The space-report routes of the Kemlock API (docs/security-reports.md, section 12), written against the server's
+/// The space-report routes of the Kemlock API (docs/security-reports.md, section 13), written against the server's
 /// `docs/security-reports.md` ("Routes" and "Space reports"):
 ///
 /// - `POST` and `DELETE /kem/v1/spaces/{id}/items/{item}/change-password-request`: a space manager asks the editors of an

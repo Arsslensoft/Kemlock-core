@@ -1,4 +1,4 @@
-/// Seals and opens the report settings of a space (docs/security-reports.md, section 12): `SpaceReportMeta`, as the one blob the
+/// Seals and opens the report settings of a space (docs/security-reports.md, section 13): `SpaceReportMeta`, as the one blob the
 /// server keeps per space and never opens.
 ///
 /// The blob is a `kem1` envelope, sealed the way the names of a space are (`sealName` in space_keys.dart), under the space key's

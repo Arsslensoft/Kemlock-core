@@ -1,4 +1,4 @@
-/// The report settings of a space (docs/security-reports.md, section 12): the list of its critical sites, which a space manager
+/// The report settings of a space (docs/security-reports.md, section 13): the list of its critical sites, which a space manager
 /// marks. It is the plaintext of the one blob a space keeps sealed under its space key (`sealSpaceReportMeta`), never stored in the
 /// clear:
 ///

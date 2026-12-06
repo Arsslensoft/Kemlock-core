@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The sealed form of a space's report settings (docs/security-reports.md, section 12), against
+// The sealed form of a space's report settings (docs/security-reports.md, section 13), against
 // test/fixtures/reports/phase3/space-report-meta.json: each case holds the space key, the derived report key, the aad, the plaintext
 // text and the sealed bytes made with a fixed nonce, so another implementation can check itself against them.
 import 'dart:convert';
