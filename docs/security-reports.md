@@ -105,7 +105,8 @@ Field rules:
 - **`expiresAt`** is the epoch ms of the last instant at which the item is still valid, inclusive: the end of a day or month, as
   below, written as `23:59:59.999` UTC. An item with no expiry is not passed. The engine ignores a `ReportDated` whose `type` is not one
   of the five above, whose `expiresAt` is below 1 or above 253402300799999 (9999-12-31T23:59:59.999Z), or whose `id` an earlier
-  entry already used: it makes no finding and does not count in the score.
+  *accepted* entry already used (the first accepted entry of an id counts; an ignored entry never takes the id): it makes no
+  finding and does not count in the score.
 - **`localIgnore`**: as on a login (optional, absent means `{}`).
 - **`pinned`** and **`healthIgnore`** are copied from the item.
 
@@ -299,6 +300,7 @@ not a public hostname, and a client then shows no such action.
     `0x7f.1`) is not a hostname;
   - the last label is not one of `local`, `localhost`, `internal`, `localdomain`, `lan`, `arpa`, `invalid`. A single label such as `intranet` is
     rejected by the first rule.
+- **`publicHostname(host)`** is the normalised host when it is valid, else null (core exposes it; the two URLs build on it).
 - **`changePasswordUrl(host)`** is `https://<normalised host>/.well-known/change-password`, and **`siteUrl(host)`** is `https://<normalised host>/`;
   null for an invalid host. No client probes the address (plan 13), and a client opens it with `noopener noreferrer`.
 
