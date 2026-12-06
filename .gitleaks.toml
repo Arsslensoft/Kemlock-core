@@ -10,3 +10,9 @@ description = "Test keys, certificates, vectors and sample secrets, made for the
 paths = [
   '''^test/''',
 ]
+
+[[allowlists]]
+description = "zxcvbn's frequency lists of common passwords and words, which the strength estimator ranks guesses against: no secrets"
+paths = [
+  '''^data/reports/strength_data\.json$''',
+]
