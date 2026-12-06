@@ -122,9 +122,6 @@ class Login implements VaultEntry<Login> {
   /// made in Kemlock.
   static const fromCsv = 'csv';
 
-  /// What [source] is for a login the Move from Vaultwarden brings in.
-  static const fromVaultwarden = 'vaultwarden';
-
   @override
   final String id;
 
@@ -166,8 +163,8 @@ class Login implements VaultEntry<Login> {
   /// False once the person asked not to be warned that its site offers a code and none is linked.
   final bool? codeWarning;
 
-  /// [fromAutofill] for a login AutoFill saved, [fromCsv] for one read from a CSV file, [fromVaultwarden] for one the Move from
-  /// Vaultwarden brought in, the exporter's name for one read from a Credential Exchange file; null for one made in Kemlock.
+  /// [fromAutofill] for a login AutoFill saved, [fromCsv] for one read from a CSV file, the exporter's name
+  /// for one read from a Credential Exchange file; null for one made in Kemlock.
   final String? source;
 
   /// Epoch ms the login was added.

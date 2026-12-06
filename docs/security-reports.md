@@ -80,8 +80,7 @@ Field rules:
 - **`imported`**: true when the login came from an import and is not from autofill. In core that is
   `source != null && source != 'autofill'`. Importers set `source`:
   - CXF uses the exporter's name;
-  - CSV now writes `"csv"`;
-  - Move from Vaultwarden writes `"vaultwarden"`.
+  - CSV now writes `"csv"`.
 
   Logins with `source == null` count as made in Kemlock. That includes older CSV imports, which had no
   `source`, and the change is accepted as documented.
