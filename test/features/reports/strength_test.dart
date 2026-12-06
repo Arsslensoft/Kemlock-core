@@ -12,7 +12,12 @@ import 'strength_tiny_data.dart';
 void main() {
   final data = StrengthData.fromJson(jsonDecode(File('data/reports/strength_data.json').readAsStringSync()) as Map<String, Object?>);
   final vectorFile = jsonDecode(File('test/vectors/reports/strength.json').readAsStringSync()) as Map<String, Object?>;
-  final vectors = (vectorFile['vectors'] as List<Object?>).cast<Map<String, Object?>>();
+  // strength_case.json: the lower-casing that differs between Dart's and JavaScript's toLowerCase (contract section 5)
+  final vectors = [
+    for (final name in ['strength.json', 'strength_case.json'])
+      ...((jsonDecode(File('test/vectors/reports/$name').readAsStringSync()) as Map<String, Object?>)['vectors'] as List<Object?>)
+          .cast<Map<String, Object?>>(),
+  ];
 
   group('the zxcvbn JavaScript vectors', () {
     test('there are vectors', () {
