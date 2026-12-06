@@ -79,7 +79,14 @@ class SpaceReportMeta {
   SpaceReportMeta withoutSite(String domain, {required int now}) {
     if (!isCritical(domain)) return this;
     final key = domain.trim().toLowerCase();
-    return SpaceReportMeta(criticalSites: [for (final site in criticalSites) if (site != key) site], changedAt: now, extra: extra);
+    return SpaceReportMeta(
+      criticalSites: [
+        for (final site in criticalSites)
+          if (site != key) site,
+      ],
+      changedAt: now,
+      extra: extra,
+    );
   }
 
   /// The JSON that is sealed: the label, the list, the time, then the unknown keys. Compact, with the keys in this order, which is

@@ -24,10 +24,7 @@ Map<String, KmChangePasswordRequest> requestsByEntryId({
   required String space,
 }) {
   final byItem = {for (final request in requests) request.itemId.toLowerCase(): request};
-  return {
-    for (final id in entryIds)
-      if (byItem[requestItemId(id, space)] case final request?) id: request,
-  };
+  return {for (final id in entryIds) id: ?byItem[requestItemId(id, space)]};
 }
 
 /// Whether the edit that turned [before] into [after] changed the password: [before] had one and it is not [after]'s (a missing

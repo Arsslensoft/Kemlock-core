@@ -17,7 +17,6 @@ library;
 import 'dart:typed_data';
 
 import '../../../crypto/account/encoding.dart';
-import '../../../models/json.dart';
 import 'km_api.dart';
 
 /// The largest sealed blob the server takes for a space's report data, 64 KiB.

@@ -11,7 +11,6 @@
 library;
 
 import '../spaces/space_state.dart';
-import '../spaces/space_types.dart';
 
 /// Whether [member] is a confirmed Owner or Admin of the space: they may manage every collection's items.
 bool isSpaceAdmin(SpaceState state, String member) {
