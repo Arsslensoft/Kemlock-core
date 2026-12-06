@@ -25,12 +25,7 @@ Identity _identityOf(List<Object?>? documents) => Identity(
       ? null
       : [
           for (final (index, item) in documents.indexed)
-            IdentityDocument(
-              id: 'd$index',
-              type: _field(item, 'type')!,
-              number: 'n$index',
-              expiresOn: _field(item, 'expiresOn'),
-            ),
+            IdentityDocument(id: 'd$index', type: _field(item, 'type')!, number: 'n$index', expiresOn: _field(item, 'expiresOn')),
         ],
 );
 
