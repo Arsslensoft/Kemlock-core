@@ -455,7 +455,11 @@ void main() {
         api: KmApi(
           MockClient(
             (request) async => request.method == 'GET'
-                ? _json({'sealed': b64urlEncode(await sealSpaceReportMeta(spaceKey: _key1, space: _space, keyVersion: 1, meta: meta)), 'keyVersion': 1, 'revision': 1})
+                ? _json({
+                    'sealed': b64urlEncode(await sealSpaceReportMeta(spaceKey: _key1, space: _space, keyVersion: 1, meta: meta)),
+                    'keyVersion': 1,
+                    'revision': 1,
+                  })
                 : _problem(403, 'forbidden'),
           ),
         ),
@@ -476,14 +480,15 @@ void main() {
 
   group('a list that is lost', () {
     // The device holds the key of version 2 only; the blob is under version 1
-    Future<SpaceReportMetaOutcome> reset(_FakeServer server, {SpaceKeyAt spaceKeyAt = _onlyNew, int keyVersion = 2}) => resetSpaceReportMeta(
-      connection: _connection(server),
-      space: _space,
-      key: _key2,
-      keyVersion: keyVersion,
-      spaceKeyAt: spaceKeyAt,
-      now: 99,
-    );
+    Future<SpaceReportMetaOutcome> reset(_FakeServer server, {SpaceKeyAt spaceKeyAt = _onlyNew, int keyVersion = 2}) =>
+        resetSpaceReportMeta(
+          connection: _connection(server),
+          space: _space,
+          key: _key2,
+          keyVersion: keyVersion,
+          spaceKeyAt: spaceKeyAt,
+          now: 99,
+        );
 
     test('is reported as one that can be reset, when the blob is under an older key than the current one', () async {
       final server = _FakeServer();

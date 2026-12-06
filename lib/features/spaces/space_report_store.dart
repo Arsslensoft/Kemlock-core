@@ -241,7 +241,9 @@ Future<SpaceReportMetaOutcome> resetSpaceReportMeta({
     }
     final fresh = SpaceReportMeta(changedAt: now);
     final sealed = await sealSpaceReportMeta(spaceKey: key, space: space, keyVersion: keyVersion, meta: fresh);
-    final result = await connection.call((token) => api.putReportMeta(connection.server, token, space, sealed, keyVersion, stored.revision));
+    final result = await connection.call(
+      (token) => api.putReportMeta(connection.server, token, space, sealed, keyVersion, stored.revision),
+    );
     switch (result) {
       case KmReportMetaStored(:final meta):
         return SpaceReportMetaWritten(fresh, meta.revision);

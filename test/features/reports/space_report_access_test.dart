@@ -137,15 +137,23 @@ void main() {
     });
 
     test('an Admin who holds a collection that shows passwords is not hidden from in an item whose collection is unknown', () {
-      final shown = (ChainBuilder(space)
-            ..create(alice)
-            ..invite(alice, carol, role: SpaceRole.admin, grants: {everyone: CollectionPermission.edit})
-            ..confirm(alice, carol)
-            ..seal(alice, [spaceKey, everyoneKey]))
-          .state;
-      final scope = spaceReportScope(state: shown, member: carol.id, itemCollections: const {'i1': 'unlisted'}, itemIds: const ['i1', 'i2']);
+      final shown =
+          (ChainBuilder(space)
+                ..create(alice)
+                ..invite(alice, carol, role: SpaceRole.admin, grants: {everyone: CollectionPermission.edit})
+                ..confirm(alice, carol)
+                ..seal(alice, [spaceKey, everyoneKey]))
+              .state;
+      final scope = spaceReportScope(
+        state: shown,
+        member: carol.id,
+        itemCollections: const {'i1': 'unlisted'},
+        itemIds: const ['i1', 'i2'],
+      );
       expect(scope.itemIds, {'i1', 'i2'});
-      expect(scope.hiddenPasswordIds, {'i1'}, reason: 'i1 is in a collection the chain doesn\'t have; i2\'s collection is unknown, and carol reads everyone');
+      expect(scope.hiddenPasswordIds, {
+        'i1',
+      }, reason: 'i1 is in a collection the chain doesn\'t have; i2\'s collection is unknown, and carol reads everyone');
     });
 
     test('a member with manage on one collection covers that collection\'s items only', () {
