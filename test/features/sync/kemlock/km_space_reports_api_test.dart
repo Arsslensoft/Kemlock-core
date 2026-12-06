@@ -168,6 +168,58 @@ void main() {
     });
   });
 
+  group('a replica', () {
+    http.Response homeOnly() => http.Response(
+      jsonEncode({
+        'type': 'urn:kemlock:problem:home-only',
+        'status': 409,
+        'home': {'server': _member, 'address': 'https://home.example.com'},
+      }),
+      409,
+      headers: {'content-type': 'application/problem+json', 'x-kemlock-home': 'https://home.example.com'},
+    );
+
+    test('answers every route with a home-only refusal, thrown as a KmSpaceHomeOnly that names the home', () async {
+      final api = _api((_) async => homeOnly(), []);
+      final blob = Uint8List.fromList([1, 2, 3]);
+      for (final call in <Future<Object?> Function()>[
+        () => api.changePasswordRequests(_server, 'tok', _space),
+        () => api.requestPasswordChange(_server, 'tok', _space, _item),
+        () => api.clearPasswordChangeRequest(_server, 'tok', _space, _item),
+        () => api.getReportMeta(_server, 'tok', _space),
+        () => api.putReportMeta(_server, 'tok', _space, blob, 1, 0),
+      ]) {
+        final error = await _error(call);
+        expect(error, isA<KmSpaceHomeOnly>());
+        final home = error! as KmSpaceHomeOnly;
+        expect(home.problem, KmProblem.stale);
+        expect(home.status, 409);
+        expect(home.slug, 'home-only');
+        expect(home.homeServer, _member);
+        expect(home.homeAddress, 'https://home.example.com');
+      }
+    });
+
+    test('takes the home\'s address from the header when the problem has none', () async {
+      final api = _api(
+        (_) async => http.Response(
+          jsonEncode({'type': 'urn:kemlock:problem:home-only', 'status': 409}),
+          409,
+          headers: {'content-type': 'application/problem+json', 'x-kemlock-home': 'https://home.example.com'},
+        ),
+        [],
+      );
+      final error = await _error(() => api.getReportMeta(_server, 'tok', _space));
+      expect((error! as KmSpaceHomeOnly).homeAddress, 'https://home.example.com');
+      expect((error as KmSpaceHomeOnly).homeServer, isNull);
+    });
+
+    test('is told apart from a stale revision, which stays a result of a put', () async {
+      final api = _api((_) async => _problem(409, 'stale-revision', {'currentRevision': 2}), []);
+      expect(await api.putReportMeta(_server, 'tok', _space, Uint8List.fromList([1]), 1, 0), isA<KmReportMetaStaleRevision>());
+    });
+  });
+
   group('the report data', () {
     final blob = Uint8List.fromList(List.generate(40, (i) => i));
 
