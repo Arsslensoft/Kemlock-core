@@ -51,8 +51,10 @@ void main() {
   });
 
   group('expiring entries', () {
-    ReportResult run(List<ReportDated> expiring) =>
-        report(ReportInput(now: _now, logins: [_login('l1')], expiring: expiring), strength: strength);
+    ReportResult run(List<ReportDated> expiring) => report(
+      ReportInput(now: _now, logins: [_login('l1')], expiring: expiring),
+      strength: strength,
+    );
 
     test('the first accepted entry of an id counts, and an ignored one does not take the id', () {
       final result = run(const [
@@ -80,9 +82,8 @@ void main() {
 
     test('a dismissal of expired by device and by sync both hold, and a renewed date alerts again', () {
       final date = utcDate(_now - 1);
-      ReportResult dismissed(Map<String, HealthIgnoreEntry> synced, Map<String, HealthIgnoreEntry> local) => run([
-        ReportDated(id: 'c1', type: DatedType.card, expiresAt: _now - 1, healthIgnore: synced, localIgnore: local),
-      ]);
+      ReportResult dismissed(Map<String, HealthIgnoreEntry> synced, Map<String, HealthIgnoreEntry> local) =>
+          run([ReportDated(id: 'c1', type: DatedType.card, expiresAt: _now - 1, healthIgnore: synced, localIgnore: local)]);
       expect(dismissed({'expired': HealthIgnoreEntry(at: 1, context: date)}, const {}).dismissed, ['expired:c1@$date']);
       expect(dismissed(const {}, {'expired': HealthIgnoreEntry(at: 1, context: date)}).dismissed, ['expired:c1@$date']);
       expect(dismissed({'expired': const HealthIgnoreEntry(at: 1, context: '2020-01-01')}, const {}).dismissed, isEmpty);
@@ -117,13 +118,26 @@ void main() {
     });
 
     test('is null without logins, 100 without penalty, and rounds to the nearest integer', () {
-      expect(reportScore(findings: const [], logins: const [], dated: const [ReportDated(id: 'c', type: 'card', expiresAt: 1)]), isNull);
+      expect(
+        reportScore(
+          findings: const [],
+          logins: const [],
+          dated: const [ReportDated(id: 'c', type: 'card', expiresAt: 1)],
+        ),
+        isNull,
+      );
       expect(score(3, 0), 100);
       // One login, one high finding (weight 4): 100 * 5 / (5 + 8) = 38.46, so 38
       expect(score(1, 1), 38);
       // One login, one medium finding (weight 2): 100 * 5 / (5 + 4) = 55.56, so 56
       expect(
-        reportScore(findings: [Finding(kind: FindingKind.noTwoStep, itemIds: ['l0'])], logins: [_login('l0')], dated: const []),
+        reportScore(
+          findings: [
+            Finding(kind: FindingKind.noTwoStep, itemIds: ['l0']),
+          ],
+          logins: [_login('l0')],
+          dated: const [],
+        ),
         56,
       );
     });

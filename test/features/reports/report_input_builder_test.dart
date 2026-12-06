@@ -110,11 +110,14 @@ void main() {
       },
     );
 
-    expect([for (final item in input.expiring) (item.id, item.type, item.expiresAt, item.pinned)], [
-      ('c1', DatedType.card, _end(2026, 12, 31), true),
-      ('i1', DatedType.passport, _end(2030, 1, 1), false),
-      ('k1', DatedType.sshKey, _end(2027, 3, 15), true),
-    ]);
+    expect(
+      [for (final item in input.expiring) (item.id, item.type, item.expiresAt, item.pinned)],
+      [
+        ('c1', DatedType.card, _end(2026, 12, 31), true),
+        ('i1', DatedType.passport, _end(2030, 1, 1), false),
+        ('k1', DatedType.sshKey, _end(2027, 3, 15), true),
+      ],
+    );
     expect(input.expiring.first.healthIgnore['expiring'], const HealthIgnoreEntry(at: 5, context: '2026-12-31'));
     expect(input.expiring.last.localIgnore.keys, ['expired']);
     expect(input.expiring.last.healthIgnore, isEmpty);
@@ -127,10 +130,16 @@ void main() {
       name: 'Mail',
       password: 'now',
       addedAt: 1,
-      previousPasswords: const [PreviousPassword(password: 'older', until: 5), PreviousPassword(password: 'oldest', until: 3)],
+      previousPasswords: const [
+        PreviousPassword(password: 'older', until: 5),
+        PreviousPassword(password: 'oldest', until: 3),
+      ],
     );
     final input = reportInputFromVault(
-      logins: [login, login.copyWith(id: 'l2')],
+      logins: [
+        login,
+        login.copyWith(id: 'l2'),
+      ],
       sites: const SiteMatcher(),
       now: 1000,
       hiddenPasswordIds: {'l2'},
@@ -157,7 +166,9 @@ void main() {
     expect(before.score, isNull);
     expect(card.extra, isEmpty);
 
-    final dismissed = card.copyWith(extra: withHealthIgnore(card.extra, 'expired', HealthIgnoreEntry(at: now, context: '2025-11-30')));
+    final dismissed = card.copyWith(
+      extra: withHealthIgnore(card.extra, 'expired', HealthIgnoreEntry(at: now, context: '2025-11-30')),
+    );
     expect(run(dismissed).findings, isEmpty);
     expect(run(dismissed).dismissed, ['expired:c1@2025-11-30']);
   });

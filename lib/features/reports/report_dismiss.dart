@@ -101,8 +101,7 @@ DatedItems restoreDated(
     ],
     identities: [
       for (final identity in identities)
-        if (finding.itemIds.contains(identity.id) && holds(identity.extra))
-          identity.copyWith(extra: cleared(identity.extra)).stamped(now),
+        if (finding.itemIds.contains(identity.id) && holds(identity.extra)) identity.copyWith(extra: cleared(identity.extra)).stamped(now),
     ],
     keys: [
       for (final key in keys)

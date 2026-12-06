@@ -136,7 +136,13 @@ void main() {
 
     test('only compromised-site findings count, on either side', () {
       final weak = Finding(kind: FindingKind.weak, itemIds: ['l1']);
-      expect(newCompromisedSites(const [], [weak, Finding(kind: FindingKind.exposed, itemIds: ['l2'])]), isEmpty);
+      expect(
+        newCompromisedSites(const [], [
+          weak,
+          Finding(kind: FindingKind.exposed, itemIds: ['l2']),
+        ]),
+        isEmpty,
+      );
       // An id of another kind never hides a compromised-site finding
       expect(newCompromisedSites([weak], [site('l1', '')]).single.id, 'compromisedSite:l1');
     });

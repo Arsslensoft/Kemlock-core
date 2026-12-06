@@ -36,8 +36,9 @@ List<String> _differences(Object? actual, Object? expected, String path) {
 void main() {
   final strength = StrengthData.fromJson(_read('data/reports/strength_data.json')! as Map<String, Object?>);
   final files = [
-    for (final dir in _dirs) ...(Directory(dir).listSync().whereType<File>().where((file) => file.path.endsWith('.json')).toList()
-      ..sort((a, b) => a.path.compareTo(b.path))),
+    for (final dir in _dirs)
+      ...(Directory(dir).listSync().whereType<File>().where((file) => file.path.endsWith('.json')).toList()
+        ..sort((a, b) => a.path.compareTo(b.path))),
   ];
 
   test('there are at least 25 vectors, with names of their own', () {

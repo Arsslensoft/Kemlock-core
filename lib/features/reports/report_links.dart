@@ -30,9 +30,8 @@ String? publicHostname(String host) {
 }
 
 /// Lower-cases `A` to `Z` and nothing else.
-String _asciiLower(String text) => String.fromCharCodes([
-  for (final unit in text.codeUnits) unit >= 0x41 && unit <= 0x5a ? unit + 0x20 : unit,
-]);
+String _asciiLower(String text) =>
+    String.fromCharCodes([for (final unit in text.codeUnits) unit >= 0x41 && unit <= 0x5a ? unit + 0x20 : unit]);
 
 /// `https://<host>/.well-known/change-password`, the page "Change on site" opens, or null when [host] is not a public hostname. No
 /// client asks the address first, and a client opens it with `noopener noreferrer`.

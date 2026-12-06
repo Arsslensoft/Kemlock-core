@@ -96,9 +96,7 @@ ReportResult report(ReportInput input, {required StrengthData strength, int phas
       final noPassword = !login.hiddenPassword && (password == null || password.isEmpty);
       final noWebsite = !login.uris.any((rule) => rule.uri.trim().isNotEmpty);
       if (noPassword || noWebsite) {
-        findings.add(
-          Finding(kind: FindingKind.missingFields, itemIds: [login.id], detail: {'password': noPassword, 'website': noWebsite}),
-        );
+        findings.add(Finding(kind: FindingKind.missingFields, itemIds: [login.id], detail: {'password': noPassword, 'website': noWebsite}));
       }
     }
   }
@@ -127,9 +125,7 @@ ReportResult report(ReportInput input, {required StrengthData strength, int phas
     } else {
       final days = remaining ~/ dayMs;
       if (days <= DatedType.leadDays[item.type]!) {
-        findings.add(
-          Finding(kind: FindingKind.expiring, itemIds: [item.id], context: context, detail: {'type': item.type, 'days': days}),
-        );
+        findings.add(Finding(kind: FindingKind.expiring, itemIds: [item.id], context: context, detail: {'type': item.type, 'days': days}));
       }
     }
   }
