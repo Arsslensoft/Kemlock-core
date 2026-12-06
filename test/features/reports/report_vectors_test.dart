@@ -11,6 +11,9 @@ import 'package:test/test.dart';
 
 const _dirs = ['test/vectors/reports/phase1', 'test/vectors/reports/phase2'];
 
+/// The `format` of the files this runner reads. A vector file of another format (the link and builder vectors) has its own runner.
+const _format = 'kemlock-report-vectors';
+
 Object? _read(String path) => jsonDecode(File(path).readAsStringSync());
 
 /// What differs between [actual] and [expected], one line each. `guessesLog10` may differ by 0.01, as the contract says; every
@@ -39,13 +42,13 @@ void main() {
     for (final dir in _dirs)
       ...(Directory(dir).listSync().whereType<File>().where((file) => file.path.endsWith('.json')).toList()
         ..sort((a, b) => a.path.compareTo(b.path))),
-  ];
+  ].where((file) => (_read(file.path)! as Map<String, Object?>)['format'] == _format).toList();
 
   test('there are at least 25 vectors, with names of their own', () {
     final names = <String>[];
     for (final file in files) {
       final doc = _read(file.path)! as Map<String, Object?>;
-      expect(doc['format'], 'kemlock-report-vectors');
+      expect(doc['format'], _format);
       expect(doc['version'], 1);
       expect(doc['phase'], anyOf(1, 2));
       names.addAll([for (final item in doc['cases']! as List<Object?>) (item! as Map<String, Object?>)['name']! as String]);
