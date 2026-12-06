@@ -185,6 +185,58 @@ void main() {
     expect(refresh().inUse(current).twoFactor, same(current.twoFactor));
   });
 
+  test('does not ask again within a day after a refresh that failed, and keeps the time and the breach of the last success', () async {
+    await run();
+    final success = now.millisecondsSinceEpoch;
+    final latest = (jsonDecode(store.getItem(keyReportListsCheck)!) as Map<String, Object?>)['latest'];
+    expect(latest, isA<String>());
+
+    now = now.add(const Duration(hours: 25));
+    lists.failing['passkeys-api.2fa.directory/v1/supported.json'] = 500;
+    await run();
+    expect(lists.requests, isNotEmpty);
+    final attempt = now.millisecondsSinceEpoch;
+    expect(refresh().lastCheckAt, success);
+    expect(refresh().lastAttemptAt, attempt);
+    expect((jsonDecode(store.getItem(keyReportListsCheck)!) as Map<String, Object?>)['latest'], latest);
+
+    lists.requests.clear();
+    now = now.add(const Duration(hours: 23));
+    expect(await run(), isEmpty);
+    expect(lists.requests, isEmpty);
+
+    now = now.add(const Duration(hours: 2));
+    await run();
+    expect(lists.requests, isNotEmpty);
+  });
+
+  test('counts a first refresh that failed as an attempt, and a value from before attemptedAt as attempted at its at', () async {
+    lists.failing['haveibeenpwned.com/api/v3/latestbreach'] = 500;
+    await run();
+    expect(refresh().lastCheckAt, isNull);
+    expect(refresh().lastAttemptAt, now.millisecondsSinceEpoch);
+    lists.requests.clear();
+    expect(await run(), isEmpty);
+    expect(lists.requests, isEmpty);
+
+    store.setItem(keyReportListsCheck, jsonEncode({'at': now.millisecondsSinceEpoch, 'latest': 'Adobe'}));
+    expect(refresh().lastAttemptAt, now.millisecondsSinceEpoch);
+    expect(await run(), isEmpty);
+    expect(lists.requests, isEmpty);
+  });
+
+  test('takes a list in which only one entry is bad', () async {
+    lists.twoFactor = [
+      ['a.example', <String, Object?>{}],
+      ['not a domain', <String, Object?>{}],
+      ['b.example', 'x'],
+      ['c.example', <String, Object?>{}],
+    ];
+    expect(await run(), contains(ReportList.twoFactor));
+    expect(refresh().storedTwoFactor()!.sites.keys, ['a.example', 'c.example']);
+    expect(refresh().lastCheckAt, now.millisecondsSinceEpoch);
+  });
+
   test('ignores an answer past 8 MiB', () async {
     final oversized = MockClient((request) async {
       if (request.url.path.endsWith('totp.json')) return http.Response.bytes(List.filled(ReportListsRefresh.maxBytes + 1, 0x20), 200);

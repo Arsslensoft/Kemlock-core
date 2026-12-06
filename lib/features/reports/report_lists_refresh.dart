@@ -1,7 +1,7 @@
 /// Keeping the report lists current (docs/security-reports.md, section 8): while the synced `listRefresh` setting is on, and never in
 /// offline mode, the device asks Have I Been Pwned whether it listed a breach the device doesn't know and takes its list if so, and
 /// asks 2FA Directory for its two-step and passkey lists. At most once a day. The requests are the same from every device and
-/// carry nothing from the vault. A check that fails changes nothing and is tried again the next time.
+/// carry nothing from the vault. A check that fails changes no list, but it counts as an attempt: the device does not ask again within the day.
 ///
 /// Every refreshed list is checked before it is kept: it parses under the strict schema of [BreachesFile] / [SitesFile], it has at
 /// least half the entries of the copy in use, its body is at most 8 MiB, its address fields are `https://`, and the request went to
@@ -33,7 +33,10 @@ const keyReportTwoFactor = 'backmycodes_report_two_factor';
 /// The passkey list a refresh took.
 const keyReportPasskeys = 'backmycodes_report_passkeys';
 
-/// When the last refresh was made, in epoch ms, and the latest breach it saw: `{"at": 1763200000000, "latest": "Adobe"}`.
+/// When the last refresh was tried and when one last succeeded, in epoch ms, and the latest breach that success saw:
+/// `{"at": 1763200000000, "latest": "Adobe", "attemptedAt": 1763286400000}`. `at` and `latest` change only when every source
+/// answered; `attemptedAt` is written on every attempt, and the 24 hours between runs are counted from it. A value written before
+/// `attemptedAt` existed counts as attempted at its `at`.
 const keyReportListsCheck = 'backmycodes_report_lists_check';
 
 /// Where the lists are asked for.
@@ -92,18 +95,25 @@ class ReportListsRefresh {
     );
   }
 
-  /// When the last refresh was made (epoch ms), or null when there was none.
+  /// When the last refresh succeeded (epoch ms: every source answered), or null when none did.
   int? get lastCheckAt => _lastCheck().at;
 
+  /// When the last refresh was tried (epoch ms), whether or not it succeeded, or null when none was.
+  int? get lastAttemptAt => _lastCheck().attemptedAt;
+
   /// Refreshes the lists newer than [current], and returns the ones it stored. With [listRefresh] off, or in [offline] mode,
-  /// nothing is asked and nothing changes. Unless [force], nothing is asked either when a refresh was made in the last 24 hours.
-  /// Never throws: a list that can't be had, or fails a check, is skipped, and the time of the last refresh stays as it was so
-  /// the next run tries again.
+  /// nothing is asked and nothing changes. Unless [force], nothing is asked either when a refresh was tried in the last 24 hours,
+  /// whether it succeeded or not, so a source that keeps failing is not asked on every run.
+  /// Never throws: a list that can't be had, or fails a check, is skipped; the time of the last success stays as it was, and the
+  /// time of this attempt is kept.
   Future<Set<ReportList>> run(ReportLists current, {required bool listRefresh, required bool offline, bool force = false}) async {
     if (!listRefresh || offline) return const {};
-    final (:at, :latest) = _lastCheck();
+    final (:at, :latest, :attemptedAt) = _lastCheck();
     final time = now();
-    final recent = at != null && time.millisecondsSinceEpoch - at < interval.inMilliseconds && time.millisecondsSinceEpoch >= at;
+    final recent =
+        attemptedAt != null &&
+        time.millisecondsSinceEpoch - attemptedAt < interval.inMilliseconds &&
+        time.millisecondsSinceEpoch >= attemptedAt;
     if (!force && recent) return const {};
     final day = time.toUtc().toIso8601String().substring(0, 10);
     final stored = <ReportList>{};
@@ -145,7 +155,15 @@ class ReportListsRefresh {
       }
     }
 
-    if (!failed) store.setItem(keyReportListsCheck, jsonEncode({'at': time.millisecondsSinceEpoch, 'latest': ?newest}));
+    final success = !failed;
+    store.setItem(
+      keyReportListsCheck,
+      jsonEncode({
+        'at': success ? time.millisecondsSinceEpoch : at,
+        'latest': success ? newest : latest,
+        'attemptedAt': time.millisecondsSinceEpoch,
+      }),
+    );
     return stored;
   }
 
@@ -183,15 +201,17 @@ class ReportListsRefresh {
     return utf8.decode(response.bodyBytes);
   }
 
-  ({int? at, String? latest}) _lastCheck() {
+  ({int? at, String? latest, int? attemptedAt}) _lastCheck() {
     try {
       final json = jsonDecode(store.getItem(keyReportListsCheck) ?? '');
       if (json is Map<String, Object?>) {
-        return (at: json['at'] is int ? json['at']! as int : null, latest: json['latest'] is String ? json['latest']! as String : null);
+        final at = json['at'] is int ? json['at']! as int : null;
+        final attempted = json['attemptedAt'] is int ? json['attemptedAt']! as int : null;
+        return (at: at, latest: json['latest'] is String ? json['latest']! as String : null, attemptedAt: attempted ?? at);
       }
     } catch (_) {
       // Nothing recorded, or not as this version writes it: check again
     }
-    return (at: null, latest: null);
+    return (at: null, latest: null, attemptedAt: null);
   }
 }

@@ -298,6 +298,13 @@ Each client registers the `sites` keys by registrable domain when it loads them.
   - it has at least half the entries of the bundled copy;
   - its body is at most 8 MiB;
   - its URL fields are `https://` only.
+- **Entries:** an entry of a 2FA Directory list that is not a `[domain, entry]` pair, or whose domain is not a domain, or whose
+  entry is not an object, is skipped, and the rest of the list is used. One bad entry never costs the list; the half-the-entries
+  check above still refuses a list that lost too many. An answer that is neither an object nor a list fails as a whole.
+- **Attempts:** the device records the time of every attempt (`attemptedAt`), whether or not every source answered, and asks again
+  only 24 hours after the last attempt (a forced refresh excepts). A source that keeps failing is therefore asked once a day, not on
+  every run. `at` (the last full success) and `latest` (the newest breach name that success saw) change only when every source
+  answered; a stored value without `attemptedAt` counts as attempted at its `at`.
 - A list that fails a check is ignored, and the bundled copy stays in use. Signature checking of the
   `.sig` files is deferred until the signing key fingerprint can be pinned (the plan's verify list).
 

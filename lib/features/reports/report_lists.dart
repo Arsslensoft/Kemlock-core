@@ -133,7 +133,9 @@ class SitesFile {
 
   /// The file for a 2FA Directory answer, [generated] the day it was read: an object of `domain: entry` (v4's `totp.json`,
   /// the passkey list) or a list of `[domain, entry]` pairs. A domain is lower-cased; a `documentation` that is not an
-  /// `https://` address is dropped. Throws a [FormatException] for anything else.
+  /// `https://` address is dropped. An entry that is not a `[domain, entry]` pair, or whose domain isn't one, is skipped: one bad
+  /// entry never costs the list (the size check of a refresh still refuses a list that lost too many). Throws a [FormatException]
+  /// when the answer is not an object or a list at all.
   factory SitesFile.fromUpstream(Object? json, {required String generated, required String source, required String licence}) {
     final pairs = switch (json) {
       final Map<String, Object?> map => map.entries.map((entry) => [entry.key, entry.value]).toList(),
@@ -142,12 +144,12 @@ class SitesFile {
     };
     final found = <String, SiteInfo>{};
     for (final pair in pairs) {
-      if (pair is! List<Object?> || pair.length != 2) throw const FormatException('an entry is not a [domain, entry] pair');
+      if (pair is! List<Object?> || pair.length != 2) continue;
       final [key, value] = pair;
-      if (key is! String) throw const FormatException('a domain is not text');
+      if (key is! String) continue;
       final domain = key.trim().toLowerCase();
-      if (!_domainForm.hasMatch(domain)) throw FormatException('"$key" is not a domain');
-      final documentation = _object(value, domain)['documentation'];
+      if (!_domainForm.hasMatch(domain) || value is! Map<String, Object?>) continue;
+      final documentation = value['documentation'];
       final info = SiteInfo(documentation: documentation is String && isHttpsUrl(documentation) ? documentation : null);
       final held = found[domain];
       if (held == null || (held.documentation == null && info.documentation != null)) found[domain] = info;

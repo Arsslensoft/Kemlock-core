@@ -99,12 +99,26 @@ void main() {
       expect(file.sites['a.example']!.documentation, 'https://a.example/2fa');
     });
 
-    test('refuse what is not a domain, an entry or a pair', () {
-      expect(() => read({'not a domain': <String, Object?>{}}), throwsFormatException);
-      expect(() => read({'a.example': 'x'}), throwsFormatException);
-      expect(() => read(['a.example']), throwsFormatException);
+    test('refuse an answer that is not an object or a list', () {
       expect(() => read('a'), throwsFormatException);
-      expect(() => read({'a.example/path': <String, Object?>{}}), throwsFormatException);
+      expect(() => read(3), throwsFormatException);
+      expect(() => read(null), throwsFormatException);
+    });
+
+    test('skip an entry that is not a domain, an entry or a pair, and keep the rest of the list', () {
+      expect(read({'not a domain': <String, Object?>{}}).sites, isEmpty);
+      expect(read({'a.example': 'x'}).sites, isEmpty);
+      expect(read(['a.example']).sites, isEmpty);
+      expect(read({'a.example/path': <String, Object?>{}}).sites, isEmpty);
+      final file = read([
+        ['a.example', <String, Object?>{}],
+        ['not a domain', <String, Object?>{}],
+        ['b.example', 'x'],
+        'c.example',
+        [3, <String, Object?>{}],
+        ['d.example', <String, Object?>{}],
+      ]);
+      expect(file.sites.keys, ['a.example', 'd.example']);
     });
 
     test('drop an address that is not https, has a space or has no host', () {
