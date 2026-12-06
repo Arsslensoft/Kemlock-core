@@ -177,7 +177,7 @@ class _Mapper {
           for (final field in fields) {
             if (field.value.trim().isEmpty) continue;
             if (holdsKey && keyExpiry == null && field.fieldType == 'date' && field.label?.trim() == cxfKeyExpiryLabel) {
-              keyExpiry = _date(field.value.trim());
+              keyExpiry = _realDate(field.value.trim());
               if (keyExpiry != null) continue;
             }
             customLines.add(_line(field.label, field));
@@ -562,3 +562,13 @@ List<String>? _tagList(Iterable<String> tags) {
 
 /// `YYYY-MM-DD` as it is; null for anything else.
 String? _date(String? value) => value != null && _fullDate.hasMatch(value) ? value : null;
+
+/// [value] when it is `yyyy-mm-dd` and names a day that exists (`2027-02-30` doesn't), else null.
+String? _realDate(String? value) {
+  final date = _date(value);
+  if (date == null) return null;
+  final month = int.parse(date.substring(5, 7));
+  final day = int.parse(date.substring(8));
+  final real = DateTime.utc(int.parse(date.substring(0, 4)), month, day);
+  return real.month == month && real.day == day ? date : null;
+}
