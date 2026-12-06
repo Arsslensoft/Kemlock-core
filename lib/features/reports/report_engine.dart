@@ -92,7 +92,8 @@ ReportResult report(ReportInput input, {required StrengthData strength}) {
 
 /// The inputs the strength estimator gets for [login], in this order (the order ranks them, and so changes a guess count):
 /// its name and username lower-cased, the part of the username before an `@`, then each of its domains followed by its first
-/// label (`example` for `example.com`). An empty string is left out, and nothing is de-duplicated.
+/// label (`example` for `example.com`), the domains sorted by UTF-16 code unit. An empty string is left out, and nothing is
+/// de-duplicated.
 List<String> reportUserInputs(ReportLogin login) {
   final inputs = <String>[];
   void add(String text) {
@@ -104,7 +105,8 @@ List<String> reportUserInputs(ReportLogin login) {
   add(username);
   final at = username.indexOf('@');
   if (at > 0) add(username.substring(0, at));
-  for (final domain in login.domains) {
+  // Sorted by UTF-16 code unit, as the contract says the client hands them over, so the order stored never changes a result
+  for (final domain in [...login.domains]..sort()) {
     add(domain);
     final dot = domain.indexOf('.');
     add(dot > 0 ? domain.substring(0, dot) : domain);

@@ -71,7 +71,10 @@ Field rules:
 
 - **`password`**: null or `""` means the login has no password.
 - **`domains`**: the registrable domains (eTLD+1) of the login's sites, worked out by the client's own
-  matcher (the Public Suffix List), lower case, de-duplicated. Rules with `match` 4 (regular
+  matcher (the Public Suffix List), lower case, de-duplicated and sorted ascending by UTF-16 code unit (the order of
+  JavaScript's default `sort()` and of Dart's string comparison; Rust compares `Vec<u16>`, not UTF-8 bytes or code points).
+  The order matters, since it ranks the `weak` check's `userInputs`, so the engine sorts the list the same way itself before it
+  uses it, and a list stored in another order gives the same result. Rules with `match` 4 (regular
   expression) or 5 (never) contribute no domain. The engine never parses a public suffix itself.
 - **`uris`**: the login's `WebsiteRule`s exactly as stored. `match` is a `WebsiteMatch` number or null.
 - **`imported`**: true when the login came from an import and is not from autofill. In core that is
@@ -156,7 +159,7 @@ and `historyReused`.
   - the login's `name`, lower-cased;
   - its `username`, lower-cased;
   - the `username` local part before the first `@`, when there is an `@` and something before it;
-  - for each of `domains` in order: the domain, then its first label (`example` for `example.com`; the domain again when it
+  - for each of `domains`, sorted by UTF-16 code unit: the domain, then its first label (`example` for `example.com`; the domain again when it
     has no dot).
 
   An empty string is left out. Nothing is de-duplicated.
