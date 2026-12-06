@@ -569,3 +569,14 @@ Dates of expiry live where the item already keeps them, and one field is new:
   WebDAV carry whole bodies, so the field travels with the key.
 - **Fixtures:** `test/fixtures/reports/phase2/key-expiry.json` holds key bodies from before the field, with it, and with a member of
   another shape; `report_dated_test.dart` opens them.
+
+## 12. Known gaps per client
+
+A client that can't build part of the input leaves it out, and the engine reports what it is given. These are the gaps today, so a
+missing finding is read as "not checked", not as "clean":
+
+- **Amethystora Vault** reports no `passkeyAvailable`: it can't see the person's passkeys, so `passkeys` is empty and the finding
+  would fire for every login of a site that offers one. It also builds no cards or identity documents, so its `expiring` holds keys
+  only.
+- **The web vault** reads no PGP expiry from key material: it passes no `pgpKey` entry, and a PGP key's expiry is not reported there.
+  The `expiresOn` of other keys is read as in §2.
