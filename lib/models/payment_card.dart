@@ -214,6 +214,7 @@ class PaymentCard implements VaultEntry<PaymentCard> {
   };
 
   /// A copy with the given fields changed. Pass [unset] to remove an optional field.
+  /// [extra] replaces the keys this version doesn't know, which `healthIgnore` is one of (see `health_ignore.dart`).
   PaymentCard copyWith({
     String? id,
     String? name,
@@ -235,6 +236,7 @@ class PaymentCard implements VaultEntry<PaymentCard> {
     Object? updatedAt = keep,
     List<ItemLink>? links,
     List<CustomField>? fields,
+    Map<String, Object?>? extra,
   }) => PaymentCard(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -256,7 +258,7 @@ class PaymentCard implements VaultEntry<PaymentCard> {
     updatedAt: pick(updatedAt, this.updatedAt),
     links: links ?? this.links,
     fields: fields ?? this.fields,
-    extra: extraSetting(extra, links: links != null, fields: fields != null),
+    extra: extraSetting(extra ?? this.extra, links: links != null, fields: fields != null),
   );
 
   @override

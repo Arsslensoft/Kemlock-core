@@ -203,6 +203,7 @@ class VaultKey implements VaultEntry<VaultKey> {
   /// A copy with the given fields changed. Pass [unset] to remove an
   /// optional field. The algorithm and the kind never change, and the
   /// halves change only through [withHalves].
+  /// [extra] replaces the keys this version doesn't know, which `healthIgnore` is one of (see `health_ignore.dart`).
   VaultKey copyWith({
     String? id,
     String? name,
@@ -216,6 +217,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     Object? expiresOn = keep,
     List<ItemLink>? links,
     List<CustomField>? fields,
+    Map<String, Object?>? extra,
   }) => VaultKey(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -236,7 +238,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     expiresOn: pick(expiresOn, this.expiresOn),
     links: links ?? this.links,
     fields: fields ?? this.fields,
-    extra: extraSetting(extra, links: links != null, fields: fields != null),
+    extra: extraSetting(extra ?? this.extra, links: links != null, fields: fields != null),
   );
 
   /// This key once its private half moved to an OpenPGP card (design
