@@ -121,7 +121,10 @@ List<int> _hexNumbers(String data) => [
 final _cased = _Ranges.parse(jsCased);
 final _ignorable = _Ranges.parse(jsCaseIgnorable);
 
-final _runTokens = [for (final token in jsLowerRuns.split(RegExp(r'\s+'))) if (token.isNotEmpty) token];
+final _runTokens = [
+  for (final token in jsLowerRuns.split(RegExp(r'\s+')))
+    if (token.isNotEmpty) token,
+];
 final _runStarts = [for (var i = 0; i < _runTokens.length; i += 4) int.parse(_runTokens[i], radix: 16)];
 final _runEnds = [for (var i = 1; i < _runTokens.length; i += 4) int.parse(_runTokens[i], radix: 16)];
 final _runDeltas = [for (var i = 2; i < _runTokens.length; i += 4) int.parse(_runTokens[i])];

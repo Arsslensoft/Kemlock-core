@@ -25,10 +25,7 @@ void main() {
       sites: const SiteMatcher(),
       now: 1000,
       deviceIgnores: {
-        'l1': {
-          'weak': const HealthIgnoreEntry(at: 90),
-          'old': const HealthIgnoreEntry(at: 10),
-        },
+        'l1': {'weak': const HealthIgnoreEntry(at: 90), 'old': const HealthIgnoreEntry(at: 10)},
       },
     );
 
