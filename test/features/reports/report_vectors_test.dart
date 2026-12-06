@@ -9,7 +9,7 @@ import 'package:kemlock_core/features/reports/report_types.dart';
 import 'package:kemlock_core/features/reports/strength/strength.dart';
 import 'package:test/test.dart';
 
-const _dir = 'test/vectors/reports/phase1';
+const _dirs = ['test/vectors/reports/phase1', 'test/vectors/reports/phase2'];
 
 Object? _read(String path) => jsonDecode(File(path).readAsStringSync());
 
@@ -35,8 +35,10 @@ List<String> _differences(Object? actual, Object? expected, String path) {
 
 void main() {
   final strength = StrengthData.fromJson(_read('data/reports/strength_data.json')! as Map<String, Object?>);
-  final files = Directory(_dir).listSync().whereType<File>().where((file) => file.path.endsWith('.json')).toList()
-    ..sort((a, b) => a.path.compareTo(b.path));
+  final files = [
+    for (final dir in _dirs) ...(Directory(dir).listSync().whereType<File>().where((file) => file.path.endsWith('.json')).toList()
+      ..sort((a, b) => a.path.compareTo(b.path))),
+  ];
 
   test('there are at least 25 vectors, with names of their own', () {
     final names = <String>[];
@@ -44,6 +46,7 @@ void main() {
       final doc = _read(file.path)! as Map<String, Object?>;
       expect(doc['format'], 'kemlock-report-vectors');
       expect(doc['version'], 1);
+      expect(doc['phase'], anyOf(1, 2));
       names.addAll([for (final item in doc['cases']! as List<Object?>) (item! as Map<String, Object?>)['name']! as String]);
     }
     expect(names.length, greaterThanOrEqualTo(25));
@@ -52,7 +55,9 @@ void main() {
 
   for (final file in files) {
     final doc = _read(file.path)! as Map<String, Object?>;
-    group(doc['check']! as String, () {
+    // A file's header says which phase's rules its vectors were written for (contract section 1)
+    final phase = doc['phase']! as int;
+    group('phase $phase: ${doc['check']}', () {
       for (final item in doc['cases']! as List<Object?>) {
         final vector = item! as Map<String, Object?>;
         final input = vector['input']! as Map<String, Object?>;
@@ -64,12 +69,16 @@ void main() {
           expect(_differences(jsonDecode(jsonEncode(parsed.toJson())), input, ''), isEmpty);
           expect(_differences(jsonDecode(jsonEncode(ReportResult.fromJson(expected).toJson())), expected, ''), isEmpty);
 
-          final result = jsonDecode(jsonEncode(report(parsed, strength: strength).toJson()));
+          final result = jsonDecode(jsonEncode(report(parsed, strength: strength, phase: phase).toJson()));
           expect(_differences(result, expected, ''), isEmpty);
 
-          // The order the logins come in changes nothing, nor does the random key the grouping uses
-          final shuffled = ReportInput.fromJson({...input, 'logins': (input['logins']! as List<Object?>).reversed.toList()});
-          expect(_differences(jsonDecode(jsonEncode(report(shuffled, strength: strength).toJson())), expected, ''), isEmpty);
+          // The order the logins and dated items come in changes nothing, nor does the random key the grouping uses
+          final shuffled = ReportInput.fromJson({
+            ...input,
+            'logins': (input['logins']! as List<Object?>).reversed.toList(),
+            'expiring': (input['expiring']! as List<Object?>).reversed.toList(),
+          });
+          expect(_differences(jsonDecode(jsonEncode(report(shuffled, strength: strength, phase: phase).toJson())), expected, ''), isEmpty);
         });
       }
     });
