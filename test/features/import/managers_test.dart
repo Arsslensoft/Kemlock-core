@@ -106,6 +106,55 @@ void main() {
       expect(result.skipped, 2);
     });
 
+    test('leaves archived items and items marked trashed out, and gives a month-year expiry its first day', () async {
+      Map<String, Object?> note(String title, Map<String, Object?> extra) => {
+        'categoryUuid': '003',
+        'details': {'notesPlain': 'x', 'sections': <Object?>[]},
+        'overview': {'title': title},
+        ...extra,
+      };
+      final json = {
+        'accounts': [
+          {
+            'vaults': [
+              {
+                'attrs': {'name': 'Personal'},
+                'items': [
+                  note('Kept', {}),
+                  note('Shelved', {'state': 'archived'}),
+                  note('Binned', {'trashed': true}),
+                  {
+                    'categoryUuid': '106',
+                    'details': {
+                      'sections': [
+                        {
+                          'fields': [
+                            {'id': 'number', 'title': 'number', 'value': {'string': 'X1'}},
+                            {
+                              'id': 'expiry_date',
+                              'title': 'expiry date',
+                              'value': {'monthYear': 203006},
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                    'overview': {'title': 'Passport'},
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+
+      final result = await _read(ImportSource.onePassword, jsonEncode(json));
+
+      expect(result.notes.map((n) => n.title), ['Kept']);
+      expect(result.skips, [const ImportSkip('Shelved', SkipReason.trashed), const ImportSkip('Binned', SkipReason.trashed)]);
+      expect(result.identities.single.documents!.single.expiresOn, '2030-06-01');
+    });
+
     test('reads an SSH key item', () async {
       final key = File('test/fixtures/keys/openssh/ed25519').readAsStringSync();
       final ssh = await _read(
@@ -300,6 +349,17 @@ void main() {
     });
   });
 
+  test("leaves the archived rows of 1Password's CSV out", () async {
+    const text = 'Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\n'
+        'Live,https://live.example,a,pw,,false,false,,\n'
+        'Shelved,https://old.example,b,pw2,,false,true,,\n';
+
+    final result = await _read(ImportSource.onePassword, text);
+
+    expect(result.logins.map((l) => l.name), ['Live']);
+    expect(result.skips, [const ImportSkip('Shelved', SkipReason.trashed)]);
+  });
+
   group('LastPass CSV', () {
     late ForeignImport result;
     setUpAll(() async => result = await _read(ImportSource.lastPass, _fixture('lastpass.csv')));
@@ -442,6 +502,61 @@ void main() {
       await expectLater(_read(ImportSource.protonPass, encrypted), _throwsCode(ImportErrorCode.protonEncrypted));
     });
 
+    test('reads the encrypted form by its mark alone, an identity\'s extra groups, a Wi-Fi item and an SSH key', () async {
+      final encrypted = jsonEncode({'version': '1', 'encrypted': true, 'salt': 'abc', 'content': 'bm90LXBncA=='});
+      await expectLater(_read(ImportSource.protonPass, encrypted), _throwsCode(ImportErrorCode.protonEncrypted));
+
+      Map<String, Object?> item(String type, Map<String, Object?> content) => {
+        'state': 1,
+        'data': {
+          'metadata': {'name': type},
+          'extraFields': <Object?>[],
+          'type': type,
+          'content': content,
+        },
+      };
+      Map<String, Object?> field(String name, String value) => {
+        'fieldName': name,
+        'type': 'text',
+        'data': {'content': value},
+      };
+      final json = {
+        'vaults': {
+          'v': {
+            'items': [
+              item('identity', {
+                'firstName': 'Alex',
+                'extraWorkDetails': [field('Badge', 'B-7')],
+                'extraSections': [
+                  {
+                    'sectionName': 'More',
+                    'sectionFields': [field('Nickname', 'Al')],
+                  },
+                ],
+              }),
+              item('wifi', {
+                'ssid': 'example-net',
+                'password': 'wifi-pw',
+                'security': 1,
+                'sections': <Object?>[],
+              }),
+              item('sshKey', {'privateKey': 'not a key'}),
+            ],
+          },
+        },
+      };
+
+      final result = await _read(ImportSource.protonPass, jsonEncode(json));
+
+      expect(_fields(result.identities.single.fields), [('Badge', 'B-7', CustomFieldKind.text), ('Nickname', 'Al', CustomFieldKind.text)]);
+      expect(_fields(result.notes.single.fields), [
+        ('SSID', 'example-net', CustomFieldKind.text),
+        ('Password', 'wifi-pw', CustomFieldKind.hidden),
+        ('Security', '1', CustomFieldKind.text),
+      ]);
+      expect(result.skips, [const ImportSkip('sshKey', SkipReason.sshKey)]);
+    });
+
     test('reads a login, with the email kept as a field beside the user name, extra fields and the code', () {
       final login = result.logins.first;
       expect(
@@ -524,6 +639,45 @@ void main() {
       expect((result.notes.single.title, result.notes.single.text), ('Wi-Fi', 'network: example-net'));
     });
 
+    test('leaves archived items out, and keeps a login or password item without a password as a login', () async {
+      final json = {
+        'items': [
+          {
+            'uuid': 'a1',
+            'title': 'Passwordless',
+            'category': 'login',
+            'fields': [
+              {'label': 'Username', 'type': 'username', 'value': 'me'},
+              {'label': 'Website', 'type': 'url', 'value': 'https://passwordless.example'},
+            ],
+          },
+          {
+            'uuid': 'a2',
+            'title': 'Shelved',
+            'category': 'login',
+            'archived': 1,
+            'fields': [
+              {'label': 'Password', 'type': 'password', 'value': 'x'},
+            ],
+          },
+          {
+            'uuid': 'a3',
+            'title': 'Other thing',
+            'category': 'computer',
+            'fields': [
+              {'label': 'Name', 'type': 'text', 'value': 'box'},
+            ],
+          },
+        ],
+      };
+
+      final result = await _read(ImportSource.enpass, jsonEncode(json));
+
+      expect(result.logins.map((l) => (l.name, l.username, l.password)), [('Passwordless', 'me', null)]);
+      expect(result.notes.map((n) => n.title), ['Other thing']);
+      expect(result.skips, [const ImportSkip('Shelved', SkipReason.trashed)]);
+    });
+
     test('reads another category with a password as a login, and lists the trashed item', () {
       final router = result.logins.firstWhere((l) => l.name == 'Router');
       expect((router.username, router.password, router.rules.single.uri), ('admin', 'router-pw', 'http://192.168.1.1'));
@@ -586,6 +740,15 @@ void main() {
     test('uses the guess without a mapping, and refuses a mapping of no useful column', () async {
       expect((await _read(ImportSource.genericCsv, text)).logins.single.password, 'hunter2');
       await expectLater(_read(ImportSource.genericCsv, text, mapping: {'note': 3}), _throwsCode(ImportErrorCode.unsupported));
+    });
+
+    test("takes off the guard a spreadsheet's export puts before a formula character, but not from a password", () async {
+      const guarded = "Site,Login,Secret,Remarks,Other\n'=Shop,'-bob,'+pw,'@note,x\n";
+
+      final mapping = {'name': 0, 'username': 1, 'password': 2, 'note': 3};
+      final login = (await _read(ImportSource.genericCsv, guarded, mapping: mapping)).logins.single;
+
+      expect((login.name, login.username, login.password, login.note), ('=Shop', '-bob', "'+pw", '@note'));
     });
 
     test('is not a CSV when it has one column or nothing under the header', () {

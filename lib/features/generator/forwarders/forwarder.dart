@@ -218,6 +218,10 @@ abstract class Forwarder {
 
   /// Sends [request] and gives the answer, whose status is a success; any other is thrown as the [ForwarderException] it means.
   /// [token] is taken out of anything the service said before it is kept.
+  ///
+  /// After [timeout] the call throws [ForwarderProblem.timeout] and whatever the service answers later is dropped, never used. The
+  /// request itself can't be recalled, so the service may still have made an alias nobody was told the address of (an orphan alias
+  /// the person can delete in the service's own app); a host says so when it reports the timeout.
   Future<http.Response> send(http.Request request, String token) async {
     if (request.url.scheme != 'https') throw const ForwarderException(ForwarderProblem.insecureUrl);
     final http.Response response;

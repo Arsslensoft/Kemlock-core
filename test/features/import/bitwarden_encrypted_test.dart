@@ -155,6 +155,8 @@ void main() {
         _throwsCode(ImportErrorCode.bitwardenEncrypted),
       );
       expect(const ImportError(ImportErrorCode.bitwardenEncrypted).message, contains('account'));
+      // No password is asked for one that no password opens
+      expect(detectImport(restricted)!.encrypted, isFalse);
       await expectLater(
         readImport(restricted, detectImport(restricted)!, password: _password),
         throwsA(isA<ImportReadError>().having((e) => e.problem, 'problem', ImportProblem.bitwardenEncrypted)),

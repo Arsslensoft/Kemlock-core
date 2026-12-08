@@ -93,6 +93,12 @@ void main() {
       expect(compositeKey(password: 'é'), isNot(compositeKey(password: 'é')));
     });
 
+    test('counts the empty password as one when told to', () {
+      expect(compositeKey(password: '', emptyPassword: true), testComposite(password: ''));
+      expect(compositeKey(emptyPassword: true), testComposite(password: ''));
+      expect(compositeKey(password: '', keyFile: key, emptyPassword: true), testComposite(password: '', keyData: key));
+    });
+
     test('wants a password or a key file', () {
       expect(() => compositeKey(), _problem(KdbxProblem.credentialsMissing));
       expect(() => compositeKey(password: ''), _problem(KdbxProblem.credentialsMissing));

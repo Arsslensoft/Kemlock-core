@@ -47,7 +47,10 @@ class SimpleLoginForwarder extends Forwarder {
     requireConfigured(settings);
     final base = baseUrlOf(settings.baseUrl, defaultBase);
     final host = request.host;
-    final url = base.replace(path: '${base.path}/api/alias/random/new', queryParameters: {'hostname': ?host});
+    final url = base.replace(
+      path: '${base.path}/api/alias/random/new',
+      queryParameters: host == null || host.isEmpty ? null : {'hostname': host},
+    );
     final response = await send(
       _json('POST', url, {'Authentication': settings.token.trim()}, {'note': request.description}),
       settings.token,

@@ -76,7 +76,8 @@ Future<ForeignImport> readEnpass(Map<String, Object?> json, {required String Fun
   for (final raw in _list(json['items'])) {
     final item = _map(raw);
     final title = titleOf(textOf(item['title']), [textOf(item['subtitle'])]);
-    if (item['trashed'] == 1 || item['trashed'] == true) {
+    // An archived item is left out like a trashed one
+    if (item['trashed'] == 1 || item['trashed'] == true || item['archived'] == 1 || item['archived'] == true) {
       sink.skip(title, SkipReason.trashed);
       continue;
     }
@@ -182,7 +183,9 @@ Future<ForeignImport> readEnpass(Map<String, Object?> json, {required String Fun
         );
       default:
         final password = firstOf('password');
-        if (password == null) {
+        // A login or a password item is a login even when its password is empty; another category without one is a note
+        final category = textOf(item['category']);
+        if (password == null && category != 'login' && category != 'password') {
           sink.addNote(
             title: title,
             text: note,
@@ -201,7 +204,7 @@ Future<ForeignImport> readEnpass(Map<String, Object?> json, {required String Fun
         sink.addLogin(
           name: title,
           username: user?.text ?? email?.text,
-          password: password.text,
+          password: password?.text,
           sites: websiteRules(urls),
           note: note,
           tags: tags,

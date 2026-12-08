@@ -30,11 +30,9 @@ bool looksLikeProtonPass(Map<String, Object?> json) {
   return vaults.values.every((vault) => vault is Map<String, Object?> && vault['items'] is List<Object?>);
 }
 
-/// Whether [json] is the passphrase-encrypted form: `encrypted` and a PGP message in it, with no vaults.
-bool isProtonEncrypted(Map<String, Object?> json) =>
-    json['encrypted'] == true &&
-    json['vaults'] == null &&
-    json.values.any((value) => value is String && value.contains('BEGIN PGP MESSAGE'));
+/// Whether [json] is the passphrase-encrypted form: `encrypted` set, with no vaults (the content's form is Proton's, not Kemlock's to
+/// look into). Bitwarden's encrypted export also says `encrypted`, but its detection goes first (`detectFormat`).
+bool isProtonEncrypted(Map<String, Object?> json) => json['encrypted'] == true && json['vaults'] == null;
 
 CustomField? _extraField(Map<String, Object?> field) {
   final name = textOf(field['fieldName']);
@@ -48,6 +46,12 @@ CustomField? _extraField(Map<String, Object?> field) {
 
 /// The extra fields of an item as custom fields.
 List<CustomField> _extraFields(Object? list) => [for (final raw in _list(list)) ?_extraField(_map(raw))];
+
+/// The fields of the sections of an item's content (`sections`, or `extraSections` of an identity), as custom fields.
+List<CustomField> _sectionFields(Object? sections) => [
+  for (final section in _list(sections))
+    for (final field in _list(_map(section)['sectionFields'])) ..._extraFields([field]),
+];
 
 /// The values of [content] no part of the item took, as custom fields named by their key.
 List<CustomField> _restOf(Map<String, Object?> content, Set<String> used) => [
@@ -69,13 +73,13 @@ Future<ForeignImport> readProtonPass(Map<String, Object?> json, {required String
     final vault = _map(raw);
     final vaultTag = vaults.length > 1 ? textOf(vault['name']) : null;
     for (final item in _list(vault['items'])) {
-      _item(sink, _map(item), vaultTag);
+      await _item(sink, _map(item), vaultTag);
     }
   }
   return sink.build();
 }
 
-void _item(ImportSink sink, Map<String, Object?> item, String? vaultTag) {
+Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag) async {
   final data = _map(item['data']);
   final metadata = _map(data['metadata']);
   final content = _map(data['content']);
@@ -176,6 +180,12 @@ void _item(ImportSink sink, Map<String, Object?> item, String? vaultTag) {
             'city', //
             'stateOrProvince', 'zipOrPostalCode', 'countryOrRegion', 'socialSecurityNumber', 'passportNumber', 'licenseNumber',
           }),
+          // The identity's own groups of extra fields
+          ..._extraFields(content['extraAddressDetails']),
+          ..._extraFields(content['extraContactDetails']),
+          ..._extraFields(content['extraPersonalDetails']),
+          ..._extraFields(content['extraWorkDetails']),
+          ..._sectionFields(content['extraSections']),
           ...extra,
         ],
         addedAt: addedAt,
@@ -184,10 +194,7 @@ void _item(ImportSink sink, Map<String, Object?> item, String? vaultTag) {
     case 'note':
       sink.addNote(title: title, text: note, tags: tags, pinned: pinned, fields: extra, addedAt: addedAt, updatedAt: updatedAt);
     case 'custom':
-      final fields = [
-        for (final section in _list(content['sections']))
-          for (final field in _list(_map(section)['sectionFields'])) ..._extraFields([field]),
-      ];
+      final fields = _sectionFields(content['sections']);
       sink.addNote(
         title: title,
         text: note,
@@ -197,6 +204,38 @@ void _item(ImportSink sink, Map<String, Object?> item, String? vaultTag) {
         addedAt: addedAt,
         updatedAt: updatedAt,
       );
+    case 'wifi':
+      // A network: its name, password and security, as the fields of a note
+      sink.addNote(
+        title: title,
+        text: note,
+        tags: tags,
+        pinned: pinned,
+        fields: [
+          ?customField('SSID', textOf(content['ssid'])),
+          ?customField('Password', textOf(content['password']), hidden: true),
+          ?customField('Security', textOf(content['security'])),
+          ..._sectionFields(content['sections']),
+          ...extra,
+        ],
+        addedAt: addedAt,
+        updatedAt: updatedAt,
+      );
+    case 'sshKey':
+      final privateKey = textOf(content['privateKey']);
+      if (privateKey == null) {
+        sink.skip(title, SkipReason.sshKey);
+      } else {
+        await sink.addSshKey(
+          name: title,
+          privateKey: privateKey,
+          note: note,
+          tags: tags,
+          pinned: pinned,
+          addedAt: addedAt,
+          updatedAt: updatedAt,
+        );
+      }
     default:
       sink.skip(title, SkipReason.unknownType, detail: textOf(data['type']));
   }

@@ -253,16 +253,17 @@ void _compress(Int64List x, int a, Int64List y, int b, Int64List out, int outAt,
   final t = scratch.temporary;
   for (var i = 0; i < _blockWords; i++) {
     r[i] = x[a + i] ^ y[b + i];
-    t[i] = xor ? r[i] ^ out[outAt + i] : r[i];
+    t[i] = r[i];
+  }
+  // R = X xor Y; Q = P(R) over the rows, then the columns; the result is Q xor R (and, with [xor], xor the block already there)
+  for (var i = 0; i < 8; i++) {
+    _round(t, 16 * i, 2);
   }
   for (var i = 0; i < 8; i++) {
-    _round(t, 16 * i, _rowOffsets);
-  }
-  for (var i = 0; i < 8; i++) {
-    _round(t, 2 * i, _columnOffsets);
+    _round(t, 2 * i, 16);
   }
   for (var i = 0; i < _blockWords; i++) {
-    out[outAt + i] = t[i] ^ r[i];
+    out[outAt + i] = xor ? t[i] ^ r[i] ^ out[outAt + i] : t[i] ^ r[i];
   }
 }
 
@@ -289,18 +290,32 @@ void _g(Int64List v, int a, int b, int c, int d) {
   v[d] = vd;
 }
 
-const _rowOffsets = <int>[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-const _columnOffsets = <int>[0, 1, 16, 17, 32, 33, 48, 49, 64, 65, 80, 81, 96, 97, 112, 113];
-
-/// The BLAKE2b round without a message on the 16 words at [offsets] from [base].
-void _round(Int64List v, int base, List<int> offsets) {
-  final i = [for (final offset in offsets) base + offset];
-  _g(v, i[0], i[4], i[8], i[12]);
-  _g(v, i[1], i[5], i[9], i[13]);
-  _g(v, i[2], i[6], i[10], i[14]);
-  _g(v, i[3], i[7], i[11], i[15]);
-  _g(v, i[0], i[5], i[10], i[15]);
-  _g(v, i[1], i[6], i[11], i[12]);
-  _g(v, i[2], i[7], i[8], i[13]);
-  _g(v, i[3], i[4], i[9], i[14]);
+/// The BLAKE2b round without a message on 16 words from [base]: word `k` is at `base + (k >> 1) * pairStride + (k & 1)`, so a
+/// [pairStride] of 2 is a row of 16 words and 16 is the column pairs of RFC 9106 section 3.6.
+void _round(Int64List v, int base, int pairStride) {
+  final s = pairStride;
+  final i0 = base;
+  final i1 = base + 1;
+  final i2 = base + s;
+  final i3 = base + s + 1;
+  final i4 = base + 2 * s;
+  final i5 = base + 2 * s + 1;
+  final i6 = base + 3 * s;
+  final i7 = base + 3 * s + 1;
+  final i8 = base + 4 * s;
+  final i9 = base + 4 * s + 1;
+  final i10 = base + 5 * s;
+  final i11 = base + 5 * s + 1;
+  final i12 = base + 6 * s;
+  final i13 = base + 6 * s + 1;
+  final i14 = base + 7 * s;
+  final i15 = base + 7 * s + 1;
+  _g(v, i0, i4, i8, i12);
+  _g(v, i1, i5, i9, i13);
+  _g(v, i2, i6, i10, i14);
+  _g(v, i3, i7, i11, i15);
+  _g(v, i0, i5, i10, i15);
+  _g(v, i1, i6, i11, i12);
+  _g(v, i2, i7, i8, i13);
+  _g(v, i3, i4, i9, i14);
 }

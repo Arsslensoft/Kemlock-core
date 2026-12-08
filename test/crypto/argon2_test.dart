@@ -50,6 +50,18 @@ void main() {
     expect(argon2(Argon2Type.id, password, salt, iterations: 2, memoryKiB: 64, parallelism: 2), await expected.extractBytes());
   });
 
+  test('Argon2id matches the cryptography package over three passes in four lanes', () async {
+    final password = Uint8List.fromList(List.generate(20, (i) => i * 3));
+    final salt = Uint8List.fromList(List.generate(16, (i) => i + 9));
+    final expected = await cd.DartArgon2id(
+      parallelism: 4,
+      memory: 64,
+      iterations: 3,
+      hashLength: 32,
+    ).deriveKey(secretKey: c.SecretKey(password), nonce: salt);
+    expect(argon2(Argon2Type.id, password, salt, iterations: 3, memoryKiB: 64, parallelism: 4), await expected.extractBytes());
+  });
+
   test('a different type gives a different tag, and the same settings the same one', () {
     final salt = Uint8List(16);
     final a = argon2(Argon2Type.d, const [1], salt, iterations: 1, memoryKiB: 11, parallelism: 1);

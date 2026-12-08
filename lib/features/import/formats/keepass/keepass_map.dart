@@ -33,6 +33,7 @@ import '../../../accounts/otp.dart';
 import '../../../accounts/otpauth.dart';
 import '../../import_merge.dart';
 import '../import_extras.dart';
+import 'kdbx_error.dart';
 import 'keepass_model.dart';
 
 /// What a login, note or code read from KeePass has as its source (`Login.source`).
@@ -248,6 +249,10 @@ class _Mapper {
       final Uint8List bytes;
       try {
         bytes = attachment.data();
+      } on KdbxException catch (error) {
+        final reason = error.problem == KdbxProblem.tooLarge ? SkipReason.file : SkipReason.unreadable;
+        skips.add(ImportSkip(name, reason, detail: attachment.name));
+        continue;
       } on Object {
         skips.add(ImportSkip(name, SkipReason.unreadable, detail: attachment.name));
         continue;

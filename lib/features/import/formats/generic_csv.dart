@@ -60,6 +60,8 @@ Map<String, int> suggestCsvMapping(List<String> header) {
   return mapping;
 }
 
+final _guard = RegExp(r"^'[=+\-@\t\r]");
+
 /// The logins of the CSV [text], each column read as [mapping] says. A row with nothing in the mapped columns is listed as skipped.
 /// Throws an [ImportError] ([ImportErrorCode.unsupported]) when [text] has no header and row, and when [mapping] names no column
 /// that holds a password, a user or an address.
@@ -78,7 +80,9 @@ ForeignImport readMappedCsv(String text, Map<String, int> mapping, {required Str
     String cell(String field, {bool exact = false}) {
       final at = columns[field];
       if (at == null || at >= cells.length) return '';
-      return exact ? cells[at] : cells[at].trim();
+      final text = exact ? cells[at] : cells[at].trim();
+      // The `'` a spreadsheet's export puts before a formula character is not part of the value (a password is read as it is)
+      return _guard.hasMatch(text) ? text.substring(1) : text;
     }
 
     if (cells.every((value) => value.trim().isEmpty)) continue;

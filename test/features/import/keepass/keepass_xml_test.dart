@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io' show gzip;
 import 'dart:typed_data';
 
+import 'package:kemlock_core/features/import/formats/import_extras.dart';
 import 'package:kemlock_core/features/import/formats/keepass/keepass_import.dart';
 import 'package:kemlock_core/features/import/formats/keepass/keepass_xml.dart';
 import 'package:kemlock_core/models/custom_field.dart';
@@ -46,6 +47,23 @@ void main() {
     );
     final import = await readKeePass(Uint8List.fromList(utf8.encode(xml)));
     expect(utf8.decode(import.fileBytes.values.single), 'inline');
+  });
+
+  test('leaves the recycle bin out even when the database has turned it off', () async {
+    final xml = _plain().replaceFirst('<RecycleBinEnabled>True</RecycleBinEnabled>', '<RecycleBinEnabled>False</RecycleBinEnabled>');
+    final import = await readKeePass(Uint8List.fromList(utf8.encode(xml)));
+    expect(import.recycled, 1);
+    expect(import.logins.map((login) => login.name), isNot(contains('Deleted')));
+  });
+
+  test('skips an inline attachment that inflates past the limit instead of holding it in memory', () async {
+    final xml = _plain().replaceAll(
+      '<Value Ref="0"/>',
+      '<Value Compressed="True">${base64.encode(gzip.encode(Uint8List(60 * 1024 * 1024)))}</Value>',
+    );
+    final import = await readKeePass(Uint8List.fromList(utf8.encode(xml)));
+    expect(import.fileBytes, isEmpty);
+    expect(import.skips.any((skip) => skip.reason == SkipReason.file), isTrue);
   });
 
   test('reads both forms of a time: ISO and Base64 seconds since year 1', () {

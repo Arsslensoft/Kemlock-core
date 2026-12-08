@@ -17,7 +17,14 @@ Future<Uint8List> _inline(Uint8List key, KdbxKdf kdf) async => kdf.derive(key);
 
 final _attachment = Uint8List.fromList(utf8.encode('the attached text'));
 
-Future<KeePassImport> _read(Uint8List file, {String? password, Uint8List? keyFile, bool attachments = true}) {
+Future<KeePassImport> _read(
+  Uint8List file, {
+  String? password,
+  Uint8List? keyFile,
+  bool attachments = true,
+  bool emptyPassword = false,
+  int maxArgon2MemoryKiB = kdbxMaxArgon2MemoryKiB,
+}) {
   var next = 0;
   return readKeePass(
     file,
@@ -27,6 +34,8 @@ Future<KeePassImport> _read(Uint8List file, {String? password, Uint8List? keyFil
     now: 5000,
     attachments: attachments,
     runKdf: _inline,
+    emptyPassword: emptyPassword,
+    maxArgon2MemoryKiB: maxArgon2MemoryKiB,
   );
 }
 
@@ -182,6 +191,17 @@ void main() {
     });
   });
 
+  test('opens a database made with the empty password only when told the password is the empty one', () async {
+    final file = await writeKdbx(
+      sampleXml(),
+      testComposite(password: ''),
+      options: const KdbxOptions(kdf: TestKdf.argon2id),
+      binaries: [_attachment],
+    );
+    _expectSample(await _read(file, password: '', emptyPassword: true));
+    await expectLater(_read(file, password: ''), _problem(KdbxProblem.credentialsMissing));
+  });
+
   group('key files', () {
     final keyData = Uint8List.fromList(List.generate(32, (i) => 255 - i));
     final keyFile = Uint8List.fromList(
@@ -249,8 +269,23 @@ void main() {
 
       await refuses(const KdbxOptions(kdf: TestKdf.argon2id, declaredMemoryKiB: 2 * 1024 * 1024), 'memory');
       await refuses(const KdbxOptions(kdf: TestKdf.argon2id, declaredIterations: 5000), 'iterations');
-      await refuses(const KdbxOptions(kdf: TestKdf.argon2id, declaredMemoryKiB: 1024 * 1024, declaredIterations: 32), 'iterations');
+      await refuses(const KdbxOptions(kdf: TestKdf.argon2id, declaredMemoryKiB: 256 * 1024, declaredIterations: 128), 'iterations');
       await refuses(const KdbxOptions(kdf: TestKdf.argon2id, declaredParallelism: 1000), 'parallelism');
+    });
+
+    test('Argon2 memory over the limit the host passes, and over the default of 512 MiB', () async {
+      final big = await writeKdbx(
+        sampleXml(),
+        composite,
+        options: const KdbxOptions(kdf: TestKdf.argon2id, declaredMemoryKiB: 300 * 1024, declaredIterations: 1),
+      );
+      await expectLater(_read(big, password: 'correct horse', maxArgon2MemoryKiB: 256 * 1024), _problem(KdbxProblem.tooHeavy));
+      final huge = await writeKdbx(
+        sampleXml(),
+        composite,
+        options: const KdbxOptions(kdf: TestKdf.argon2id, declaredMemoryKiB: 600 * 1024, declaredIterations: 1),
+      );
+      await expectLater(_read(huge, password: 'correct horse'), _problem(KdbxProblem.tooHeavy));
     });
 
     test('AES-KDF rounds over the limit, in both versions', () async {

@@ -15,7 +15,7 @@ import 'keepass_map.dart';
 import 'keepass_model.dart';
 import 'keepass_xml.dart';
 
-export 'kdbx_container.dart' show KdbxKdf, KdbxKdfRunner, maxKdbxFileLength, runKdfInBackground;
+export 'kdbx_container.dart' show KdbxKdf, KdbxKdfRunner, kdbxMaxArgon2MemoryKiB, maxKdbxFileLength, runKdfInBackground;
 export 'kdbx_error.dart';
 export 'kdbx_keys.dart' show maxKeyFileLength;
 export 'keepass_map.dart' show KeePassImport, keePassSource, maxKeePassAttachment;
@@ -44,7 +44,9 @@ KeePassFormat? detectKeePass(Uint8List bytes) {
 /// Reads the KeePass file [bytes]. A KDBX database is opened with [password] and [keyFile] (the key file's bytes), either or both.
 /// Each item gets an id from [newId] (a UUID by default) and [now] (epoch ms, the clock by default) as its time added where KeePass
 /// has none. [attachments] false leaves the attachments out, listed as skipped. [runKdf] runs the key derivation
-/// ([runKdfInBackground] by default).
+/// ([runKdfInBackground] by default). [maxArgon2MemoryKiB] is the most memory a database's Argon2 may ask for (512 MiB by default;
+/// a host with less to give passes less, e.g. a browser tab). [emptyPassword] says the database's password is the empty one: it is
+/// then part of the key even though [password] is empty.
 ///
 /// Throws [KdbxException]; its [KdbxException.problem] says why, and nothing of the file is in it.
 Future<KeePassImport> readKeePass(
@@ -55,6 +57,8 @@ Future<KeePassImport> readKeePass(
   int? now,
   bool attachments = true,
   KdbxKdfRunner runKdf = runKdfInBackground,
+  int maxArgon2MemoryKiB = kdbxMaxArgon2MemoryKiB,
+  bool emptyPassword = false,
 }) async {
   final format = detectKeePass(bytes);
   if (format == null) throw const KdbxException(KdbxProblem.unsupported);
@@ -62,9 +66,9 @@ Future<KeePassImport> readKeePass(
   if (format == KeePassFormat.xml) {
     database = parseKeePassXml(_text(bytes));
   } else {
-    final composite = compositeKey(password: password, keyFile: keyFile);
+    final composite = compositeKey(password: password, keyFile: keyFile, emptyPassword: emptyPassword);
     try {
-      final content = await openKdbx(bytes, composite, runKdf: runKdf);
+      final content = await openKdbx(bytes, composite, runKdf: runKdf, maxArgon2MemoryKiB: maxArgon2MemoryKiB);
       final stream = protectedStream(content.innerStream, content.innerKey);
       database = parseKeePassXml(_text(content.xml), unprotect: stream.process, binaries: content.binaries);
       _checkHeader(database, content);

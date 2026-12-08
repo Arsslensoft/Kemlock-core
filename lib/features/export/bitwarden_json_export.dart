@@ -28,7 +28,7 @@ class BitwardenJsonExport {
   /// How many items it holds.
   final int exported;
 
-  /// How many keys it left out because they have no Bitwarden item.
+  /// How many keys and codes it left out: keys with no Bitwarden item, and codes that no login in the export holds.
   final int skipped;
 }
 
@@ -98,12 +98,14 @@ Future<BitwardenJsonExport> exportBitwardenJson({
 
   final byId = {for (final account in accounts) account.id: account};
   final items = <Map<String, Object?>>[];
+  final carried = <String>{};
   for (final login in logins) {
     String? totp;
     final code = byId[login.accountId];
     if (code != null) {
       try {
         totp = buildTotpField(code);
+        carried.add(code.id);
       } on FormatException {
         totp = null;
       }
@@ -180,7 +182,8 @@ Future<BitwardenJsonExport> exportBitwardenJson({
       'secureNote': {'type': 0},
     });
   }
-  var skipped = 0;
+  // A code is only in the export as its login's `totp`: the ones that are not are counted
+  var skipped = accounts.where((account) => !carried.contains(account.id)).length;
   for (final key in keys) {
     if (key.kind != KeyKind.ssh) {
       skipped++;
