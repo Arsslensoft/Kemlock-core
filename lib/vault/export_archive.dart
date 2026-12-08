@@ -148,12 +148,16 @@ Future<Uint8List> buildExportArchive({required String exportJson, required List<
   final archive = Archive();
   final json = utf8.encode(exportJson);
   archive.addFile(ArchiveFile.noCompress(exportArchiveJson, json.length, json));
+  var total = json.length;
   for (final file in files) {
     final bytes = await file.bytes();
     if (bytes == null) {
       missing?.add(file.id);
       continue;
     }
+    // A reader refuses an archive over the limit, so one is not written
+    total += bytes.length;
+    if (total > archiveTotalLimit) throw const ExportArchiveError(ExportArchiveProblem.tooLarge);
     final name = file.name == null ? 'files/${file.id}' : 'files/${file.id}/${_safeFileName(file.name!)}';
     archive.addFile(ArchiveFile.noCompress(name, bytes.length, bytes));
   }

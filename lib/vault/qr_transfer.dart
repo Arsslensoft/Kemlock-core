@@ -141,6 +141,12 @@ class QrTransferError implements Exception {
   String toString() => message;
 }
 
+/// A vault too large to move as QR codes: more than [maxQrChunks] codes, or more JSON than a reader inflates
+/// ([maxQrInflatedBytes]). Nothing was written; the person leaves some kinds of items out or uses a file export.
+class QrTransferTooLarge extends QrTransferError {
+  const QrTransferTooLarge() : super('This vault is too large for QR codes. Leave some items out, or use a file export.');
+}
+
 /// The most codes one transfer is read from: 2 MB of vault. A scanned code
 /// names the total itself, and the import screen draws a tag for each.
 const maxQrChunks = 999;
@@ -292,6 +298,8 @@ Uint8List _compactJson(List<OtpAccount> allAccounts, List<BackupService> backupS
 
 List<String> _chunk(Uint8List bytes, String magic) {
   final total = bytes.isEmpty ? 1 : (bytes.length / _maxBytesPerChunk).ceil();
+  // A reader takes no more codes than this, and a code can't say a larger total
+  if (total > maxQrChunks) throw const QrTransferTooLarge();
   final tot = total.toString().padLeft(2, '0');
   return [
     for (var i = 0; i < total; i++)
@@ -309,6 +317,11 @@ Future<List<String>> exportVaultQr(
   QrItems items = QrItems.none,
 }) async {
   final plain = _compactJson(accounts, backupServices, items);
+  // A reader refuses more than this once inflated, so there is no use writing it
+  if (plain.length > maxQrInflatedBytes) {
+    _wipe(plain);
+    throw const QrTransferTooLarge();
+  }
   final compressed = Uint8List.fromList(const ZLibEncoderWeb().encodeBytes(plain, raw: true));
   final salt = randomBytes(16);
   final passwordBytes = Uint8List.fromList(utf8.encode(password));
@@ -329,8 +342,11 @@ Future<List<String>> exportVaultQr(
 
 /// The accounts and services, and the vault [items] a plain transfer can carry (no passkey), in a plain transfer's QR code
 /// strings.
-List<String> exportVaultQrPlaintext(List<OtpAccount> accounts, List<BackupService> backupServices, {QrItems items = QrItems.none}) =>
-    _chunk(_compactJson(accounts, backupServices, items.forTransfer(encrypted: false)), qrMagicPlaintext);
+List<String> exportVaultQrPlaintext(List<OtpAccount> accounts, List<BackupService> backupServices, {QrItems items = QrItems.none}) {
+  final plain = _compactJson(accounts, backupServices, items.forTransfer(encrypted: false));
+  if (plain.length > maxQrInflatedBytes) throw const QrTransferTooLarge();
+  return _chunk(plain, qrMagicPlaintext);
+}
 
 Uint8List _reassemble(List<QrChunk> parsed, String magic) {
   if (parsed.isEmpty) throw QrTransferError('No valid $magic QR chunks provided.');

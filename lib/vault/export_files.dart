@@ -1,7 +1,8 @@
 // Pure Dart: the attached files of an export, for the app and the browser alike. An encrypted export may carry them (the person's
 // "include files" choice): `export_archive.dart` zips them beside `export.json` as the `KMA1` files the vault keeps, each under its
-// own key, which is inside the sealed payload, so nothing is encrypted twice. A plain export never carries them: it would put every
-// file in the clear in one place. An archive an older version wrote with plain files still opens, as `files/<id>/<name>`.
+// own key, which is inside the sealed payload, so nothing is encrypted twice. A plain export carries them only when the person
+// chooses to, behind the plain warning, and then the archive holds each file decrypted, as `files/<id>/<name>`: every file in the
+// clear in one place. Either archive stays under `archiveTotalLimit`, the most a reader takes.
 //
 // The container is the one older versions already read: unzipped, `export.json` opens in any version, and an importer that doesn't
 // know the files leaves them. See `docs/item-files.md`.
@@ -20,8 +21,38 @@ List<NoteAttachment> attachedFiles({required Iterable<SecureNote> notes, require
   for (final item in files) item.file,
 ];
 
-/// Whether an export carries its files: only an encrypted one, and only when the person chose to include them.
-bool exportCarriesFiles({required bool encrypted, required bool includeFiles}) => encrypted && includeFiles;
+/// Whether an export carries its files: only when the person chose to include them, in an encrypted export and in a plain one alike
+/// (a plain export's choice is behind its warning, and the files are then in the clear).
+bool exportCarriesFiles({required bool encrypted, required bool includeFiles}) => includeFiles;
+
+/// The files to put in the archive of a plain export: each [attached] file decrypted by [readPlain] when the archive is built, and
+/// named `files/<id>/<name>` (null for one that isn't there or doesn't open, which the builder reports as missing). Each file once.
+List<ArchiveAttachment> plainArchiveFiles(Iterable<NoteAttachment> attached, Future<Uint8List?> Function(NoteAttachment file) readPlain) {
+  final seen = <String>{};
+  return [
+    for (final file in attached)
+      if (seen.add(file.id)) (id: file.id, name: file.name, bytes: () => readPlain(file)),
+  ];
+}
+
+/// What each file's entry adds to an archive beyond its content: the header in the directory and in front of it, and a name.
+const _archiveEntryOverhead = 1024;
+
+/// How many bytes an archive of [exportBytes] of `export.json` and [attached] files will be at most, counting each file once: its
+/// size as sealed for an [encrypted] export (the `KMA1` file), as it is for a plain one, and a little for each entry. A reader
+/// refuses an archive over [archiveTotalLimit], so an export that is over it must not be written.
+int archiveSizeEstimate(Iterable<NoteAttachment> attached, {required bool encrypted, int exportBytes = 0}) {
+  final seen = <String>{};
+  var total = exportBytes;
+  for (final file in attached) {
+    if (seen.add(file.id)) total += (encrypted ? kma1Length(file.size) : file.size) + _archiveEntryOverhead;
+  }
+  return total;
+}
+
+/// Whether an archive of [exportBytes] of `export.json` and [attached] files is small enough for a reader to take.
+bool archiveFits(Iterable<NoteAttachment> attached, {required bool encrypted, int exportBytes = 0}) =>
+    archiveSizeEstimate(attached, encrypted: encrypted, exportBytes: exportBytes) <= archiveTotalLimit;
 
 /// The files to put in the archive of an encrypted export: each [attached] file as the store keeps it, read by [readSealed]
 /// when the archive is built (null for one that isn't there, which the builder reports as missing). Each file once.

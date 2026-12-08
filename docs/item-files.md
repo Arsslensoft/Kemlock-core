@@ -61,7 +61,13 @@ Each file's key is inside the sealed payload of `export.json`, so the archive re
 for `export.json` (and the files, since archives with files already existed); an importer that doesn't know the files leaves them,
 and a note comes in showing them as missing. Without the "include files" choice the export is the plain `export.json` as before.
 
-A plain export never carries files. Archives that older versions wrote with plain files (`files/<id>/<name>`) are still read.
+A plain export carries files only when the person chooses to ("include files", off at first, behind the plain warning), and then
+the archive holds each file decrypted, as `files/<id>/<name>`: every file is in the clear in one place, and the host says so
+(`plainArchiveFiles`). Archives that older versions wrote with plain files are read the same way.
+
+An archive is at most `archiveTotalLimit` (512 MiB) in all, which a reader refuses to go over. A host checks `archiveFits` before it
+builds one and says so when it doesn't fit, and `buildExportArchive` refuses to write one over it. A backup made without some of its
+files, or with files that were missing, is not recorded as a backup.
 
 Importing checks every entry against the archive's directory before reading it (entry count, sizes, names), and each file against
 its key and `sha256` before it is stored (`storeArchiveFiles`); a file that fails is left out and reported.
