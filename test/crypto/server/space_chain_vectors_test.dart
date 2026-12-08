@@ -23,16 +23,20 @@ import 'package:test/test.dart';
 import '../account/server_vectors.dart';
 import '../vectors.dart';
 
-// The server's space-chain.json (crypto.md, "Space chain"), in five kinds of case, by `type`:
+// The server's space-chain.json (crypto.md, "Space chain"), in six kinds of case, by `type`:
 //
 // - `link`: the labelled hash of a record's bytes, which is its link, and not the unlabelled one;
 // - `encoding`: records a reader must refuse as malformed, each with its `reason`;
 // - `signing`: the signing input of a record and its signature under "space-chain", and no other context;
 // - `seals`: the commitments of a key version: seal hash, digest and key check, and each recipient's box, opened with
 //   its context and aad;
+// - `end-of-chain`: whether a chain taken to a `seq` and a byte total still takes a record of a `kind` from a `role`
+//   (and for a `keys` record whether every key it replaces is marked): `taken` or `refused`;
 // - `chain`: chains of records, each with the verdict a verifier must give: accepted with the head, or refused with
 //   the reason and the seq of the record. A chain with a `base` starts with `prefix` records of that case's chain; one
-//   with an `anchor` is verified against it.
+//   with an `anchor` is verified against it, and the anchor may keep the confirmed `owners` of the state it was accepted
+//   at (a map of account id to the hex of `SHA-256` of their bundle) and hold `promotions` (`home` and `promotion`),
+//   which decide whether a `fence` that parts the chain from the anchor is vouched for.
 //
 // Binary values are lower-case hex, except `record` and `link_b64url`, which are text. A record of a chain travels as
 // its exact bytes (`entry`) with its `signature` and, for a rekey, its `cosignature`; `parseChain` reads them in
@@ -117,10 +121,11 @@ void main() {
   final crypto = _OnceChainCrypto(const RealChainCrypto());
 
   test('the file has cases of each kind, and no other', () {
-    for (final type in ['link', 'encoding', 'signing', 'seals', 'chain']) {
+    const types = {'link', 'encoding', 'signing', 'seals', 'end-of-chain', 'chain'};
+    for (final type in types) {
       expect(ofType(type), isNotEmpty, reason: type);
     }
-    expect(cases.every((c) => const {'link', 'encoding', 'signing', 'seals', 'chain'}.contains(c['type'])), isTrue);
+    expect(cases.every((c) => types.contains(c['type'])), isTrue);
   });
 
   test("the app reads the server's refusal words as its own problems", () {
@@ -281,6 +286,43 @@ void main() {
     }
   });
 
+  group('end-of-chain', () {
+    for (final c in ofType('end-of-chain')) {
+      final name = c['name']! as String;
+      final role = SpaceRole.fromWire(c['role']! as String);
+      final kind = ChainKind.fromWire(c['kind']! as String);
+
+      test('$name: ${c['expect']}', () {
+        expect(role, isNotNull, reason: 'the app has no role ${c['role']}');
+        expect(kind, isNotNull, reason: 'the app has no kind ${c['kind']}');
+        final taken = endOfChainAllows(
+          seq: c['seq']! as int,
+          bytes: c['bytes']! as int,
+          role: role!,
+          kind: kind!,
+          keysMarked: c['keys_marked']! as bool,
+        );
+        switch (c['expect']) {
+          case 'taken':
+            expect(taken, isTrue, reason: name);
+          case 'refused':
+            expect(taken, isFalse, reason: name);
+          default:
+            fail('$name: the app has no expectation ${c['expect']}');
+        }
+      });
+    }
+
+    test('the limits are the file\'s: 64 MiB of bytes and 65,536 records, with a reserve of 1,024 records and 4 MiB', () {
+      expect(maxChainRecords, 65536);
+      expect(maxChainBytes, 64 * 1024 * 1024);
+      expect(chainOpenRecords, 64512);
+      expect(chainOwnerOnlyRecords, 65408);
+      expect(chainOpenBytes, 62914560);
+      expect(chainOwnerOnlyBytes, 66584576);
+    });
+  });
+
   group('chain', () {
     for (final c in ofType('chain')) {
       final name = c['name']! as String;
@@ -298,7 +340,16 @@ void main() {
         } else {
           final links = [for (final link in (anchorJson['links']! as List<Object?>).cast<String>()) fromHex(link)];
           expect(anchorJson['seq'], links.length - 1, reason: 'the anchor holds a link for each seq up to its own');
-          anchor = ChainAnchor(epoch: anchorJson['epoch']! as int, links: links);
+          final ownersJson = anchorJson['owners'] as Map<String, Object?>?;
+          final promotionsJson = (anchorJson['promotions'] as List<Object?>?)?.cast<Map<String, Object?>>() ?? const [];
+          anchor = ChainAnchor(
+            epoch: anchorJson['epoch']! as int,
+            links: links,
+            owners: ownersJson == null ? null : {for (final MapEntry(:key, :value) in ownersJson.entries) key: fromHex(value! as String)},
+            promotions: [
+              for (final held in promotionsJson) (home: held['home']! as String, promotion: fromHex(held['promotion']! as String)),
+            ],
+          );
         }
 
         ChainRefusal? unread;
