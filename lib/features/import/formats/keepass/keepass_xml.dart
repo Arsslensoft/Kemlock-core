@@ -11,12 +11,18 @@ import 'dart:typed_data';
 
 import 'package:xml/xml.dart';
 
-import 'kdbx_container.dart' show gunzip, maxKdbxContentLength;
+import 'kdbx_container.dart' show gunzip;
 import 'kdbx_error.dart';
 import 'keepass_model.dart';
 
 /// The most levels of groups read.
 const _maxDepth = 128;
+
+/// The most one attachment of a KDBX 3 database or a plain export may inflate to, and the most all of them may in all (each distinct
+/// attachment counts once, however many entries share it). Beyond that the attachment is unreadable, so a small file can't inflate
+/// into memory without end.
+const _maxAttachmentLength = 50 * 1024 * 1024;
+const _maxAttachmentsLength = 256 * 1024 * 1024;
 
 /// Seconds from 0001-01-01 to the Unix epoch, in which KDBX 4 counts its times.
 const _epochSeconds = 62135596800;
@@ -54,7 +60,8 @@ KeePassDatabase parseKeePassXml(String xml, {Uint8List Function(List<int>)? unpr
 
   final meta = root.getElement('Meta');
   final pool = _Pool(meta, decrypted, binaries);
-  final recycle = _isTrue(meta?.getElement('RecycleBinEnabled')?.innerText) ? meta?.getElement('RecycleBinUUID')?.innerText.trim() : null;
+  // The bin is left out even when the database has since turned it off: its entries are still what was deleted
+  final recycle = meta?.getElement('RecycleBinUUID')?.innerText.trim();
   final rootGroup = root.getElement('Root')?.getElement('Group');
   if (rootGroup == null) throw const KdbxException(KdbxProblem.corrupt);
   return KeePassDatabase(
@@ -90,6 +97,7 @@ class _Pool {
   final List<Uint8List> _inner;
   final _meta = <String, XmlElement>{};
   final _cache = <String, Uint8List>{};
+  var _decoded = 0;
 
   Uint8List? byReference(String reference) {
     final cached = _cache[reference];
@@ -109,7 +117,10 @@ class _Pool {
   /// The bytes of an element that holds an attachment inline: decrypted or Base64, and gzipped when it says so.
   Uint8List _decode(XmlElement element) {
     final bytes = _decrypted[element] ?? _base64(element.innerText);
-    return _isTrue(element.getAttribute('Compressed')) ? gunzip(bytes, limit: maxKdbxContentLength) : bytes;
+    final data = _isTrue(element.getAttribute('Compressed')) ? gunzip(bytes, limit: _maxAttachmentLength) : bytes;
+    _decoded += data.length;
+    if (_decoded > _maxAttachmentsLength) throw const KdbxException(KdbxProblem.tooLarge);
+    return data;
   }
 
   Uint8List inline(XmlElement value) => _decode(value);
