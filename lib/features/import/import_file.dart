@@ -172,12 +172,27 @@ DetectedImport? detectImport(String text, {bool archive = false}) {
       final exporter = other.source == ImportSource.cxf ? _exporterOf(text) : null;
       // A CSV of logins may be LastPass's, 1Password's or Dashlane's, which the header tells
       final source = other.source == ImportSource.csv ? refineCsvSource(text) : other.source;
-      found = DetectedImport(source, encrypted: other.encrypted, exporter: exporter);
+      // A Bitwarden export the account's key encrypted has no password to ask for: reading it says why it can't be opened
+      final encrypted = other.encrypted && !(other.source == ImportSource.bitwarden && _isAccountEncrypted(text));
+      found = DetectedImport(source, encrypted: encrypted, exporter: exporter);
     } else if (detectPasswordManager(text) case final manager?) {
       found = DetectedImport(manager, encrypted: false);
     }
   }
   return archive && (found?.foreign ?? false) ? null : found;
+}
+
+/// Whether [text] is a Bitwarden export encrypted with the account's key (`encrypted` without `passwordProtected`), which only
+/// Bitwarden's own apps can open.
+bool _isAccountEncrypted(String text) {
+  try {
+    return switch (jsonDecode(text)) {
+      final Map<String, Object?> json => json['encrypted'] == true && json['passwordProtected'] != true,
+      _ => false,
+    };
+  } on FormatException {
+    return false;
+  }
 }
 
 /// The exporter named in the header of a Credential Exchange file.

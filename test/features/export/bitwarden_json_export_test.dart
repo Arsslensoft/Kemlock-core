@@ -168,6 +168,14 @@ void main() {
       expect(back.notes.single.text, 'pw');
     });
 
+    test('counts the codes that no login holds as skipped', () async {
+      final orphan = OtpAccount(id: 'c9', issuer: 'Solo', label: 'me', secret: 'JBSWY3DPEHPK3PXP', addedAt: 1);
+
+      final result = await exportBitwardenJson(accounts: [orphan]);
+
+      expect((result.exported, result.skipped), (0, 1));
+    });
+
     test('exports an SSH key and counts the keys that have no Bitwarden item', () async {
       final parsed = await crypto.readPrivateKey(File('test/fixtures/keys/openssh/ed25519').readAsStringSync());
       final ssh = vaultKeyOf(
