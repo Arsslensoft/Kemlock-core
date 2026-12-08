@@ -9,6 +9,7 @@ import 'package:kemlock_core/crypto/keys/keys.dart' show unionPublicKeys;
 import 'package:kemlock_core/crypto/keys/openpgp/key_info.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/contact.dart';
+import 'package:kemlock_core/models/item_history.dart';
 import 'package:kemlock_core/models/key_account.dart';
 import 'package:kemlock_core/models/passkey.dart';
 import 'package:kemlock_core/models/secure_note.dart';
@@ -501,7 +502,7 @@ void main() {
         now: now,
       );
 
-      expect(result.doc.contacts.single, all);
+      expect(withoutHistory(result.doc.contacts.single), all);
     });
 
     test('two different keys under one id: the later change wins whole', () {
@@ -515,7 +516,7 @@ void main() {
         now: now,
       ).doc.contacts.single;
 
-      expect(merged, there);
+      expect(withoutHistory(merged), there);
     });
 
     test('the same key under two ids becomes one, the checked one, with a tombstone for the other', () {
