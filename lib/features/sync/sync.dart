@@ -171,7 +171,7 @@ class SyncSettings {
 
 /// What a scope held after its last sync on this device.
 class ScopeState {
-  const ScopeState({required this.known, this.lastSyncAt, this.extra = const {}});
+  const ScopeState({required this.known, this.lastSyncAt, this.extra = const {}, this.deletedAt = const {}});
 
   factory ScopeState.fromJson(Map<String, Object?> json) => ScopeState(
     known: [if (json['known'] case final List<Object?> known) ...known.whereType<String>()],
@@ -187,6 +187,10 @@ class ScopeState {
 
   /// Keys this version doesn't know, kept as they were.
   final Map<String, Object?> extra;
+
+  /// When to date the deletion of an id in [known] that is gone here, by id ([mergeScope]'s `deletedAt`): what the caller of a
+  /// run holds of the items it deleted from the Trash since the last one. It is for the run alone and is never stored.
+  final Map<String, int> deletedAt;
 
   Map<String, Object?> toJson() => {'known': known, 'lastSyncAt': lastSyncAt, ...extra};
 
@@ -372,7 +376,7 @@ Map<String, Object?> withSeenSeq(Map<String, Object?> state, int? seq) => seq ==
 /// scope held after this device's last sync. [seen] is the count of the
 /// newest file this device saw in the scope ([seenSeq]), null before any.
 /// [now] is epoch ms, the current time by default. [anchors] is this device's
-/// anchors of the account's server spaces, for the vault's own file only; the
+/// anchors of the account's server spaces, for the vault's own file only; [deletedAt] dates deletions ([mergeScope]); the
 /// file's `extra` then carries their union with its own (see [mergeScope]), and is
 /// written again when that changed. Throws what [WebDav] and
 /// [decryptSyncFile] throw; see [problemOf].
@@ -394,6 +398,7 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
   int? now,
   int? seen,
   Object? anchors,
+  Map<String, int>? deletedAt,
 }) async {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final key = unb64(target.key);
@@ -406,7 +411,7 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
       if (attempt < _attempts) continue;
       throw const SyncFileError(SyncFileProblem.older);
     }
-    final merged = mergeScope(await combineKeyCopies(local, remoteDoc), known, remoteDoc, now: at, anchors: anchors);
+    final merged = mergeScope(await combineKeyCopies(local, remoteDoc), known, remoteDoc, now: at, anchors: anchors, deletedAt: deletedAt);
     if (remoteDoc != null && sameDoc(merged.doc, remoteDoc) && _sameAnchors(merged.doc, remoteDoc)) {
       return (doc: merged.doc, known: merged.known, seq: count ?? seen);
     }

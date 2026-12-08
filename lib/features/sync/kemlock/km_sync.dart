@@ -320,7 +320,13 @@ class KmScopeSync {
               ...joined.tombstones,
             ],
     );
-    final merged = mergeScope(await combineKeyCopies(local, remote), keepAll ? const [] : state.known, remote, now: now);
+    final merged = mergeScope(
+      await combineKeyCopies(local, remote),
+      keepAll ? const [] : state.known,
+      remote,
+      now: now,
+      deletedAt: state.deletedAt,
+    );
     // An item new here names no file of another owner's item
     final mergedDoc = kmWithoutForeignFiles(merged.doc, isNew: (id) => _isNew(work, kmItemId(id, owner)));
 
@@ -577,7 +583,8 @@ class KmScopeSync {
   // ─── Siblings ──────────────────────────────────────────────────────────
 
   /// Merges each item's siblings into its head, on this phone, with the field merge every sync uses: a head that
-  /// is live and readable here is merged with each live sibling it can open (the head wins a tie), and a deleted
+  /// is live and readable here is merged with each live sibling it can open (copies changed at the same time are ordered by
+  /// their content, so the result never depends on which is the head), and a deleted
   /// sibling takes part as a deletion at the time the server dated it, which an edit made after it outlives. The
   /// merge is put in the cache's copy of the head, so the run's merge sees it as the server's copy, and the item
   /// is written as the next revision whatever the merge changed, as the server wants before it drops the siblings.

@@ -102,4 +102,15 @@ void main() {
     expect(on.copyWith(kemlock: null).kemlock, isNull);
     expect(on.copyWith(kemlock: null), settings);
   });
+
+  test('a target keeps what it was but the address, when the account changed it (M4)', () {
+    final target = KemlockTarget.fromJson(_target);
+
+    final moved = target.copyWith(email: 'new@example.com');
+
+    expect(moved.email, 'new@example.com');
+    expect(moved.accountId, target.accountId);
+    expect(moved.deviceId, target.deviceId);
+    expect(target.copyWith().email, target.email);
+  });
 }

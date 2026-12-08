@@ -1,0 +1,90 @@
+{
+  "folders": [
+    { "uuid": "fold-work", "title": "Work", "parent_uuid": "" },
+    { "uuid": "fold-mail", "title": "Mail", "parent_uuid": "fold-work" }
+  ],
+  "items": [
+    {
+      "uuid": "e1",
+      "title": "Larkspur Mail",
+      "subtitle": "me@larkspur.example",
+      "category": "login",
+      "template_type": "login.default",
+      "note": "recovery in the safe",
+      "favorite": 1,
+      "trashed": 0,
+      "createdAt": 1735718400,
+      "updated_at": 1770112800,
+      "folders": ["fold-mail"],
+      "fields": [
+        { "label": "Username", "type": "username", "value": "me@larkspur.example", "sensitive": 0, "deleted": 0 },
+        { "label": "Password", "type": "password", "value": "pw-one", "sensitive": 1, "deleted": 0 },
+        { "label": "Website", "type": "url", "value": "https://mail.larkspur.example", "sensitive": 0, "deleted": 0 },
+        { "label": "TOTP", "type": "totp", "value": "JBSWY3DPEHPK3PXP", "sensitive": 1, "deleted": 0 },
+        { "label": "Recovery email", "type": "email", "value": "backup@example.com", "sensitive": 0, "deleted": 0 },
+        { "label": "Old", "type": "text", "value": "gone", "sensitive": 0, "deleted": 1 }
+      ]
+    },
+    {
+      "uuid": "e2",
+      "title": "Everyday Visa",
+      "category": "creditcard",
+      "template_type": "creditcard.default",
+      "note": "",
+      "favorite": 0,
+      "trashed": 0,
+      "fields": [
+        { "label": "Cardholder", "type": "ccName", "value": "Alex Doe", "sensitive": 0 },
+        { "label": "Number", "type": "ccNumber", "value": "4111111111111111", "sensitive": 1 },
+        { "label": "CVC", "type": "ccCvc", "value": "123", "sensitive": 1 },
+        { "label": "Expiry date", "type": "ccExpiry", "value": "03/29", "sensitive": 0 },
+        { "label": "Type", "type": "ccType", "value": "Visa", "sensitive": 0 },
+        { "label": "Bank", "type": "text", "value": "Example Bank", "sensitive": 0 }
+      ]
+    },
+    {
+      "uuid": "e3",
+      "title": "Me",
+      "category": "identity",
+      "template_type": "identity.default",
+      "note": "",
+      "favorite": 0,
+      "trashed": 0,
+      "fields": [
+        { "label": "First name", "type": "text", "value": "Alex", "sensitive": 0 },
+        { "label": "Last name", "type": "text", "value": "Doe", "sensitive": 0 },
+        { "label": "Email", "type": "email", "value": "alex@example.com", "sensitive": 0 },
+        { "label": "Phone", "type": "phone", "value": "+1 555 0100", "sensitive": 0 },
+        { "label": "Address", "type": "text", "value": "1 Example Road", "sensitive": 0 },
+        { "label": "City", "type": "text", "value": "Springfield", "sensitive": 0 },
+        { "label": "Zip", "type": "text", "value": "12345", "sensitive": 0 },
+        { "label": "Hair colour", "type": "text", "value": "brown", "sensitive": 0 }
+      ]
+    },
+    {
+      "uuid": "e4",
+      "title": "Wi-Fi",
+      "category": "note",
+      "template_type": "note.default",
+      "note": "network: example-net",
+      "favorite": 0,
+      "trashed": 0,
+      "fields": []
+    },
+    {
+      "uuid": "e5",
+      "title": "Router",
+      "category": "computer",
+      "template_type": "computer.router",
+      "note": "",
+      "favorite": 0,
+      "trashed": 0,
+      "fields": [
+        { "label": "Admin", "type": "username", "value": "admin", "sensitive": 0 },
+        { "label": "Password", "type": "password", "value": "router-pw", "sensitive": 1 },
+        { "label": "Address", "type": "url", "value": "http://192.168.1.1", "sensitive": 0 }
+      ]
+    },
+    { "uuid": "e6", "title": "Deleted", "category": "login", "trashed": 1, "fields": [{ "type": "password", "value": "x" }] }
+  ]
+}

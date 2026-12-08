@@ -19,6 +19,7 @@ import '../../models/otp_account.dart';
 import '../../models/passkey.dart';
 import '../../models/payment_card.dart';
 import '../../models/secure_note.dart';
+import '../../models/trash.dart' show liveItems;
 import '../../models/vault_file.dart';
 import '../../models/vault_key.dart';
 import 'dedup_cache.dart';
@@ -56,16 +57,17 @@ List<DedupItem> dedupItems({
   List<Contact> contacts = const [],
   List<VaultFile> files = const [],
 }) => [
-  for (final item in accounts) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
+  // Items in the Trash are not compared, and not tagged
+  for (final item in liveItems(accounts)) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
   for (final item in services) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
-  for (final item in notes) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
-  for (final item in passkeys) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
-  for (final item in keys) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
-  for (final item in logins) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
-  for (final item in cards) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
-  for (final item in identities) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
+  for (final item in liveItems(notes)) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
+  for (final item in liveItems(passkeys)) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
+  for (final item in liveItems(keys)) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
+  for (final item in liveItems(logins)) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
+  for (final item in liveItems(cards)) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
+  for (final item in liveItems(identities)) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
   for (final item in contacts) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
-  for (final item in files) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
+  for (final item in liveItems(files)) DedupItem(item, id: item.id, changedAt: item.changedAt, spaceId: item.spaceId),
 ];
 
 /// One owner of items and the key its tags are made under: the vault's own items, or a space's.

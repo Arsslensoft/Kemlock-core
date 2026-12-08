@@ -142,4 +142,69 @@ void main() {
       expect((await file()).extra.containsKey(syncAnchorsKey), isFalse);
     });
   });
+
+  group('the Owners an anchor keeps, for the fences it vouches for', () {
+    final owners = {uuid(1): Uint8List(32)..fillRange(0, 32, 0x11), uuid(2): Uint8List(32)..fillRange(0, 32, 0x22)};
+
+    ChainAnchor withOwners(int seq, int fill) => _anchor(seq, fill).withOwners(owners);
+
+    test('are written beside the anchors, not in their entries, and read back', () {
+      final json = SpaceAnchors({uuid(7): withOwners(3, 1)}).toJson();
+
+      expect(json.containsKey('anchorOwners'), isTrue);
+      final entry = (json['anchors']! as Map<String, Object?>)[uuid(7)];
+      expect(entry, _anchor(3, 1).toJson(), reason: 'an older build reads the entry strictly');
+      final read = SpaceAnchors.fromJson(json).of(uuid(7))!;
+      expect(read, _anchor(3, 1));
+      expect(read.owners!.keys.toSet(), owners.keys.toSet());
+      expect(read.owners![uuid(2)], owners[uuid(2)]);
+    });
+
+    test('an anchor with none writes no member, and reads back with none', () {
+      final json = SpaceAnchors({uuid(7): _anchor(3, 1)}).toJson();
+
+      expect(json.containsKey('anchorOwners'), isFalse);
+      expect(SpaceAnchors.fromJson(json).of(uuid(7))!.owners, isNull);
+    });
+
+    test('belong to the record they were taken at: an anchor moved on without them keeps none', () {
+      final json = SpaceAnchors({uuid(7): withOwners(3, 1)}).toJson();
+      // An older build advanced the anchor and left the member as it was
+      final moved = {
+        ...json,
+        'anchors': {uuid(7): _anchor(4, 1).toJson()},
+      };
+
+      expect(SpaceAnchors.fromJson(moved).of(uuid(7))!.owners, isNull);
+      // Another chain with the same length
+      final other = {
+        ...json,
+        'anchors': {uuid(7): _anchor(3, 9).toJson()},
+      };
+      expect(SpaceAnchors.fromJson(other).of(uuid(7))!.owners, isNull);
+    });
+
+    test('that can\'t be read are none, and never refuse the anchors', () {
+      final json = SpaceAnchors({uuid(7): withOwners(3, 1)}).toJson();
+      final broken = {
+        ...json,
+        'anchorOwners': {
+          uuid(7): {'seq': 3, 'owners': 'nope'},
+          uuid(8): 5,
+        },
+      };
+
+      expect(SpaceAnchors.fromJson(broken).of(uuid(7))!.owners, isNull);
+      expect(SpaceAnchors.fromJson({...json, 'anchorOwners': 7}).of(uuid(7))!.owners, isNull);
+    });
+
+    test('merge: of one chain at one record, the copy that keeps them is taken', () {
+      final without = SpaceAnchors({uuid(7): _anchor(3, 1)});
+      final kept = SpaceAnchors({uuid(7): withOwners(3, 1)});
+
+      expect(without.mergedWith(kept).anchors.of(uuid(7))!.owners, isNotNull);
+      expect(kept.mergedWith(without).anchors.of(uuid(7))!.owners, isNotNull);
+      expect(SpaceAnchors.mergeValues(without.toJson(), kept.toJson())['anchorOwners'], isNotNull);
+    });
+  });
 }

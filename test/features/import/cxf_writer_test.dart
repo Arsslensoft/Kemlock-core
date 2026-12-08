@@ -11,7 +11,9 @@ import 'package:kemlock_core/features/import/formats/cxf_map.dart';
 import 'package:kemlock_core/features/import/formats/cxf_ssh_key.dart';
 import 'package:kemlock_core/features/import/formats/cxf_writer.dart';
 import 'package:kemlock_core/features/import/importers.dart';
+import 'package:kemlock_core/models/custom_field.dart';
 import 'package:kemlock_core/models/identity.dart';
+import 'package:kemlock_core/models/item_link.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
 import 'package:kemlock_core/models/passkey.dart';
@@ -136,6 +138,17 @@ Future<CxfWritten> _write({List<VaultKey> keys = const []}) async {
     now: _now,
   );
 }
+
+Passkey _passkeyWithLink(ItemLink link) => Passkey(
+  id: 'passkey-link',
+  credentialId: b64url([1, 2, 3, 4]),
+  rpId: 'larkspur.example',
+  userHandle: b64url([9, 8, 7]),
+  userName: 'ada@larkspur.example',
+  privateKey: b64(unb64url(_keys['ecdsa-p256']!['privateKey']! as String)),
+  addedAt: _added,
+  links: [link],
+);
 
 Future<VaultKey> _sshKey() async => (await readCxfSshKey(
   CxfSshKey(keyType: 'ssh-ed25519', privateKey: _keys['ed25519']!['privateKey']! as String),
@@ -589,6 +602,395 @@ void main() {
       expect(account.items.single.id, cxfId(longId));
       expect(unb64url(account.items.single.id), hasLength(32));
       expect(account.collections.single.links.single.item, account.items.single.id);
+    });
+  });
+  group('custom fields, and what the writer says it could not carry', () {
+    const room = CustomField(name: 'Room', value: '12', kind: CustomFieldKind.text);
+    const pin = CustomField(name: 'Door PIN', value: '9876', kind: CustomFieldKind.hidden);
+    const member = CustomField(name: 'Member', value: 'true', kind: CustomFieldKind.boolean);
+    const notMember = CustomField(name: 'Guest', value: 'false', kind: CustomFieldKind.boolean);
+    const linkedField = CustomField(name: 'Username', value: '', kind: CustomFieldKind.linked);
+    const link = ItemLink('4a000000-0000-4000-8000-0000000000a1');
+
+    Json itemJson(CxfWritten result, [int index = 0]) =>
+        (((jsonDecode(result.json) as Json)['accounts']! as List<Object?>).cast<Json>().single['items']! as List<Object?>)
+            .cast<Json>()[index];
+
+    List<Json> credentialsOf(CxfWritten result, [int index = 0]) => (itemJson(result, index)['credentials']! as List<Object?>).cast<Json>();
+
+    List<Json> fieldsOf(CxfWritten result, [int index = 0]) => [
+      for (final credential in credentialsOf(result, index))
+        if (credential['type'] == 'custom-fields') ...(credential['fields']! as List<Object?>).cast<Json>(),
+    ];
+
+    test('writes each kind of field as the field type that fits it, with its name as the label', () {
+      const note = SecureNote(id: 'n', title: 'Flat', text: 'x', addedAt: _added, fields: [room, pin, member, notMember]);
+
+      final fields = fieldsOf(writeCxf(const CxfExportItems(notes: [note]), now: _now));
+
+      expect(fields, [
+        {'fieldType': 'string', 'value': '12', 'label': 'Room'},
+        {'fieldType': 'concealed-string', 'value': '9876', 'label': 'Door PIN'},
+        {'fieldType': 'boolean', 'value': 'true', 'label': 'Member'},
+        {'fieldType': 'boolean', 'value': 'false', 'label': 'Guest'},
+      ]);
+    });
+
+    test('writes a date and an e-mail address of a later kind as such, and any other kind as text', () {
+      const note = SecureNote(
+        id: 'n',
+        title: 'Flat',
+        text: 'x',
+        addedAt: _added,
+        fields: [
+          CustomField(name: 'Lease ends', value: '2027-03-01', kind: 'date'),
+          CustomField(name: 'Soon', value: 'in March', kind: 'date'),
+          CustomField(name: 'Owner', value: 'a@b.example', kind: 'email'),
+          CustomField(name: 'Odd', value: 'v', kind: 'something-new'),
+        ],
+      );
+
+      final fields = fieldsOf(writeCxf(const CxfExportItems(notes: [note]), now: _now));
+
+      expect([for (final field in fields) field['fieldType']], ['date', 'string', 'email', 'string']);
+    });
+
+    test('writes the fields of a login, a code, a note, a card, an identity and an SSH key into their own items', () async {
+      const fields = [room, pin];
+      final key = (await _sshKey()).copyWith(fields: fields);
+      final result = writeCxf(
+        CxfExportItems(
+          logins: const [Login(id: 'l', name: 'L', username: 'u', password: 'p', fields: fields, addedAt: _added)],
+          codes: [_lonelyCode.copyWith(fields: fields)],
+          notes: const [SecureNote(id: 'n', title: 'N', text: 't', fields: fields, addedAt: _added)],
+          cards: const [PaymentCard(id: 'c', name: 'C', number: '4111111111111111', fields: fields, addedAt: _added)],
+          identities: const [Identity(id: 'i', name: 'I', givenName: 'Ada', fields: fields, addedAt: _added)],
+          keys: [key],
+        ),
+        now: _now,
+      );
+
+      expect(result.items, 6);
+      for (var i = 0; i < 6; i++) {
+        expect([for (final field in fieldsOf(result, i)) field['label']], ['Room', 'Door PIN'], reason: 'item $i');
+      }
+      expect(result.leftOut, isEmpty);
+    });
+
+    test('folds the fields of the code a login links to into the login’s item', () {
+      final result = writeCxf(
+        CxfExportItems(
+          logins: const [
+            Login(id: 'l', name: 'L', username: 'u', accountId: 'code-2', fields: [room], addedAt: _added),
+          ],
+          codes: [
+            _lonelyCode.copyWith(fields: const [pin]),
+          ],
+        ),
+        now: _now,
+      );
+
+      expect(result.items, 1);
+      expect([for (final field in fieldsOf(result)) field['label']], ['Room', 'Door PIN']);
+    });
+
+    test('lists an item whose linked field it could not write, and still writes the others', () {
+      const note = SecureNote(id: 'n', title: 'Flat', text: 'x', addedAt: _added, fields: [room, linkedField]);
+
+      final result = writeCxf(const CxfExportItems(notes: [note]), now: _now);
+
+      expect([for (final field in fieldsOf(result)) field['label']], ['Room']);
+      expect([for (final item in result.leftOut) (item.title, item.reason)], [('Flat', CxfLeftOutReason.customFields)]);
+    });
+
+    test('writes no custom fields to an app that did not ask for them, and lists the item', () {
+      const note = SecureNote(id: 'n', title: 'Flat', text: 'x', addedAt: _added, fields: [room, pin]);
+
+      final without = writeCxf(
+        const CxfExportItems(notes: [note]),
+        now: _now,
+        asked: const {'note'},
+      );
+      final asked = writeCxf(
+        const CxfExportItems(notes: [note]),
+        now: _now,
+        asked: const {'note', 'custom-fields'},
+      );
+
+      expect(fieldsOf(without), isEmpty);
+      expect(without.json, isNot(contains('9876')));
+      expect([for (final item in without.leftOut) item.reason], [CxfLeftOutReason.customFields]);
+      expect(fieldsOf(asked), hasLength(2));
+      expect(asked.leftOut, isEmpty);
+    });
+
+    test('does not list the fields of an item it did not write', () {
+      const note = SecureNote(id: 'n', title: 'Flat', text: 'x', addedAt: _added, fields: [room, linkedField]);
+
+      final result = writeCxf(
+        const CxfExportItems(notes: [note]),
+        now: _now,
+        asked: const {'basic-auth'},
+      );
+
+      expect(result.items, 0);
+      expect(result.leftOut, isEmpty);
+    });
+
+    test('lists a login’s earlier passwords and its links, and writes neither', () {
+      const login = Login(
+        id: 'l',
+        name: 'Bank',
+        username: 'u',
+        password: 'now-password',
+        previousPasswords: [PreviousPassword(password: 'older-password', until: 1700000000000)],
+        links: [link],
+        addedAt: _added,
+      );
+
+      final result = writeCxf(const CxfExportItems(logins: [login]), now: _now);
+
+      expect(result.json, isNot(contains('older-password')));
+      expect(result.json, isNot(contains(link.id)));
+      expect({for (final item in result.leftOut) item.reason}, {CxfLeftOutReason.passwordHistory, CxfLeftOutReason.itemLinks});
+      expect({for (final item in result.leftOut) item.title}, {'Bank'});
+    });
+
+    test('lists the links of a passkey and of a note', () {
+      final passkey = _passkeyWithLink(link);
+      const note = SecureNote(id: 'n', title: 'Flat', text: 'x', addedAt: _added, links: [link]);
+
+      final result = writeCxf(
+        CxfExportItems(passkeys: [passkey], notes: const [note]),
+        now: _now,
+      );
+
+      expect(result.leftOut.map((item) => item.reason), [CxfLeftOutReason.itemLinks, CxfLeftOutReason.itemLinks]);
+    });
+
+    test('writes an Android app’s login as the item’s Android app, and a website as its URL', () {
+      const login = Login(
+        id: 'l',
+        name: 'Bank',
+        username: 'u',
+        uris: [WebsiteRule('https://bank.example'), WebsiteRule('androidapp://com.bank.app'), WebsiteRule('ANDROIDAPP://com.bank.other')],
+        addedAt: _added,
+      );
+
+      final item = itemJson(writeCxf(const CxfExportItems(logins: [login]), now: _now));
+
+      expect(item['scope'], {
+        'urls': ['https://bank.example'],
+        'androidApps': [
+          {'bundleId': 'com.bank.app'},
+          {'bundleId': 'com.bank.other'},
+        ],
+      });
+    });
+
+    test('writes a scope for a login that has Android apps and no website', () {
+      const login = Login(id: 'l', name: 'Bank', username: 'u', uris: [WebsiteRule('androidapp://com.bank.app')], addedAt: _added);
+
+      final item = itemJson(writeCxf(const CxfExportItems(logins: [login]), now: _now));
+
+      expect((item['scope']! as Json)['urls'], isEmpty);
+      expect((item['scope']! as Json)['androidApps'], hasLength(1));
+    });
+
+    test('leaves out a regular expression, a "never" rule and a rule of a later version, and lists the login once', () {
+      const login = Login(
+        id: 'l',
+        name: 'Bank',
+        username: 'u',
+        uris: [
+          WebsiteRule('https://bank.example'),
+          WebsiteRule(r'^https://.*\.pattern\.example/', match: WebsiteMatch.regularExpression),
+          WebsiteRule('https://never.example', match: WebsiteMatch.never),
+          WebsiteRule('https://future.example', match: 99),
+        ],
+        addedAt: _added,
+      );
+
+      final result = writeCxf(const CxfExportItems(logins: [login]), now: _now);
+
+      expect((itemJson(result)['scope']! as Json)['urls'], ['https://bank.example']);
+      expect(result.json, isNot(contains('pattern.example')));
+      expect(result.json, isNot(contains('never.example')));
+      expect(result.json, isNot(contains('future.example')));
+      expect([for (final item in result.leftOut) (item.title, item.reason)], [('Bank', CxfLeftOutReason.websiteRules)]);
+    });
+
+    test('writes a country as a country-code only when it is an ISO 3166-1 alpha-2 code', () {
+      Json address(String country) => credentialsOf(
+        writeCxf(
+          CxfExportItems(
+            identities: [
+              Identity(
+                id: 'i',
+                name: 'Home',
+                address: IdentityAddress(city: 'Lyon', country: country),
+                addedAt: _added,
+              ),
+            ],
+          ),
+          now: _now,
+        ),
+      ).firstWhere((credential) => credential['type'] == 'address');
+
+      expect(address('GB')['country'], {'fieldType': 'country-code', 'value': 'GB'});
+      expect(address('fr')['country'], {'fieldType': 'country-code', 'value': 'FR'});
+      for (final text in ['France', 'UK', 'XX', 'F', 'GBR']) {
+        expect(address(text), isNot(contains('country')), reason: text);
+      }
+    });
+
+    test('keeps a country that is no code as a custom field, so nothing typed is lost', () {
+      const identity = Identity(
+        id: 'i',
+        name: 'Home',
+        address: IdentityAddress(city: 'Lyon', country: 'France'),
+        documents: [IdentityDocument(id: 'd', type: 'passport', number: 'P1', issuingCountry: 'Kingdom of Spain')],
+        addedAt: _added,
+      );
+
+      final result = writeCxf(const CxfExportItems(identities: [identity]), now: _now);
+
+      expect(fieldsOf(result), [
+        {'fieldType': 'string', 'value': 'France', 'label': 'Country'},
+        {'fieldType': 'string', 'value': 'Kingdom of Spain', 'label': 'Issuing country'},
+      ]);
+      final passport = credentialsOf(result).firstWhere((credential) => credential['type'] == 'passport');
+      expect(passport, isNot(contains('issuingCountry')));
+      expect(result.leftOut, isEmpty);
+    });
+
+    test('writes no address for an identity whose only address part is a country that is no code', () {
+      const identity = Identity(
+        id: 'i',
+        name: 'Home',
+        givenName: 'Ada',
+        address: IdentityAddress(country: 'France'),
+        addedAt: _added,
+      );
+
+      final types = credentialsOf(writeCxf(const CxfExportItems(identities: [identity]), now: _now)).map((c) => c['type']);
+
+      expect(types, ['person-name', 'custom-fields']);
+    });
+
+    test('writes an SSH key’s expiry beside it, the date the reader takes back', () async {
+      final key = (await _sshKey()).copyWith(expiresOn: '2027-06-30');
+
+      final fields = fieldsOf(writeCxf(CxfExportItems(keys: [key]), now: _now));
+
+      expect(fields, [
+        {'fieldType': 'date', 'value': '2027-06-30', 'label': cxfKeyExpiryLabel},
+      ]);
+    });
+
+    test('is the same plan the sheet counts from: cxfPlan finds what writeCxf writes and leaves out, without the JSON', () async {
+      final key = await _sshKey();
+      const login = Login(
+        id: 'l',
+        name: 'Bank',
+        username: 'u',
+        previousPasswords: [PreviousPassword(password: 'old', until: 1)],
+        fields: [room, linkedField],
+        addedAt: _added,
+      );
+      const empty = Login(id: 'l2', name: 'Empty', addedAt: _added);
+      final items = CxfExportItems(logins: const [login, empty], codes: [_code, _lonelyCode], keys: [key]);
+
+      for (final asked in <Set<String>?>[
+        null,
+        const {'basic-auth', 'totp'},
+        const {'totp'},
+      ]) {
+        final plan = cxfPlan(items, asked: asked);
+        final result = writeCxf(items, now: _now, asked: asked);
+
+        expect(plan.items, result.items, reason: '$asked');
+        expect(
+          [for (final item in plan.leftOut) (item.title, item.reason)],
+          [for (final item in result.leftOut) (item.title, item.reason)],
+        );
+        expect([for (final item in cxfLeftOut(items, asked: asked)) item.reason], [for (final item in result.leftOut) item.reason]);
+      }
+    });
+
+    test('does not count a login with no username, password or note as an item', () {
+      const empty = Login(id: 'l2', name: 'Empty', addedAt: _added);
+
+      expect(cxfPlan(const CxfExportItems(logins: [empty])).items, 0);
+      expect(writeCxf(const CxfExportItems(logins: [empty]), now: _now).items, 0);
+    });
+
+    test('lists the custom fields an app did not ask for that are an identity’s non-ISO country and an SSH key’s expiry', () async {
+      const identity = Identity(
+        id: 'i',
+        name: 'Home',
+        givenName: 'Ada',
+        address: IdentityAddress(country: 'France'),
+        addedAt: _added,
+      );
+      final key = (await _sshKey()).copyWith(expiresOn: '2027-06-30');
+      final items = CxfExportItems(identities: const [identity], keys: [key]);
+
+      final without = writeCxf(items, now: _now, asked: const {'person-name', 'ssh-key'});
+      final asked = writeCxf(items, now: _now, asked: const {'person-name', 'ssh-key', 'custom-fields'});
+
+      expect(without.json, isNot(contains('France')));
+      expect(without.json, isNot(contains('2027-06-30')));
+      expect(
+        [for (final item in without.leftOut) (item.title, item.reason)],
+        [('Home', CxfLeftOutReason.customFields), ('Deploy key', CxfLeftOutReason.customFields)],
+      );
+      expect(asked.json, contains('France'));
+      expect(asked.leftOut, isEmpty);
+      expect(cxfPlan(items, asked: const {'person-name', 'ssh-key'}).leftOut.map((item) => item.reason), [
+        CxfLeftOutReason.customFields,
+        CxfLeftOutReason.customFields,
+      ]);
+    });
+
+    test('never writes an item’s version history, which holds the secrets it had before', () {
+      const history = [
+        {
+          'at': '2026-01-01T00:00:00.000Z',
+          'data': {'password': 'old-secret-7', 'note': 'old-note-7'},
+        },
+      ];
+      const login = Login(id: 'l', name: 'Bank', username: 'u', password: 'p', addedAt: _added, extra: {'history': history});
+      const note = SecureNote(id: 'n', title: 'Note', text: 'x', addedAt: _added, extra: {'history': history});
+
+      final result = writeCxf(
+        const CxfExportItems(logins: [login], notes: [note]),
+        now: _now,
+      );
+
+      expect(result.items, 2);
+      expect(result.json, isNot(contains('old-secret-7')));
+      expect(result.json, isNot(contains('old-note-7')));
+      expect(result.json, isNot(contains('history')));
+    });
+
+    test('plans without decoding a key: one the vault holds badly is only found when it is written', () {
+      const key = VaultKey(
+        id: 'key-3',
+        name: 'Bad key',
+        kind: KeyKind.ssh,
+        algorithm: 'ed25519',
+        privateKey: '!!not base64!!',
+        origin: KeyOrigin.imported,
+        addedAt: _added,
+      );
+      const items = CxfExportItems(keys: [key]);
+
+      final plan = cxfPlan(items);
+
+      expect(plan.items, 1);
+      expect(plan.leftOut, isEmpty);
+      expect(() => writeCxf(items, now: _now), throwsA(anything));
     });
   });
 }

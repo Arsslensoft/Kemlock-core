@@ -148,12 +148,16 @@ Future<Uint8List> buildExportArchive({required String exportJson, required List<
   final archive = Archive();
   final json = utf8.encode(exportJson);
   archive.addFile(ArchiveFile.noCompress(exportArchiveJson, json.length, json));
+  var total = json.length;
   for (final file in files) {
     final bytes = await file.bytes();
     if (bytes == null) {
       missing?.add(file.id);
       continue;
     }
+    // A reader refuses an archive over the limit, so one is not written
+    total += bytes.length;
+    if (total > archiveTotalLimit) throw const ExportArchiveError(ExportArchiveProblem.tooLarge);
     final name = file.name == null ? 'files/${file.id}' : 'files/${file.id}/${_safeFileName(file.name!)}';
     archive.addFile(ArchiveFile.noCompress(name, bytes.length, bytes));
   }
@@ -260,4 +264,20 @@ ExportArchive readExportArchive(Uint8List bytes) {
     exportJson: text,
     files: {for (final MapEntry(key: id, value: entry) in files.entries) id: () => content(entry, archiveFileLimit)},
   );
+}
+
+/// The bytes of [entry], an entry of an archive another app's export came in, with no more than [limit] of them: an entry whose
+/// directory says it is larger, or that inflates to more or fewer bytes than the directory says, is refused before the content is
+/// kept. Throws [ExportArchiveError].
+Uint8List readArchiveEntry(ArchiveFile entry, int limit) {
+  if (entry.size < 0 || entry.size > limit) throw ExportArchiveError(ExportArchiveProblem.tooLarge, entry.name);
+  final out = _BoundedOutputStream(entry.size);
+  try {
+    entry.writeContent(out, freeMemory: true);
+  } catch (_) {
+    throw ExportArchiveError(ExportArchiveProblem.damaged, entry.name);
+  }
+  final data = out.getBytes();
+  if (data.length != entry.size) throw ExportArchiveError(ExportArchiveProblem.damaged, entry.name);
+  return data;
 }

@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 
 import '../../models/backup_service.dart';
 import '../../models/otp_account.dart';
+import '../../models/trash.dart' show liveItems;
 import '../accounts/service_names.dart';
 
 final _nonSpace = RegExp(r'\S');
@@ -34,15 +35,16 @@ class Coverage {
   final List<OtpAccount> missing;
 }
 
-/// How many of [accounts] have their backup codes among [services], and which don't.
+/// How many of [accounts] (those in the Trash don't count) have their backup codes among [services] (those in the Trash don't count
+/// either), and which don't.
 Coverage coverage(List<OtpAccount> accounts, List<BackupService> services) {
   final checked = [
-    for (final account in accounts)
+    for (final account in liveItems(accounts))
       if (account.noBackupCodes != true) account,
   ];
   final missing = [
     for (final account in checked)
-      if (backupFor(account, services) == null) account,
+      if (backupFor(account, liveItems(services)) == null) account,
   ];
   // A–Z ignoring case and accents, like localeCompare's base sensitivity; a stable
   // sort, like JavaScript's, keeps names that compare equal in their order.
