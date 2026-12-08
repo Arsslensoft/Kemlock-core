@@ -418,6 +418,38 @@ void main() {
     });
   });
 
+  group('the end of the chain is kept for Owners', () {
+    test('a state counts the bytes of the records it applied', () {
+      final chain = base();
+      var total = 0;
+      for (final signed in chain.entries) {
+        total += signed.entry.bytes.length;
+      }
+      expect(chain.state.chainBytes, total);
+      expect(SpaceState.empty(space).chainBytes, 0);
+    });
+
+    test('the rule is the server\'s, by seq and by bytes', () {
+      bool takes(int seq, int bytes, SpaceRole role, ChainKind kind, {bool marked = false}) =>
+          endOfChainAllows(seq: seq, bytes: bytes, role: role, kind: kind, keysMarked: marked);
+      expect(takes(chainOpenRecords - 1, 1000, SpaceRole.admin, ChainKind.policies), isTrue);
+      expect(takes(chainOpenRecords, 1000, SpaceRole.admin, ChainKind.policies), isFalse);
+      expect(takes(chainOpenRecords, 1000, SpaceRole.admin, ChainKind.remove), isTrue);
+      expect(takes(chainOpenRecords, 1000, SpaceRole.admin, ChainKind.keys, marked: true), isTrue);
+      expect(takes(chainOpenRecords, 1000, SpaceRole.admin, ChainKind.keys), isFalse);
+      expect(takes(chainOwnerOnlyRecords - 1, 1000, SpaceRole.member, ChainKind.remove), isTrue);
+      expect(takes(chainOwnerOnlyRecords, 1000, SpaceRole.member, ChainKind.remove), isFalse);
+      expect(takes(chainOwnerOnlyRecords, 1000, SpaceRole.admin, ChainKind.keys, marked: true), isFalse);
+      expect(takes(maxChainRecords - 1, 1000, SpaceRole.owner, ChainKind.policies), isTrue);
+      expect(takes(100, chainOpenBytes, SpaceRole.admin, ChainKind.policies), isTrue);
+      expect(takes(100, chainOpenBytes + 1, SpaceRole.admin, ChainKind.policies), isFalse);
+      expect(takes(100, chainOpenBytes + 1, SpaceRole.admin, ChainKind.remove), isTrue);
+      expect(takes(100, chainOwnerOnlyBytes, SpaceRole.admin, ChainKind.remove), isTrue);
+      expect(takes(100, chainOwnerOnlyBytes + 1, SpaceRole.admin, ChainKind.remove), isFalse);
+      expect(takes(100, maxChainBytes, SpaceRole.owner, ChainKind.remove), isTrue);
+    });
+  });
+
   group('the anchor: rollback, fork and fence', () {
     /// base() and policy toggles by alice up to [n] records, seq 0 to n - 1, all of epoch 1.
     ChainBuilder upTo(int n) {
@@ -484,6 +516,87 @@ void main() {
       expect(result.anchor!.seq, 11);
       expect(result.anchor!.epoch, 2);
       expect(SpaceAnchors({uuid(1): anchorOf(device)}).remembering(uuid(1), result.anchor!, afterFence: true).of(uuid(1))!.seq, 11);
+    });
+
+    group('9: a fence that parts the chain from the anchor is taken only when the device vouches for it', () {
+      /// alice and bob are Owners, up to [n] records, seq 0 to n - 1, all of epoch 1.
+      ChainBuilder twoOwners(int n) {
+        final chain = base()..role(alice, bob, SpaceRole.owner);
+        for (var i = 0; chain.entries.length < n; i++) {
+          chain.policies(alice, {'requireSso': i.isEven});
+        }
+        return chain;
+      }
+
+      test('the anchor keeps the confirmed Owners of its state with the hash of their bundles', () {
+        final anchor = anchorOf(twoOwners(8));
+        expect(anchor.owners!.keys.toSet(), {alice.id, bob.id});
+        expect(anchor.owners![bob.id], ChainAnchor.bundleHash(bob.bundle));
+        expect(anchorOf(base()).owners!.keys.toList(), [alice.id], reason: 'an Admin is no Owner');
+      });
+
+      test('an Owner of the anchor, with the bundle it kept, vouches for the fence', () async {
+        final prefix = twoOwners(10);
+        final device = prefix.fork()..policies(alice, {'twoStep': true});
+        for (final owner in [alice, bob]) {
+          final served = prefix.fork()..fence(owner);
+          final result = await verifyWith(served, anchorOf(device));
+          expect(result.ok, isTrue, reason: '${owner.id}: ${result.detail}');
+          expect(result.droppedFrom, 10);
+        }
+      });
+
+      test('a fence signed by an Owner the device\'s own records demoted is forked', () async {
+        final prefix = twoOwners(10);
+        final device = prefix.fork()
+          ..role(alice, bob, SpaceRole.admin)
+          ..policies(alice, {'twoStep': true});
+        final served = prefix.fork()..fence(bob);
+        final result = await verifyWith(served, anchorOf(device));
+        expect(result.problem, ChainProblem.forked);
+        expect(result.problemSeq, 10);
+        expect(result.accepted, hasLength(10), reason: 'what came before the fence is accepted');
+      });
+
+      test('a fence signed with the old key of an Owner whose rekey the device accepted is forked', () async {
+        final prefix = twoOwners(10);
+        final device = prefix.fork()..rekey(bob, bob.withNewKeys());
+        final served = prefix.fork()..fence(bob);
+        final result = await verifyWith(served, anchorOf(device));
+        expect(result.problem, ChainProblem.forked);
+        expect(result.problemSeq, 10);
+      });
+
+      test('an anchor kept without Owners vouches for no fence, unless the device holds the promotion the fence names', () async {
+        final prefix = twoOwners(10);
+        final device = prefix.fork()..policies(alice, {'twoStep': true});
+        final served = prefix.fork()..fence(alice);
+        final kept = anchorOf(device);
+        final bare = ChainAnchor(epoch: kept.epoch, links: kept.links);
+        expect(bare.owners, isNull);
+        final refused = await verifyWith(served, bare);
+        expect(refused.problem, ChainProblem.forked);
+        expect(refused.problemSeq, 10);
+
+        // The fence names uuid(0xf2) and the promotion of hash32(33), which the chain builder fixes
+        final held = ChainAnchor(epoch: kept.epoch, links: kept.links, promotions: [(home: uuid(0xf2), promotion: hash32(33))]);
+        final taken = await verifyWith(served, held);
+        expect(taken.ok, isTrue, reason: taken.detail);
+        expect(taken.droppedFrom, 10);
+
+        // Another promotion vouches for nothing
+        final other = ChainAnchor(epoch: kept.epoch, links: kept.links, promotions: [(home: uuid(0xf3), promotion: hash32(33))]);
+        expect((await verifyWith(served, other)).problem, ChainProblem.forked);
+      });
+
+      test('a record that is not a fence is forked whatever the anchor keeps', () async {
+        final prefix = twoOwners(10);
+        final device = prefix.fork()..policies(alice, {'twoStep': true});
+        final served = prefix.fork()..policies(alice, {'twoStep': false});
+        final result = await verifyWith(served, anchorOf(device));
+        expect(result.problem, ChainProblem.forked);
+        expect(result.problemSeq, 10);
+      });
     });
 
     test('9: if the device\'s link at seq 9 differs, the chain is forked', () async {

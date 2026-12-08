@@ -206,6 +206,7 @@ final class SpaceState {
       _headSeq = other._headSeq,
       _headHash = other._headHash,
       _epoch = other._epoch,
+      _chainBytes = other._chainBytes,
       _home = other._home,
       _promotion = other._promotion,
       _nameHash = other._nameHash,
@@ -232,6 +233,7 @@ final class SpaceState {
   int? _headSeq;
   Uint8List? _headHash;
   int _epoch = 1;
+  int _chainBytes = 0;
   String? _home;
   Uint8List? _promotion;
   Uint8List? _nameHash;
@@ -265,6 +267,10 @@ final class SpaceState {
 
   /// The epoch of the last record applied.
   int get epoch => _epoch;
+
+  /// The bytes of every record applied so far, which "Limits" counts against 64 MiB and "The end of a chain" against
+  /// the reserve: the total the end-of-chain rule of `chainAuthorityProblem` reads from the state a record gives.
+  int get chainBytes => _chainBytes;
 
   /// The server id and promotion hash of the last `fence`, or null.
   String? get home => _home;
@@ -487,6 +493,10 @@ final class SpaceState {
     if (isEmpty != (entry.kind == ChainKind.create)) {
       throw const ChainRefusal(ChainProblem.invalid, 'a chain starts with create, and only starts with it');
     }
+    // The chain's bytes, with this record's, are at most 64 MiB ("Limits"; the server checks it right after the position)
+    if (_chainBytes + entry.bytes.length > maxChainBytes) {
+      throw const ChainRefusal(ChainProblem.tooLarge, 'a chain is at most 64 MiB of records');
+    }
   }
 
   /// Applies [entry] and gives the next state, or throws a [ChainRefusal]. Who may make the entry and its signatures are
@@ -562,6 +572,7 @@ final class SpaceState {
     next._headSeq = entry.seq;
     next._headHash = entry.hashed;
     next._epoch = entry.epoch;
+    next._chainBytes = _chainBytes + entry.bytes.length;
     return next;
   }
 
