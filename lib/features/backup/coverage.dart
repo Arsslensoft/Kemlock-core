@@ -35,7 +35,8 @@ class Coverage {
   final List<OtpAccount> missing;
 }
 
-/// How many of [accounts] (those in the Trash don't count) have their backup codes among [services], and which don't.
+/// How many of [accounts] (those in the Trash don't count) have their backup codes among [services] (those in the Trash don't count
+/// either), and which don't.
 Coverage coverage(List<OtpAccount> accounts, List<BackupService> services) {
   final checked = [
     for (final account in liveItems(accounts))
@@ -43,7 +44,7 @@ Coverage coverage(List<OtpAccount> accounts, List<BackupService> services) {
   ];
   final missing = [
     for (final account in checked)
-      if (backupFor(account, services) == null) account,
+      if (backupFor(account, liveItems(services)) == null) account,
   ];
   // A–Z ignoring case and accents, like localeCompare's base sensitivity; a stable
   // sort, like JavaScript's, keeps names that compare equal in their order.

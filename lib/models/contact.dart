@@ -1,6 +1,7 @@
 import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
+import 'trash.dart';
 import 'vault_entry.dart';
 
 /// How someone's key reached the vault.
@@ -32,7 +33,7 @@ abstract final class ContactSource {
 /// [checkedAddresses]; one the key's owner adds later is not checked.
 /// Contacts stay in the vault's own scope, as passkeys do: a check is one
 /// person's own statement.
-class Contact implements VaultEntry<Contact> {
+class Contact implements Trashable<Contact> {
   const Contact({
     required this.id,
     required this.name,
@@ -244,6 +245,14 @@ class Contact implements VaultEntry<Contact> {
 
   @override
   Contact stamped(int at) => copyWith(updatedAt: at);
+
+  /// Epoch ms the item was moved to the Trash, from the `trashedAt` its body holds among the keys this version doesn't know
+  /// (docs/trash.md); null while it is live. The web vault can trash this kind.
+  @override
+  int? get trashedAt => readTrashedAt(extra['trashedAt'], fallback: changedAt);
+
+  @override
+  Contact withTrashedAt(int? at) => Contact.fromJson({...(toJson()..remove('trashedAt')), 'trashedAt': ?writeTrashedAt(at)});
 
   /// Contacts stay in the vault's own scope, so this returns it unchanged.
   @override

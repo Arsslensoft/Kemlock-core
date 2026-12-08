@@ -15,7 +15,9 @@ import 'package:kemlock_core/features/passkeys/passkey_provider.dart';
 import 'package:kemlock_core/features/reports/report_input_builder.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/backup_service.dart';
+import 'package:kemlock_core/models/contact.dart';
 import 'package:kemlock_core/models/identity.dart';
+import 'package:kemlock_core/models/item_history.dart';
 import 'package:kemlock_core/models/item_link.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
@@ -445,6 +447,135 @@ void main() {
       final trashedLinked = linked.movedToTrash(5);
       expect(linkedItemsOf(Lists(logins: [login], accounts: [trashedLinked]), login), isEmpty);
       expect(login.links.names(code.id), isTrue);
+    });
+  });
+
+  group('a purge', () {
+    test('says when each deleted item last changed, which is when it was trashed (TH-C1)', () {
+      final lists = _everything().trash(['l1'], _now - 31 * _day).lists;
+
+      final change = lists.purgeExpired(_now);
+
+      expect(change.removed, {'l1'});
+      expect(change.removedAt, {'l1': _now - 31 * _day});
+      expect(lists.deleteForever(['l1']).removedAt, {'l1': _now - 31 * _day});
+      expect(lists.emptyTrash().removedAt, {'l1': _now - 31 * _day});
+    });
+
+    test('does nothing while the clock is before the last change of any item (TH-L2)', () {
+      final lists = _everything().trash(['l1'], _now - 31 * _day).lists;
+      final skewed = TrashLists(
+        logins: lists.logins,
+        notes: [_note.copyWith(updatedAt: _now + 1)],
+      );
+
+      expect(skewed.purgeExpired(_now).isEmpty, isTrue);
+      expect(skewed.purgeExpired(_now + 1).removed, {'l1'});
+    });
+
+    test('takes in the services, contacts and key accounts the web vault trashes (TH-M1)', () {
+      final service = const BackupService(id: 's1', serviceName: 'Mail', codes: [], addedAt: 1).movedToTrash(_now - 31 * _day);
+      final contact = const Contact(id: 'c9', name: 'Ada', publicKey: '', source: ContactSource.manual, addedAt: 1).movedToTrash(_now - 31 * _day);
+      final lists = TrashLists(logins: const [_l1], backupServices: [service], contacts: [contact]);
+
+      expect(lists.count, 0, reason: 'this version’s Trash page lists none of them');
+      final change = lists.purgeExpired(_now);
+
+      expect(change.removed, {'s1', 'c9'});
+      expect(change.lists.backupServices, isEmpty);
+      expect(change.lists.contacts, isEmpty);
+      expect(lists.restore(['s1']..add('c9'), _now).changed, {'s1', 'c9'});
+    });
+  });
+
+  group('exports leave out trashed services, contacts and key accounts (TH-M1)', () {
+    final service = const BackupService(id: 's1', serviceName: 'Mail', codes: [], addedAt: 1).movedToTrash(5);
+    final contact = const Contact(id: 'c9', name: 'Ada', publicKey: '', source: ContactSource.manual, addedAt: 1).movedToTrash(5);
+
+    test('in the file exports', () {
+      final text = exportVaultPlaintext(const [], [service], contacts: [contact], logins: const [_l1]);
+      final json = jsonDecode(text) as Map<String, Object?>;
+
+      expect(json['backupServices'], isEmpty);
+      expect(json.containsKey('contacts'), isFalse);
+      final withTrash = jsonDecode(exportVaultPlaintext(const [], [service], contacts: [contact], includeTrash: true)) as Map<String, Object?>;
+      expect((withTrash['backupServices']! as List).single, containsPair('trashedAt', isA<String>()));
+      expect(withTrash['contacts'], hasLength(1));
+    });
+
+    test('in the export scope', () {
+      final scope = exportScope(Lists(backupServices: [service], contacts: [contact]));
+
+      expect(scope.lists.backupServices, isEmpty);
+      expect(scope.lists.contacts, isEmpty);
+    });
+  });
+
+  group('a plain export carries no earlier versions (TH-H3)', () {
+    test('and the encrypted one, which only its owner opens, keeps them', () async {
+      final edited = stampChanged([_l1.copyWith(name: 'Mail 2')], [_l1], now: _now).single;
+      expect(versionsOf(edited), isNotEmpty);
+
+      final plain = jsonDecode(exportVaultPlaintext(const [], const [], logins: [edited])) as Map<String, Object?>;
+      expect((plain['logins']! as List).single, isNot(contains('history')));
+
+      final sealed = await exportVault(const [], const [], 'pw', logins: [edited], deriveKey: fastKdf);
+      final back = await importVault(sealed, 'pw', deriveKey: fastKdf);
+      expect(versionsOf(back.logins.single), isNotEmpty);
+    });
+  });
+
+  group('a deletion from the Trash is dated when the item was trashed (TH-C1)', () {
+    final trashed = _l1.movedToTrash(_now - 31 * _day);
+
+    test('so an item another device restored since outlives it', () {
+      // This device purged l1 (it is known, and gone here); the server still holds the trashed copy
+      final purged = mergeScope(const Lists(), const ['l1'], SyncDoc(logins: [trashed]), now: _now);
+      expect(purged.doc.logins, isEmpty);
+      expect(purged.doc.deleted.single.at, _now - 31 * _day);
+
+      // The other device restored it (changed later than the trash) and wrote that; this device merges
+      final restored = trashed.restoredFromTrash(_now - 10 * _day);
+      final again = mergeScope(const Lists(), purged.known, SyncDoc(logins: [restored], deleted: purged.doc.deleted), now: _now);
+      expect(again.doc.logins.single.isTrashed, isFalse);
+      expect(again.doc.deleted, isEmpty);
+    });
+
+    test('at the date the caller gives, when it has one', () {
+      final merged = mergeScope(
+        const Lists(),
+        const ['l1'],
+        SyncDoc(logins: [_l1.stamped(5)]),
+        now: _now,
+        deletedAt: {'l1': _now - 40 * _day},
+      );
+
+      expect(merged.doc.deleted.single.at, _now - 40 * _day);
+      // A later change than the given date outlives the deletion
+      final edited = mergeScope(
+        const Lists(),
+        const ['l1'],
+        SyncDoc(logins: [_l1.stamped(_now - 5 * _day)]),
+        now: _now,
+        deletedAt: {'l1': _now - 40 * _day},
+      );
+      expect(edited.doc.logins, hasLength(1));
+    });
+
+    test('a deletion of an item that is not in the Trash there is dated now, as before', () {
+      final merged = mergeScope(const Lists(), const ['l1'], SyncDoc(logins: [_l1.stamped(5)]), now: _now);
+
+      expect(merged.doc.logins, isEmpty);
+      expect(merged.doc.deleted.single.at, _now);
+    });
+
+    test('and never so long ago that the cleaning of old deletions would bring the server’s copy back', () {
+      final old = _l1.movedToTrash(1);
+
+      final merged = mergeScope(const Lists(), const ['l1'], SyncDoc(logins: [old]), now: _now + 365 * _day);
+
+      expect(merged.doc.logins, isEmpty);
+      expect(merged.doc.deleted, hasLength(1));
     });
   });
 }

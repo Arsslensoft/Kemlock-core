@@ -1,6 +1,7 @@
 import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
+import 'trash.dart';
 import 'vault_entry.dart';
 
 /// Counter-based (RFC 4226) or time-based (RFC 6238). A key holds no other kind.
@@ -47,7 +48,7 @@ class KeyAccountSeen {
 /// the key is asked by, and the tags and note given in the app. It has no
 /// secret, no code and no digits, and never gets one: those names are not
 /// written even when a file carried them.
-class KeyAccount implements VaultEntry<KeyAccount> {
+class KeyAccount implements Trashable<KeyAccount> {
   const KeyAccount({
     required this.id,
     required this.device,
@@ -241,6 +242,14 @@ class KeyAccount implements VaultEntry<KeyAccount> {
 
   @override
   KeyAccount stamped(int at) => copyWith(updatedAt: at);
+
+  /// Epoch ms the item was moved to the Trash, from the `trashedAt` its body holds among the keys this version doesn't know
+  /// (docs/trash.md); null while it is live. The web vault can trash this kind.
+  @override
+  int? get trashedAt => readTrashedAt(extra['trashedAt'], fallback: changedAt);
+
+  @override
+  KeyAccount withTrashedAt(int? at) => KeyAccount.fromJson({...(toJson()..remove('trashedAt')), 'trashedAt': ?writeTrashedAt(at)});
 
   @override
   KeyAccount inSpace(String? scope) => this;

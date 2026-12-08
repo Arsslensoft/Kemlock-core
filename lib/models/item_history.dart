@@ -202,6 +202,17 @@ T withVersions<T extends VaultEntry<T>>(T entry, List<ItemVersion> versions) {
 /// person doesn't own, an export to another app): the old versions hold the secrets it had before.
 T withoutHistory<T extends VaultEntry<T>>(T entry) => withVersions(entry, const []);
 
+/// [entry] moved or copied by the person into the shared space [scope] (the vault's own entries when [scope] is null or empty).
+/// An entry that goes into a space it was not in loses its earlier versions: the members of the space can read them, and they
+/// hold the secrets the item had before. One that stays where it is, or comes out of a space into the vault's own entries (the
+/// members could read its versions already), keeps them. Not for what sync places: a synced copy keeps what it came with.
+T movedIntoSpace<T extends VaultEntry<T>>(T entry, String? scope) {
+  final target = scope != null && scope.isNotEmpty ? scope : null;
+  final moved = entry.inSpace(target);
+  final into = target != null && entry.spaceId != target;
+  return into ? withoutHistory(moved) : moved;
+}
+
 /// [next], the entry after a change the person made, holding [old]'s content among its versions when the change altered the
 /// content. Nothing is recorded when the kind keeps no history, when [next]'s history is not [old]'s (the caller set it: a
 /// restore does), when only what is outside the content changed (a pin, a tag, a favorite, a link), or when [old]'s content is
@@ -245,6 +256,45 @@ T keepingConflict<T extends VaultEntry<T>>(T winner, T loser) {
   }
   return withVersions(winner, _with(versions, ItemVersion(at: loser.changedAt, data: lost, conflict: true)));
 }
+
+/// [winner] holding the earlier versions of both [winner] and [other], the two copies of one item that a merge settled on: the
+/// union by time, content and conflict mark, newest first, trimmed as ever. The result does not depend on which copy is which,
+/// so two devices that merge the same two copies end with the same item (a merge of copies changed at the same time, or whose
+/// contents are the same, never settles otherwise: each device would keep its own and rewrite the other's). Returns [winner]
+/// itself when there is nothing to add, and for a kind that keeps no history.
+T unitingHistory<T extends VaultEntry<T>>(T winner, T other) {
+  if (historyKindOf(winner) == null) {
+    return winner;
+  }
+  final mine = _read(winner.toJson());
+  final theirs = _read(other.toJson());
+  if (theirs.isEmpty) {
+    return winner;
+  }
+  String key(ItemVersion version) => jsonEncode([version.at, version.conflict, _sortedKeys(version.data)]);
+  final seen = <String>{};
+  final all = <(String, ItemVersion)>[];
+  for (final version in [...mine, ...theirs]) {
+    final id = key(version);
+    if (seen.add(id)) {
+      all.add((id, version));
+    }
+  }
+  if (all.length == mine.length) {
+    return winner;
+  }
+  all.sort((a, b) {
+    final byTime = b.$2.at.compareTo(a.$2.at);
+    return byTime != 0 ? byTime : a.$1.compareTo(b.$1);
+  });
+  return withVersions(winner, [for (final (_, version) in all) version]);
+}
+
+Object? _sortedKeys(Object? value) => switch (value) {
+  Map<String, Object?>() => {for (final key in value.keys.toList()..sort()) key: _sortedKeys(value[key])},
+  List<Object?>() => [for (final item in value) _sortedKeys(item)],
+  _ => value,
+};
 
 /// [current] with the content of its version number [index] (newest first) as its own, changed at [now]; the content it had
 /// goes among the versions, and the one restored leaves them. A login's password is changed the usual way, so the one it

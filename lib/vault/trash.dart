@@ -7,7 +7,10 @@
 /// trash, a restore and a delete are each an ordinary change of the item, as sync sees it: the copy changed last wins.
 library;
 
+import '../models/backup_service.dart';
+import '../models/contact.dart';
 import '../models/identity.dart';
+import '../models/key_account.dart';
 import '../models/login.dart';
 import '../models/otp_account.dart';
 import '../models/passkey.dart';
@@ -55,12 +58,16 @@ class TrashEntry {
 
 /// What a change of the Trash did: the ids of the items it moved to or from the Trash ([changed]) and those it deleted ([removed]).
 class TrashChange {
-  const TrashChange({required this.lists, this.changed = const {}, this.removed = const {}});
+  const TrashChange({required this.lists, this.changed = const {}, this.removed = const {}, this.removedAt = const {}});
 
   /// The lists after the change.
   final TrashLists lists;
   final Set<String> changed;
   final Set<String> removed;
+
+  /// When each of [removed] last changed, which for an item in the Trash is when it was moved there: the time to date its deletion
+  /// at, so an item another device restored since (a later change) outlives it. Dating it now would delete the restore.
+  final Map<String, int> removedAt;
 
   bool get isEmpty => changed.isEmpty && removed.isEmpty;
 }
@@ -76,6 +83,9 @@ class TrashLists {
     this.passkeys = const [],
     this.files = const [],
     this.accounts = const [],
+    this.backupServices = const [],
+    this.contacts = const [],
+    this.keyAccounts = const [],
   });
 
   final List<Login> logins;
@@ -88,6 +98,13 @@ class TrashLists {
 
   /// The one-time-code accounts, which the web vault and the apps call codes.
   final List<OtpAccount> accounts;
+
+  /// The kinds the web vault can trash that this version's Trash page does not list: services with backup codes, contacts and the
+  /// accounts kept on a security key. They are left out of every live list ([liveItems]), taken out of the Trash by [restore], and
+  /// deleted by [deleteForever], [emptyTrash] and [purgeExpired], but are not in [entries] or [count].
+  final List<BackupService> backupServices;
+  final List<Contact> contacts;
+  final List<KeyAccount> keyAccounts;
 
   /// Every item in the Trash, most recently trashed first.
   List<TrashEntry> get entries =>
@@ -133,11 +150,37 @@ class TrashLists {
 
   /// Every item trashed [trashDays] days or more before [now] (epoch ms), deleted for good: what the apps run on unlock and after a
   /// sync, since the server never opens an item to see its date.
-  TrashChange purgeExpired(int now) => _run(_Mode.purge, null, now);
+  ///
+  /// Nothing is deleted when [now] is before the last change of any item: a clock set back, or wrong, would delete what is not due.
+  TrashChange purgeExpired(int now) => now < _newestChange ? TrashChange(lists: this) : _run(_Mode.purge, null, now);
+
+  /// Epoch ms of the latest change of any item the lists hold; 0 when there are none.
+  int get _newestChange {
+    var newest = 0;
+    for (final items in <List<VaultEntry<Object?>>>[
+      logins,
+      cards,
+      identities,
+      notes,
+      keys,
+      passkeys,
+      files,
+      accounts,
+      backupServices,
+      contacts,
+      keyAccounts,
+    ]) {
+      for (final item in items) {
+        if (item.changedAt > newest) newest = item.changedAt;
+      }
+    }
+    return newest;
+  }
 
   TrashChange _run(_Mode mode, Set<String>? ids, int now) {
     final changed = <String>{};
     final removed = <String>{};
+    final removedAt = <String, int>{};
     List<T> apply<T extends Trashable<T>>(List<T> items) {
       var touched = false;
       final next = <T>[];
@@ -151,6 +194,7 @@ class TrashLists {
         };
         if (gone) {
           removed.add(item.id);
+          removedAt[item.id] = item.changedAt;
           touched = true;
           continue;
         }
@@ -180,8 +224,11 @@ class TrashLists {
       passkeys: apply(passkeys),
       files: apply(files),
       accounts: apply(accounts),
+      backupServices: apply(backupServices),
+      contacts: apply(contacts),
+      keyAccounts: apply(keyAccounts),
     );
-    return TrashChange(lists: lists, changed: changed, removed: removed);
+    return TrashChange(lists: lists, changed: changed, removed: removed, removedAt: removedAt);
   }
 }
 
@@ -203,6 +250,9 @@ extension VaultTrash on VaultStore {
     passkeys: await loadPasskeys(session),
     files: await loadFiles(session),
     accounts: await loadAccounts(session),
+    backupServices: await loadBackupServices(session),
+    contacts: await loadContacts(session),
+    keyAccounts: await loadKeyAccounts(session),
   );
 
   /// Saves each list of [after] that is not [before]'s own list, so a change of one kind rewrites that kind alone.
@@ -215,6 +265,9 @@ extension VaultTrash on VaultStore {
     if (!identical(before.passkeys, after.passkeys)) await savePasskeys(after.passkeys, session);
     if (!identical(before.files, after.files)) await saveFiles(after.files, session);
     if (!identical(before.accounts, after.accounts)) await saveAccounts(after.accounts, session);
+    if (!identical(before.backupServices, after.backupServices)) await saveBackupServices(after.backupServices, session);
+    if (!identical(before.contacts, after.contacts)) await saveContacts(after.contacts, session);
+    if (!identical(before.keyAccounts, after.keyAccounts)) await saveKeyAccounts(after.keyAccounts, session);
   }
 
   Future<TrashChange> _changeTrash(VaultSession session, TrashChange Function(TrashLists lists) change) async {

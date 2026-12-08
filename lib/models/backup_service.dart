@@ -1,6 +1,7 @@
 import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
+import 'trash.dart';
 import 'vault_entry.dart';
 import 'website_rule.dart';
 
@@ -42,7 +43,7 @@ class BackupCode {
 
 /// A service and the backup codes it gave, in the JSON the vault holds
 /// (`types.ts`). Keys it doesn't know are kept in [extra] and written back.
-class BackupService implements VaultEntry<BackupService> {
+class BackupService implements Trashable<BackupService> {
   const BackupService({
     required this.id,
     this.name,
@@ -226,6 +227,14 @@ class BackupService implements VaultEntry<BackupService> {
 
   @override
   BackupService stamped(int at) => copyWith(updatedAt: at);
+
+  /// Epoch ms the item was moved to the Trash, from the `trashedAt` its body holds among the keys this version doesn't know
+  /// (docs/trash.md); null while it is live. The web vault can trash this kind.
+  @override
+  int? get trashedAt => readTrashedAt(extra['trashedAt'], fallback: changedAt);
+
+  @override
+  BackupService withTrashedAt(int? at) => BackupService.fromJson({...(toJson()..remove('trashedAt')), 'trashedAt': ?writeTrashedAt(at)});
 
   /// As in the TypeScript, an empty scope counts as none.
   @override

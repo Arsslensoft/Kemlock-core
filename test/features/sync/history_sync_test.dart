@@ -68,6 +68,46 @@ void main() {
     });
   });
 
+  group('two copies changed at the same time', () {
+    // The same start, two edits stamped the same millisecond (TH-H1)
+    final phoneA = _edit(_base, _base.copyWith(username: 'ada@a.example'), now - 3 * _min);
+    final phoneB = _edit(_base, _base.copyWith(username: 'ada@b.example'), now - 3 * _min);
+
+    test('merge to the same item on both devices, and a second merge changes nothing', () {
+      final onA = _merge(phoneA, phoneB);
+      final onB = _merge(phoneB, phoneA);
+
+      expect(onB, onA);
+      expect(_merge(onA, onB), onA);
+      expect(_merge(onB, onA), onA);
+      expect(_merge(phoneB, onA), onA);
+      expect(_merge(phoneA, onA), onA);
+      expect(versionsOf(onA).where((v) => v.conflict), hasLength(1));
+    });
+
+    test('with the same content but another history take the earlier versions of both', () {
+      final a = withVersions(phoneA, [ItemVersion(at: now - 40 * _min, data: const {'name': 'one'})]);
+      final b = withVersions(phoneA, [ItemVersion(at: now - 50 * _min, data: const {'name': 'two'})]);
+
+      final onA = _merge(a, b);
+      final onB = _merge(b, a);
+
+      expect(onB, onA);
+      expect(versionsOf(onA).map((v) => v.data['name']), ['one', 'two']);
+    });
+
+    test('keep the previous passwords of both', () {
+      final a = _edit(_base, _base.withPassword('two', now - 3 * _min), now - 3 * _min);
+      final b = _edit(_base, _base.withPassword('three', now - 3 * _min), now - 3 * _min);
+
+      final onA = _merge(a, b);
+      final onB = _merge(b, a);
+
+      expect(onB, onA);
+      expect([for (final p in onA.previousPasswords!) p.password].toSet(), {'one', onA.password == 'two' ? 'three' : 'two'});
+    });
+  });
+
   group('a sync records no conflict', () {
     test('when one phone edited after the other: the editing phone’s history holds what the other has', () {
       final remote = _base;
