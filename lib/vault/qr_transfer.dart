@@ -8,7 +8,14 @@ import '../crypto/aes_gcm.dart';
 import '../crypto/bytes.dart';
 import '../crypto/kdf.dart';
 import '../models/backup_service.dart';
+import '../models/contact.dart';
+import '../models/identity.dart';
+import '../models/login.dart';
 import '../models/otp_account.dart';
+import '../models/passkey.dart';
+import '../models/payment_card.dart';
+import '../models/secure_note.dart';
+import '../models/vault_key.dart';
 
 // QR transfer (the app's `qr_transfer.dart`, with zlib from `package:archive` in place of `dart:io`): a vault moved between devices as one or more QR codes, as
 // `qrVault.ts` writes them.
@@ -21,6 +28,21 @@ import '../models/otp_account.dart';
 //     2,048 bytes, one per QR code: `BMC1:<index>/<total>:<base64url>`.
 //
 // A plain transfer skips 2 and 3 and starts its chunks with `BMCP`.
+//
+// Versions. The JSON is `{ "a": accounts, "b": backup services }` (version 1, which is what every release until the
+// items were added wrote and read; the very first wrote the accounts alone, as a list). A transfer that also carries
+// vault items is version 2: the same two members, a `v: 2` marker, and one member per kind of item with the item as the
+// vault holds it (its `toJson`), ids kept so that importing twice adds nothing twice:
+//
+//   L logins, C cards, I identities, N notes, K keys (SSH, PGP and the others), P passkeys, T contacts (other people's keys)
+//
+// Accounts and backup services also write their id in `x` in a version 2 transfer, so a login still names its code. A
+// version 1 reader reads `a` and `b` and passes over the rest, as it passes over any key it doesn't know; a version 2
+// reader of a version 1 transfer gives its accounts and services new ids, as it always did. A transfer with no item is
+// still written as version 1, byte for byte as before. What never travels: attached files (a note's attachments are cut
+// from it and a File item is left out), the accounts kept on a security key (their secrets never left it), the space an item
+// is in (it arrives in the vault's own items), and the links to items the transfer doesn't carry. A passkey travels only in
+// an encrypted transfer: its private key would otherwise be on screen, and on paper, in the clear (docs/qr-transfer.md).
 
 const qrMagic = 'BMC1';
 const qrMagicPlaintext = 'BMCP';
@@ -37,12 +59,76 @@ class QrChunk {
   final Uint8List payload;
 }
 
-/// What a transfer brought over: new ids, added now.
+/// The version of a transfer that carries vault items, written in its `v`.
+const qrItemsVersion = 2;
+
+/// The vault items a transfer carries beside the codes.
+class QrItems {
+  const QrItems({
+    this.logins = const [],
+    this.cards = const [],
+    this.identities = const [],
+    this.notes = const [],
+    this.keys = const [],
+    this.passkeys = const [],
+    this.contacts = const [],
+  });
+
+  static const none = QrItems();
+
+  final List<Login> logins;
+  final List<PaymentCard> cards;
+  final List<Identity> identities;
+  final List<SecureNote> notes;
+  final List<VaultKey> keys;
+  final List<Passkey> passkeys;
+  final List<Contact> contacts;
+
+  /// How many items there are.
+  int get count => logins.length + cards.length + identities.length + notes.length + keys.length + passkeys.length + contacts.length;
+
+  bool get isEmpty => count == 0;
+
+  /// Whether a private half travels: a key's or a passkey's, which whoever scans the codes could use.
+  bool get hasPrivateKeys => keys.any((key) => key.privateKey.isNotEmpty) || passkeys.isNotEmpty;
+
+  /// These items as a transfer of the given kind can carry them: a plain transfer carries no passkey.
+  QrItems forTransfer({required bool encrypted}) => encrypted
+      ? this
+      : QrItems(logins: logins, cards: cards, identities: identities, notes: notes, keys: keys, contacts: contacts);
+}
+
+/// What a transfer brought over. The codes of a version 1 transfer have new ids, added now; a version 2 transfer's
+/// accounts, services and items keep the ids they had.
 class QrTransfer {
-  const QrTransfer({required this.accounts, required this.backupServices});
+  const QrTransfer({
+    required this.accounts,
+    required this.backupServices,
+    this.logins = const [],
+    this.cards = const [],
+    this.identities = const [],
+    this.notes = const [],
+    this.keys = const [],
+    this.passkeys = const [],
+    this.contacts = const [],
+    this.version = 1,
+  });
 
   final List<OtpAccount> accounts;
   final List<BackupService> backupServices;
+  final List<Login> logins;
+  final List<PaymentCard> cards;
+  final List<Identity> identities;
+  final List<SecureNote> notes;
+  final List<VaultKey> keys;
+  final List<Passkey> passkeys;
+  final List<Contact> contacts;
+
+  /// 1 for codes alone, [qrItemsVersion] for a transfer that may carry items.
+  final int version;
+
+  /// How many items beside the codes it brought.
+  int get itemCount => logins.length + cards.length + identities.length + notes.length + keys.length + passkeys.length + contacts.length;
 }
 
 /// The codes can't be read. [message] is the text the dialog shows, as `qrVault.ts` worded it.
@@ -102,7 +188,7 @@ bool isEncryptedQrChunk(String data) => data.startsWith('$qrMagic:');
 /// HOTP account also writes its type in `t`, and an HOTP one its counter in
 /// `c`; a reader that doesn't know them passes over them and reads the
 /// account as TOTP, as before. A TOTP account is written as it always was.
-Map<String, Object?> _compactAccount(OtpAccount a) => {
+Map<String, Object?> _compactAccount(OtpAccount a, {bool withId = false}) => {
   'i': a.issuer,
   'l': a.label,
   's': a.secret,
@@ -111,6 +197,7 @@ Map<String, Object?> _compactAccount(OtpAccount a) => {
   'p': a.period,
   if (a.kind != OtpType.totp) 't': a.kind.name,
   if (a.kind == OtpType.hotp && a.counter != null) 'c': a.counter,
+  if (withId) 'x': a.id,
 };
 
 /// The type a transfer gives an account: Steam or HOTP from `t`, and null,
@@ -123,18 +210,71 @@ OtpType? _type(Object? value) => switch (OtpType.parse(value)) {
 /// An HOTP account's counter from `c`, when it is a count.
 int? _counter(Object? value) => value is int && value >= 0 ? value : null;
 
-Uint8List _compactJson(List<OtpAccount> accounts, List<BackupService> backupServices) => utf8.encode(
-  jsonEncode({
-    'a': [for (final a in accounts) _compactAccount(a)],
-    'b': [
-      for (final s in backupServices)
-        {
-          'n': s.serviceName,
-          'c': [for (final c in s.codes) c.toJson()],
-        },
+/// An item's JSON as a transfer carries it: no space, no attached file, and only the links to items that travel with it.
+Map<String, Object?> _carried(Map<String, Object?> json, Set<String> ids) {
+  final out = {...json}
+    ..remove('spaceId')
+    ..remove('attachments');
+  final links = json['links'];
+  if (links is List) {
+    final kept = [
+      for (final link in links)
+        if (link is Map<String, Object?> && link['id'] is String && ids.contains((link['id']! as String).toLowerCase())) link,
+    ];
+    if (kept.isEmpty) {
+      out.remove('links');
+    } else {
+      out['links'] = kept;
+    }
+  }
+  return out;
+}
+
+Uint8List _compactJson(List<OtpAccount> accounts, List<BackupService> backupServices, QrItems items) {
+  final withItems = !items.isEmpty;
+  final ids = <String>{
+    if (withItems) ...[
+      for (final a in accounts) a.id.toLowerCase(),
+      for (final s in backupServices) s.id.toLowerCase(),
+      for (final i in items.logins) i.id.toLowerCase(),
+      for (final i in items.cards) i.id.toLowerCase(),
+      for (final i in items.identities) i.id.toLowerCase(),
+      for (final i in items.notes) i.id.toLowerCase(),
+      for (final i in items.keys) i.id.toLowerCase(),
+      for (final i in items.passkeys) i.id.toLowerCase(),
+      for (final i in items.contacts) i.id.toLowerCase(),
     ],
-  }),
-);
+  };
+  final accountIds = {for (final a in accounts) a.id};
+  Map<String, Object?> login(Login l) {
+    final json = _carried(l.toJson(), ids);
+    // A code the transfer doesn't carry is not one the login can name
+    if (!accountIds.contains(l.accountId)) json.remove('accountId');
+    return json;
+  }
+
+  return utf8.encode(
+    jsonEncode({
+      if (withItems) 'v': qrItemsVersion,
+      'a': [for (final a in accounts) _compactAccount(a, withId: withItems)],
+      'b': [
+        for (final s in backupServices)
+          {
+            'n': s.serviceName,
+            'c': [for (final c in s.codes) c.toJson()],
+            if (withItems) 'x': s.id,
+          },
+      ],
+      if (items.logins.isNotEmpty) 'L': [for (final l in items.logins) login(l)],
+      if (items.cards.isNotEmpty) 'C': [for (final c in items.cards) _carried(c.toJson(), ids)],
+      if (items.identities.isNotEmpty) 'I': [for (final i in items.identities) _carried(i.toJson(), ids)],
+      if (items.notes.isNotEmpty) 'N': [for (final n in items.notes) _carried(n.toJson(), ids)],
+      if (items.keys.isNotEmpty) 'K': [for (final k in items.keys) _carried(k.toJson(), ids)],
+      if (items.passkeys.isNotEmpty) 'P': [for (final p in items.passkeys) _carried(p.toJson(), ids)],
+      if (items.contacts.isNotEmpty) 'T': [for (final c in items.contacts) _carried(c.toJson(), ids)],
+    }),
+  );
+}
 
 List<String> _chunk(Uint8List bytes, String magic) {
   final total = bytes.isEmpty ? 1 : (bytes.length / _maxBytesPerChunk).ceil();
@@ -146,10 +286,15 @@ List<String> _chunk(Uint8List bytes, String magic) {
   ];
 }
 
-/// Encrypts the accounts and services and splits them into QR code strings:
+/// Encrypts the accounts and services, and the vault [items] if any, and splits them into QR code strings:
 /// one for most vaults, a few for large ones.
-Future<List<String>> exportVaultQr(List<OtpAccount> accounts, List<BackupService> backupServices, String password) async {
-  final plain = _compactJson(accounts, backupServices);
+Future<List<String>> exportVaultQr(
+  List<OtpAccount> accounts,
+  List<BackupService> backupServices,
+  String password, {
+  QrItems items = QrItems.none,
+}) async {
+  final plain = _compactJson(accounts, backupServices, items);
   final compressed = Uint8List.fromList(const ZLibEncoderWeb().encodeBytes(plain, raw: true));
   final salt = randomBytes(16);
   final passwordBytes = Uint8List.fromList(utf8.encode(password));
@@ -168,9 +313,10 @@ Future<List<String>> exportVaultQr(List<OtpAccount> accounts, List<BackupService
   }
 }
 
-/// The accounts and services in a plain transfer's QR code strings.
-List<String> exportVaultQrPlaintext(List<OtpAccount> accounts, List<BackupService> backupServices) =>
-    _chunk(_compactJson(accounts, backupServices), qrMagicPlaintext);
+/// The accounts and services, and the vault [items] a plain transfer can carry (no passkey), in a plain transfer's QR code
+/// strings.
+List<String> exportVaultQrPlaintext(List<OtpAccount> accounts, List<BackupService> backupServices, {QrItems items = QrItems.none}) =>
+    _chunk(_compactJson(accounts, backupServices, items.forTransfer(encrypted: false)), qrMagicPlaintext);
 
 Uint8List _reassemble(List<QrChunk> parsed, String magic) {
   if (parsed.isEmpty) throw QrTransferError('No valid $magic QR chunks provided.');
@@ -219,6 +365,7 @@ QrTransfer _expand(Object? payload, int now) {
   // Old transfers hold the compact accounts alone; newer ones { a, b }
   final List<Object?> compactAccounts;
   final List<Object?> compactServices;
+  var version = 1;
   if (payload is List<Object?>) {
     compactAccounts = payload;
     compactServices = const [];
@@ -233,9 +380,14 @@ QrTransfer _expand(Object? payload, int now) {
     }
     compactAccounts = (rawA as List<Object?>?) ?? const [];
     compactServices = (rawB as List<Object?>?) ?? const [];
+    final rawV = payload['v'];
+    if (rawV is int && rawV > 1) version = rawV;
   } else {
     throw const QrTransferError('Corrupted QR transfer payload.');
   }
+  // A transfer that carries items keeps the ids of what it carries, so the items still name each other
+  final keepIds = version >= qrItemsVersion;
+  String idOf(Object? written) => keepIds && written is String && written.isNotEmpty ? written : newUuid();
   final accounts = <OtpAccount>[];
   for (final item in compactAccounts) {
     if (item is! Map<String, Object?>) {
@@ -258,7 +410,7 @@ QrTransfer _expand(Object? payload, int now) {
     final kind = _type(item['t']);
     accounts.add(
       OtpAccount(
-        id: newUuid(),
+        id: idOf(item['x']),
         type: kind,
         issuer: (issuer as String?) ?? '',
         label: (label as String?) ?? '',
@@ -292,9 +444,39 @@ QrTransfer _expand(Object? payload, int now) {
         throw const QrTransferError('Corrupted QR transfer payload.');
       }
     }
-    backupServices.add(BackupService(id: newUuid(), serviceName: (serviceName as String?) ?? '', codes: codes, addedAt: now));
+    backupServices.add(BackupService(id: idOf(item['x']), serviceName: (serviceName as String?) ?? '', codes: codes, addedAt: now));
   }
-  return QrTransfer(accounts: accounts, backupServices: backupServices);
+  final map = payload is Map<String, Object?> ? payload : const <String, Object?>{};
+  List<T> items<T>(String key, T Function(Map<String, Object?> json) from, String Function(T item) getId, T Function(T item, String id) withId) {
+    if (!keepIds) return const [];
+    final raw = map[key];
+    if (raw == null) return const [];
+    if (raw is! List<Object?>) throw const QrTransferError('Corrupted QR transfer payload.');
+    final read = <T>[];
+    for (final entry in raw) {
+      if (entry is! Map<String, Object?>) throw const QrTransferError('Corrupted QR transfer payload.');
+      try {
+        final item = from(entry);
+        read.add(getId(item).isEmpty ? withId(item, newUuid()) : item);
+      } catch (_) {
+        throw const QrTransferError('Corrupted QR transfer payload.');
+      }
+    }
+    return read;
+  }
+
+  return QrTransfer(
+    accounts: accounts,
+    backupServices: backupServices,
+    logins: items('L', Login.fromJson, (i) => i.id, (i, id) => i.copyWith(id: id)),
+    cards: items('C', PaymentCard.fromJson, (i) => i.id, (i, id) => i.copyWith(id: id)),
+    identities: items('I', Identity.fromJson, (i) => i.id, (i, id) => i.copyWith(id: id)),
+    notes: items('N', SecureNote.fromJson, (i) => i.id, (i, id) => i.copyWith(id: id)),
+    keys: items('K', VaultKey.fromJson, (i) => i.id, (i, id) => i.copyWith(id: id)),
+    passkeys: items('P', Passkey.fromJson, (i) => i.id, (i, id) => i.copyWith(id: id)),
+    contacts: items('T', Contact.fromJson, (i) => i.id, (i, id) => i.copyWith(id: id)),
+    version: version,
+  );
 }
 
 /// Reassembles and decrypts a transfer's QR code strings. Throws
