@@ -281,7 +281,11 @@ KeysBody readKeys(Map<String, Object?> body) {
 /// these types and ranges; there are no other policy names.
 Map<String, Object?> readPolicies(Map<String, Object?> body) {
   final f = _Fields(body, required: {'policies'});
-  final p = _Fields(f.map['policies'], required: {...policyFlags, 'masterPassword', 'sessionTimeout'});
+  final p = _Fields(
+    f.map['policies'],
+    required: {...policyFlags.difference(optionalPolicyFlags), 'masterPassword', 'sessionTimeout'},
+    optional: optionalPolicyFlags,
+  );
   final master = _Fields(
     p.map['masterPassword'],
     required: {'enforceOnLogin', 'minComplexity', 'minLength', 'requireLower', 'requireNumbers', 'requireSpecial', 'requireUpper'},
@@ -292,7 +296,9 @@ Map<String, Object?> readPolicies(Map<String, Object?> body) {
     throw MalformedException('a session timeout action is none, lock or log-out: $action');
   }
   return {
-    for (final flag in policyFlags) flag: p.boolean(flag),
+    // A flag a record may leave out reads as off, so a record written before the flag existed stays valid, and an owner's app
+    // that doesn't write it leaves it off
+    for (final flag in policyFlags) flag: optionalPolicyFlags.contains(flag) && !p.has(flag) ? false : p.boolean(flag),
     'masterPassword': {
       'enforceOnLogin': master.boolean('enforceOnLogin'),
       'minComplexity': master.integer('minComplexity', max: 4),
@@ -315,11 +321,16 @@ const policyFlags = <String>{
   'disableSend',
   'duplicateMatching',
   'noCardItems',
+  'noPasskeyUse',
   'noPinUnlock',
   'requireSso',
   'singleSpace',
   'twoStep',
 };
+
+/// The flags a `policies` record may leave out, which then read as off: `noPasskeyUse` (2026-12-07), added after records were
+/// already signed without it. An older client reads a record that holds it as malformed, as it does any member it doesn't know.
+const optionalPolicyFlags = <String>{'noPasskeyUse'};
 
 /// The policy set before any `policies` record: every setting off.
 Map<String, Object?> defaultPolicies() => {
