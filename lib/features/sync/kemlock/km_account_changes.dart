@@ -272,6 +272,8 @@ class KmAccountChanges {
   Future<KmPasswordProof> proveCurrent(KmProfile profile, String password, {KmHeldSecretKey secretKey = const KmHeldSecretKey()}) async {
     final protocol = await _checkedProtocol(profile);
     final minSecretKey = await _minSecretKeyVersion(profile);
+    // An account the profile or a pin says has a Secret Key needs it held here before anything is asked of the server
+    secretKey.bytesFor(minSecretKey);
     final auth = KmAuthApi(_api, clock: clock);
     final prelogin = await auth.prelogin(_server, profile.email);
     // Said before Argon2id runs: a server that answers with another protocol than the account's is not the one it was made on
