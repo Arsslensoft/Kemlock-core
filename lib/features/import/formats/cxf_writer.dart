@@ -36,7 +36,6 @@ import '../../../models/passkey.dart';
 import '../../../models/payment_card.dart';
 import '../../../models/secure_note.dart';
 import '../../../models/vault_key.dart';
-import '../../../models/website_rule.dart';
 import 'cxf_ssh_key.dart' show cxfKeyExpiryLabel;
 
 /// The relying party id Kemlock names itself with in an export's header.
