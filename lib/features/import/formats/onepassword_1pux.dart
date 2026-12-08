@@ -67,6 +67,9 @@ _Field _field(Map<String, Object?> raw) {
   return _Field(textOf(raw['id']) ?? '', textOf(raw['title']) ?? textOf(raw['name']) ?? '', kind, inner, text);
 }
 
+/// [date] as a full `yyyy-mm-dd` date: a month and year (`yyyy-mm`, 1Password's month-year fields) gets the first of the month.
+String? _fullDate(String? date) => date != null && RegExp(r'^\d{4}-\d{2}$').hasMatch(date) ? '$date-01' : date;
+
 CustomField? _custom(_Field field) => customField(field.title.isEmpty ? field.id : field.title, field.text, hidden: field.secret);
 
 /// What a 1PUX export holds. Throws an [ImportError] ([ImportErrorCode.unsupported]) for JSON that isn't one.
@@ -90,7 +93,8 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
   final overview = _map(item['overview']);
   final details = _map(item['details']);
   final title = titleOf(textOf(overview['title']));
-  if (item['state'] == 'trashed') {
+  // 1Password writes `state: archived` for an archived item; a trashed one may say so in `state` or `trashed`
+  if (item['state'] == 'archived' || item['state'] == 'trashed' || item['trashed'] == true) {
     sink.skip(title, SkipReason.trashed);
     return;
   }
@@ -212,7 +216,7 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
               number,
               country: text('country'),
               issuedOn: null,
-              expiresOn: text('expiry_date'),
+              expiresOn: _fullDate(text('expiry_date')),
             ),
         ],
         note: note,
@@ -234,8 +238,8 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
               number,
               country: text('issuing_country'),
               authority: text('issuing_authority'),
-              issuedOn: text('issue_date'),
-              expiresOn: text('expiry_date'),
+              issuedOn: _fullDate(text('issue_date')),
+              expiresOn: _fullDate(text('expiry_date')),
             ),
         ],
         note: note,

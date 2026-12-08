@@ -106,6 +106,55 @@ void main() {
       expect(result.skipped, 2);
     });
 
+    test('leaves archived items and items marked trashed out, and gives a month-year expiry its first day', () async {
+      Map<String, Object?> note(String title, Map<String, Object?> extra) => {
+        'categoryUuid': '003',
+        'details': {'notesPlain': 'x', 'sections': <Object?>[]},
+        'overview': {'title': title},
+        ...extra,
+      };
+      final json = {
+        'accounts': [
+          {
+            'vaults': [
+              {
+                'attrs': {'name': 'Personal'},
+                'items': [
+                  note('Kept', {}),
+                  note('Shelved', {'state': 'archived'}),
+                  note('Binned', {'trashed': true}),
+                  {
+                    'categoryUuid': '106',
+                    'details': {
+                      'sections': [
+                        {
+                          'fields': [
+                            {'id': 'number', 'title': 'number', 'value': {'string': 'X1'}},
+                            {
+                              'id': 'expiry_date',
+                              'title': 'expiry date',
+                              'value': {'monthYear': 203006},
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                    'overview': {'title': 'Passport'},
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+
+      final result = await _read(ImportSource.onePassword, jsonEncode(json));
+
+      expect(result.notes.map((n) => n.title), ['Kept']);
+      expect(result.skips, [const ImportSkip('Shelved', SkipReason.trashed), const ImportSkip('Binned', SkipReason.trashed)]);
+      expect(result.identities.single.documents!.single.expiresOn, '2030-06-01');
+    });
+
     test('reads an SSH key item', () async {
       final key = File('test/fixtures/keys/openssh/ed25519').readAsStringSync();
       final ssh = await _read(
