@@ -112,6 +112,9 @@ OpenedImport openImportFile(Uint8List bytes) {
 /// The largest file read from inside another manager's archive.
 const _foreignEntryLimit = archiveJsonLimit;
 
+/// The most CSV files read from inside Dashlane's archive.
+const _foreignCsvLimit = 8;
+
 /// The text of the data file of an archive another password manager wrote, or null when it is no such archive (a Kemlock export, or
 /// damaged: the caller reads it as Kemlock's, which says why it can't). A 1PUX's `export.data` and the `data.json` of Proton Pass's
 /// (and Bitwarden's zip export) are read as they are; Dashlane's CSV files (each `.csv` of the archive) as one bundle.
@@ -144,7 +147,14 @@ String? foreignArchiveText(Uint8List bytes) {
   if (data != null) return read(data);
   final csv = files.where((file) => baseName(file).toLowerCase().endsWith('.csv')).toList();
   if (csv.isEmpty) return null;
-  return bundleText('dashlane', {for (final file in csv.take(16)) baseName(file): read(file)});
+  // Dashlane's archive has a handful of CSV files: more is not one, and the files read must fit the total an archive may hold
+  if (csv.length > _foreignCsvLimit) throw const ImportReadError(ImportProblem.archive);
+  var declared = 0;
+  for (final file in csv) {
+    declared += file.size < 0 ? archiveTotalLimit + 1 : file.size;
+    if (declared > archiveTotalLimit) throw const ImportReadError(ImportProblem.archive);
+  }
+  return bundleText('dashlane', {for (final file in csv) baseName(file): read(file)});
 }
 
 /// What [text] is, without decrypting it: a Kemlock export (encrypted or plain) or something the importers read; null when it is

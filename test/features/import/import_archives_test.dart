@@ -87,6 +87,12 @@ void main() {
       expect(foreignArchiveText(_zip({'readme.txt': 'hello'})), isNull);
       expect(foreignArchiveText(Uint8List.fromList(utf8.encode('name,url\n'))), isNull);
     });
+
+    test('refuses an archive with more CSV files than a Dashlane export has', () {
+      final many = _zip({for (var i = 0; i < 9; i++) 'file$i.csv': 'a,b\n1,2\n'});
+      expect(() => foreignArchiveText(many), _problem(ImportProblem.archive));
+      expect(foreignArchiveText(_zip({for (var i = 0; i < 8; i++) 'file$i.csv': 'a,b\n1,2\n'})), isNotNull);
+    });
   });
 
   group('readImport of the new sources', () {
