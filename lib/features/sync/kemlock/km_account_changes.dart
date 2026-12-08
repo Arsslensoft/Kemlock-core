@@ -8,8 +8,12 @@
 /// that has one) and a new OPAQUE record is registered. Nothing derived from a password is kept: every key made here
 /// is wiped before a call returns.
 ///
-/// Only `opaque1` accounts (`authProtocolVersion` 1) are handled; the web vault does the same. An `opaque2` account is
-/// a [KmAccountIssue.unsupported] error, not a half-done change.
+/// Both protocols are handled, whichever the account uses (`authProtocolVersion`, from the profile). An `opaque1` account
+/// proves the password as the last two messages of `/auth/opaque/*`. An `opaque2` account does it over `/kem/v2/auth/login/*`
+/// (the 3-KEM exchange, with the server's `kx1` key checked against its `sig2` identity key before anything derived from
+/// the password is sent), and registers its new record at the server's active epoch (`docs/opaque2-pq-spec.md`). Neither
+/// changes the account's protocol or Secret Key version: an `opaque1` account is not upgraded here, and `opaque2` never goes
+/// back (the server refuses it).
 ///
 /// Pure Dart, no Flutter.
 library;
@@ -18,16 +22,19 @@ import 'dart:typed_data';
 
 import '../../../crypto/account/argon2id.dart';
 import '../../../crypto/account/encoding.dart';
+import '../../../crypto/account/kx1.dart';
 import '../../../crypto/account/password_wrap.dart';
 import '../../../crypto/account/secret_key.dart';
+import '../../../crypto/account/sig2.dart';
 import '../../../crypto/bytes.dart';
+import '../../../crypto/opaque/opaque2_client.dart';
 import '../../../crypto/opaque/opaque_client.dart';
 import '../../../models/json.dart';
 import 'km_account.dart';
 import 'km_api.dart';
 import 'km_auth_api.dart';
 import 'km_session.dart';
-import 'km_signin.dart' show KmOpaque, checkArgon2Bounds;
+import 'km_signin.dart' show KmOpaque, KmOpaque2, Opaque2KmOpaque2, checkArgon2Bounds;
 
 /// Why an account change stopped. The names are the ends of the `kemlock.acct.problem.*` message ids.
 enum KmAccountIssue {
@@ -37,8 +44,13 @@ enum KmAccountIssue {
   /// The account has a Secret Key and this phone holds none: enter it first.
   secretKeyRequired,
 
-  /// The account's protocol is one this version doesn't change (`opaque2`), or the server lacks a route.
+  /// The account's protocol is one this version doesn't know, or the server lacks a route.
   unsupported,
+
+  /// The server answered with a lower protocol than the account uses, or with an `opaque2` key that is not the one its
+  /// `sig2` identity vouches for: not the server the account was made on, or one rolled back. Nothing derived from the
+  /// password was sent.
+  downgrade,
 
   /// A step the server needs a fresh proof for was given none.
   proofNeeded,
@@ -162,10 +174,25 @@ class KmHeldSecretKey {
 
 /// The account's own changes, over a [KmConnection] (which renews the access token and keeps each new session).
 class KmAccountChanges {
-  KmAccountChanges({required this.connection, required this.opaque, this.argon2 = isolateArgon2id, this.clock = DateTime.now});
+  KmAccountChanges({
+    required this.connection,
+    required this.opaque,
+    this.opaque2 = const Opaque2KmOpaque2(),
+    this.pinnedOpaque2ServerKey,
+    this.argon2 = isolateArgon2id,
+    this.clock = DateTime.now,
+  });
 
   final KmConnection connection;
   final KmOpaque opaque;
+
+  /// The `opaque2` messages, for accounts with `authProtocolVersion` 2.
+  final KmOpaque2 opaque2;
+
+  /// The 2,624-byte `sig2` identity key of the server this phone pinned at sign-in, when it keeps one. Without it the key
+  /// the server's config advertises is trusted, as a sign-in with no pin does; with it, a server that advertises another
+  /// key is refused as a [KmAccountIssue.downgrade].
+  final Uint8List? pinnedOpaque2ServerKey;
   final Argon2idRunner argon2;
   final DateTime Function() clock;
 
@@ -199,11 +226,17 @@ class KmAccountChanges {
 
   /// The last two messages of a fresh OPAQUE login for [profile]'s account, as `{loginState, finalization}`.
   Future<Map<String, Object?>> proveCurrent(KmProfile profile, String password, {KmHeldSecretKey secretKey = const KmHeldSecretKey()}) async {
-    if (profile.authProtocolVersion != 1) {
-      throw KmAccountError(KmAccountIssue.unsupported, detail: 'authProtocolVersion ${profile.authProtocolVersion}');
-    }
+    final protocol = _protocolOf(profile);
     final auth = KmAuthApi(_api, clock: clock);
     final prelogin = await auth.prelogin(_server, profile.email);
+    // Said before Argon2id runs: a server that answers with another protocol than the account's is not the one it was made on
+    if (prelogin.authProtocolVersion != protocol) {
+      throw KmAccountError(
+        KmAccountIssue.downgrade,
+        detail: 'prelogin says authProtocolVersion ${prelogin.authProtocolVersion}, the profile $protocol',
+      );
+    }
+    final serverKey = protocol == 2 ? await _verifiedServerKey(prelogin) : null;
     final settings = prelogin.settings;
     final salt = prelogin.salt;
     if (settings == null || salt == null) throw const KmAccountError(KmAccountIssue.wrongPassword);
@@ -217,6 +250,7 @@ class KmAccountChanges {
         2 => derive2skdAuthSecretV3(passwordKey: masterKey, secretKey: sk!, salt: salt),
         _ => masterKey,
       };
+      if (serverKey != null) return await _proveOpaque2(auth, profile, authSecret, serverKey);
       final started = opaque.start(authSecret);
       try {
         final first = await auth.opaqueStart(_server, profile.email, started.request);
@@ -239,9 +273,107 @@ class KmAccountChanges {
     }
   }
 
+  /// The account's protocol, or an [KmAccountIssue.unsupported] error for one this version doesn't know.
+  int _protocolOf(KmProfile profile) {
+    final protocol = profile.authProtocolVersion;
+    if (protocol != 1 && protocol != 2) throw KmAccountError(KmAccountIssue.unsupported, detail: 'authProtocolVersion $protocol');
+    return protocol;
+  }
+
+  Uint8List? _advertised;
+  var _configRead = false;
+
+  /// The `kx1` key and epoch [prelogin] names, once its `sig2` signature verifies under the server's identity key: the one
+  /// this phone pinned, else the one the config advertises. A missing or malformed key, a key the server changed, or a
+  /// signature that does not verify is a [KmAccountIssue.downgrade] error, before any password-derived value leaves.
+  Future<({int epoch, Uint8List kx1Public})> _verifiedServerKey(KmPrelogin prelogin) async {
+    KmAccountError refuse(String why) => KmAccountError(KmAccountIssue.downgrade, detail: why);
+    final key = prelogin.serverKx1Public;
+    final signature = prelogin.serverKx1Sig;
+    if (key == null || signature == null || key.length != Kx1.publicKeyLength || signature.length != Sig2.signatureLength) {
+      throw refuse('missing or malformed opaque2 server key in prelogin');
+    }
+    if (!_configRead) {
+      _advertised = (await _api.config(_server)).opaque2IdentityKey;
+      _configRead = true;
+    }
+    final advertised = _advertised;
+    final pinned = pinnedOpaque2ServerKey;
+    if (pinned != null && advertised != null && !constantTimeEquals(pinned, advertised)) {
+      throw refuse('opaque2 server identity key changed');
+    }
+    final identity = pinned ?? advertised;
+    if (identity == null || identity.length != Sig2.publicKeyLength) throw refuse('missing opaque2 server sig2 identity key');
+    final ok = await verifyOpaque2ServerKey(
+      epoch: prelogin.opaqueEpoch,
+      serverKx1Public: key,
+      signature: signature,
+      identityPublicKey: identity,
+    );
+    if (!ok) throw refuse('opaque2 serverKx1Sig verification failed');
+    return (epoch: prelogin.opaqueEpoch, kx1Public: key);
+  }
+
+  /// The `opaque2` login of [profile]'s account, as far as the server needs it for a re-check: Msg 1 over
+  /// `/kem/v2/auth/login/start` (the state is bound to this device's DPoP key, as the server's check wants), then the
+  /// client's MAC, which is the proof. The session key and the export key it makes are wiped.
+  Future<Map<String, Object?>> _proveOpaque2(
+    KmAuthApi auth,
+    KmProfile profile,
+    Uint8List authSecret,
+    ({int epoch, Uint8List kx1Public}) serverKey,
+  ) async {
+    final started = await opaque2.start(
+      authSecret,
+      credentialId: opaque2CredentialId(profile.email),
+      epoch: serverKey.epoch,
+      serverKx1Public: serverKey.kx1Public,
+    );
+    try {
+      final first = await auth.opaque2LoginStart(_server, profile.email, started.request);
+      final ({Uint8List finalization, Uint8List exportKey}) finished;
+      try {
+        finished = await opaque2.finish(started.state, authSecret, first.response);
+      } on OpaqueException catch (e) {
+        if (e.failure == OpaqueFailure.authentication) throw const KmAccountError(KmAccountIssue.wrongPassword);
+        throw KmAccountError(KmAccountIssue.unsupported, detail: e.message);
+      }
+      wipe(finished.exportKey);
+      return {'loginState': first.loginState, 'finalization': b64urlEncode(finished.finalization)};
+    } finally {
+      _disposeState(started.state);
+    }
+  }
+
+  /// The key a registration of an `opaque2` record is made to: the server's **active** epoch, which is not always the epoch
+  /// of this account's own prelogin (an account keeps the epoch it last registered at, and the server evaluates a
+  /// registration only at the active one: the epoch is in the request). Prelogin answers an address with no account with
+  /// the active epoch and its signed key, which is how a sign-up learns it too, so a never-used address is asked.
+  Future<({int epoch, Uint8List kx1Public})> _activeServerKey() async {
+    final probe = '${randomBytes(12).map((b) => b.toRadixString(16).padLeft(2, '0')).join()}@kemlock.invalid';
+    final prelogin = await KmAuthApi(_api, clock: clock).prelogin(_server, probe);
+    if (prelogin.authProtocolVersion != 2) {
+      throw KmAccountError(KmAccountIssue.downgrade, detail: 'prelogin says authProtocolVersion ${prelogin.authProtocolVersion}');
+    }
+    return _verifiedServerKey(prelogin);
+  }
+
+  void _disposeState(Object state) {
+    if (state is OpaqueLoginState) {
+      state.dispose();
+    } else if (state is OpaqueRegistrationState) {
+      state.dispose();
+    } else if (state is Opaque2LoginState) {
+      state.dispose();
+    } else if (state is Opaque2RegistrationState) {
+      state.dispose();
+    }
+  }
+
   /// The record that replaces the account's password record: a master key from [password] and a fresh salt, OPAQUE
   /// registered again (under [email] when the address is changing), the registration's ticket, and the open root key
-  /// wrapped under the new keys. Returns `{ticket, upload, kdf, wrappedRootKey}`.
+  /// wrapped under the new keys. Returns `{ticket, upload, kdf, wrappedRootKey}`, with `authProtocolVersion` 2 for an
+  /// `opaque2` account (the server keeps the protocol the account has, and says so when it is sent).
   Future<Map<String, Object?>> newCredential(
     KmProfile profile,
     KmAccount account,
@@ -249,76 +381,102 @@ class KmAccountChanges {
     String? email,
     KmHeldSecretKey secretKey = const KmHeldSecretKey(),
   }) async {
+    final protocol = _protocolOf(profile);
     const settings = Argon2idSettings();
     final salt = randomBytes(Argon2idSettings.saltLength);
     final version = profile.secretKeyVersion;
     final sk = secretKey.bytesFor(version);
+    // Asked before Argon2id: a server whose key doesn't verify gets nothing derived from the password
+    final serverKey = protocol == 2 ? await _activeServerKey() : null;
     final passwordKey = await deriveMasterKey(password, salt, settings: settings, runner: argon2);
     Uint8List? authSecret;
     Uint8List? exportKey;
+    Object? state;
     try {
       authSecret = switch (version) {
         1 => derive2skdAuthSecret(passwordKey: passwordKey, secretKey: sk!, salt: salt),
         2 => derive2skdAuthSecretV3(passwordKey: passwordKey, secretKey: sk!, salt: salt),
         _ => passwordKey,
       };
-      final first = opaque.registerStart(authSecret);
-      try {
-        final started = await _call(
-          'POST',
-          '/account/credentials/start',
-          body: {'request': b64urlEncode(first.request), 'email': ?email},
+      final Uint8List request;
+      if (serverKey != null) {
+        final first = await opaque2.registerStart(
+          authSecret,
+          credentialId: opaque2CredentialId(email ?? profile.email),
+          epoch: serverKey.epoch,
+          serverKx1Public: serverKey.kx1Public,
         );
-        final response = started['response'];
-        final ticket = started['ticket'];
-        if (response is! String || ticket is! String) {
-          throw const KmError(KmProblem.server, message: 'a credentials start answer');
-        }
-        final second = opaque.registerFinish(first.state, b64urlDecode(response));
-        exportKey = second.exportKey;
-        final accountId = uuidBytes(account.accountId);
-        final wrapped = switch (version) {
-          1 => await wrapRootWithPasswordV2(
-            passwordKey: passwordKey,
-            secretKey: sk!,
-            exportKey: exportKey,
-            accountId: accountId,
-            keyVersion: account.keyVersion,
-            rootKey: account.rootKey,
-          ),
-          2 => await wrapRootWithPasswordV3(
-            passwordKey: passwordKey,
-            secretKey: sk!,
-            exportKey: exportKey,
-            accountId: accountId,
-            keyVersion: account.keyVersion,
-            rootKey: account.rootKey,
-          ),
-          _ => await wrapRootWithPassword(
-            masterKey: passwordKey,
-            exportKey: exportKey,
-            accountId: accountId,
-            keyVersion: account.keyVersion,
-            rootKey: account.rootKey,
-          ),
-        };
-        return {
-          'ticket': ticket,
-          'upload': b64urlEncode(second.upload),
-          'kdf': {
-            'memoryKib': settings.memoryKiB,
-            'iterations': settings.iterations,
-            'parallelism': settings.parallelism,
-            'salt': b64urlEncode(salt),
-          },
-          'wrappedRootKey': b64urlEncode(wrapped),
-          if (version >= 1) 'secretKeyVersion': version,
-        };
-      } finally {
-        final state = first.state;
-        if (state is OpaqueRegistrationState) state.dispose();
+        request = first.request;
+        state = first.state;
+      } else {
+        final first = opaque.registerStart(authSecret);
+        request = first.request;
+        state = first.state;
       }
+      final started = await _call(
+        'POST',
+        '/account/credentials/start',
+        body: {'request': b64urlEncode(request), 'email': ?email, if (protocol == 2) 'authProtocolVersion': 2},
+      );
+      final response = started['response'];
+      final ticket = started['ticket'];
+      if (response is! String || ticket is! String) {
+        throw const KmError(KmProblem.server, message: 'a credentials start answer');
+      }
+      final ({Uint8List upload, Uint8List exportKey}) second;
+      if (serverKey != null) {
+        try {
+          second = await opaque2.registerFinish(state, authSecret, b64urlDecode(response));
+        } on OpaqueException catch (e) {
+          // The sealed answer is bound to the address it was made for: one that does not open is a server that is not the
+          // one the key was checked for, or the server's own answer for an address another account holds
+          throw KmError(KmProblem.server, message: 'the opaque2 registration answer did not verify: ${e.message}');
+        }
+      } else {
+        second = opaque.registerFinish(state, b64urlDecode(response));
+      }
+      exportKey = second.exportKey;
+      final accountId = uuidBytes(account.accountId);
+      final wrapped = switch (version) {
+        1 => await wrapRootWithPasswordV2(
+          passwordKey: passwordKey,
+          secretKey: sk!,
+          exportKey: exportKey,
+          accountId: accountId,
+          keyVersion: account.keyVersion,
+          rootKey: account.rootKey,
+        ),
+        2 => await wrapRootWithPasswordV3(
+          passwordKey: passwordKey,
+          secretKey: sk!,
+          exportKey: exportKey,
+          accountId: accountId,
+          keyVersion: account.keyVersion,
+          rootKey: account.rootKey,
+        ),
+        _ => await wrapRootWithPassword(
+          masterKey: passwordKey,
+          exportKey: exportKey,
+          accountId: accountId,
+          keyVersion: account.keyVersion,
+          rootKey: account.rootKey,
+        ),
+      };
+      return {
+        'ticket': ticket,
+        'upload': b64urlEncode(second.upload),
+        'kdf': {
+          'memoryKib': settings.memoryKiB,
+          'iterations': settings.iterations,
+          'parallelism': settings.parallelism,
+          'salt': b64urlEncode(salt),
+        },
+        'wrappedRootKey': b64urlEncode(wrapped),
+        if (version >= 1) 'secretKeyVersion': version,
+        if (protocol == 2) 'authProtocolVersion': 2,
+      };
     } finally {
+      if (state != null) _disposeState(state);
       if (authSecret != null && !identical(authSecret, passwordKey)) wipe(authSecret);
       if (exportKey != null) wipe(exportKey);
       wipe(passwordKey);
