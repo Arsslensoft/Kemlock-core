@@ -22,8 +22,9 @@ import '../../../../crypto/keys/openpgp/modes.dart' show AesBlock;
 import '../../../../crypto/stream_ciphers.dart';
 import 'kdbx_error.dart';
 
-/// The most memory (KiB) Argon2 may ask to open a database: 1 GiB.
-const kdbxMaxArgon2MemoryKiB = 1024 * 1024;
+/// The most memory (KiB) Argon2 may ask to open a database unless the host passes another limit: 512 MiB. A host passes its own
+/// (`maxArgon2MemoryKiB` of [openKdbx]): a browser tab has less to give than a phone has.
+const kdbxMaxArgon2MemoryKiB = 512 * 1024;
 
 /// The most passes Argon2 may make, and the most work (blocks of memory times passes) it may ask for.
 const kdbxMaxArgon2Iterations = 1000;
@@ -166,7 +167,15 @@ bool looksLikeKdbx(Uint8List bytes) {
 }
 
 /// Opens the KDBX file [file] with the composite key [composite] (`compositeKey` in `kdbx_keys.dart`). Throws [KdbxException].
-Future<KdbxContent> openKdbx(Uint8List file, Uint8List composite, {KdbxKdfRunner runKdf = runKdfInBackground}) async {
+///
+/// [maxArgon2MemoryKiB] is the most memory an Argon2 KDF may ask for ([kdbxMaxArgon2MemoryKiB] by default); a database that asks for
+/// more is refused as too heavy before anything is allocated.
+Future<KdbxContent> openKdbx(
+  Uint8List file,
+  Uint8List composite, {
+  KdbxKdfRunner runKdf = runKdfInBackground,
+  int maxArgon2MemoryKiB = kdbxMaxArgon2MemoryKiB,
+}) async {
   if (file.length > maxKdbxFileLength) throw const KdbxException(KdbxProblem.tooLarge);
   if (file.length < 12) throw const KdbxException(KdbxProblem.unsupported);
   final head = ByteData.sublistView(file);
@@ -191,7 +200,7 @@ Future<KdbxContent> openKdbx(Uint8List file, Uint8List composite, {KdbxKdfRunner
     final masterKey = Uint8List.fromList(hash.sha256.convert(concatBytes([seed, transformed])).bytes);
     return _open3(file, header, cipher, masterKey, iv, compression == 1);
   }
-  return _open4(file, header, cipher, composite, seed, iv, compression == 1, runKdf);
+  return _open4(file, header, cipher, composite, seed, iv, compression == 1, runKdf, maxArgon2MemoryKiB);
 }
 
 enum _Cipher { aes, chaCha20 }
@@ -317,6 +326,7 @@ Future<KdbxContent> _open4(
   Uint8List iv,
   bool gzip,
   KdbxKdfRunner runKdf,
+  int maxArgon2MemoryKiB,
 ) async {
   final headerBytes = Uint8List.sublistView(file, 0, header.end);
   if (file.length < header.end + 64) throw const KdbxException(KdbxProblem.corrupt);
@@ -326,7 +336,7 @@ Future<KdbxContent> _open4(
 
   final parameters = header.field(11);
   if (parameters == null) throw const KdbxException(KdbxProblem.corrupt);
-  final kdf = _kdfOf(_variantDictionary(parameters));
+  final kdf = _kdfOf(_variantDictionary(parameters), maxArgon2MemoryKiB);
   final transformed = await runKdf(composite, kdf);
   final masterKey = Uint8List.fromList(hash.sha256.convert(concatBytes([seed, transformed])).bytes);
   final hmacKey = Uint8List.fromList(
@@ -426,7 +436,7 @@ int _innerStream(int id) => switch (id) {
   _ => throw KdbxException(KdbxProblem.innerStream, '$id'),
 };
 
-KdbxKdf _kdfOf(Map<String, Object> parameters) {
+KdbxKdf _kdfOf(Map<String, Object> parameters, int maxMemoryKiB) {
   final id = parameters[r'$UUID'];
   if (id is! Uint8List || id.length != 16) throw const KdbxException(KdbxProblem.corrupt);
   switch (_hex(id)) {
@@ -451,7 +461,7 @@ KdbxKdf _kdfOf(Map<String, Object> parameters) {
       }
       if (lanes < 1 || passes < 1 || salt.length < 8 || memory < 8 * 1024 * lanes) throw const KdbxException(KdbxProblem.corrupt);
       final memoryKiB = memory ~/ 1024;
-      if (memoryKiB > kdbxMaxArgon2MemoryKiB) throw const KdbxException(KdbxProblem.tooHeavy, 'memory');
+      if (memoryKiB > maxMemoryKiB) throw const KdbxException(KdbxProblem.tooHeavy, 'memory');
       if (passes > kdbxMaxArgon2Iterations || memoryKiB * passes > kdbxMaxArgon2Work) {
         throw const KdbxException(KdbxProblem.tooHeavy, 'iterations');
       }

@@ -78,13 +78,14 @@ Uint8List? _xmlKey(Uint8List file) {
 Uint8List _fromHex(String hex) =>
     Uint8List.fromList([for (var i = 0; i < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)]);
 
-/// The composite key of [password] and [keyFile]: 32 bytes. An empty password counts as none. Throws [KdbxException]:
+/// The composite key of [password] and [keyFile]: 32 bytes. An empty password counts as none, unless [emptyPassword] says the
+/// database was made with the empty password (KeePassXC allows one), which then counts as a password of its own. Throws [KdbxException]:
 /// [KdbxProblem.credentialsMissing] when there is neither a password nor a key file, [KdbxProblem.keyFile] for a key file that can't
 /// be read.
-Uint8List compositeKey({String? password, Uint8List? keyFile}) {
+Uint8List compositeKey({String? password, Uint8List? keyFile, bool emptyPassword = false}) {
   final parts = <List<int>>[];
-  if (password != null && password.isNotEmpty) {
-    parts.add(hash.sha256.convert(utf8.encode(password)).bytes);
+  if ((password != null && password.isNotEmpty) || emptyPassword) {
+    parts.add(hash.sha256.convert(utf8.encode(password ?? '')).bytes);
   }
   if (keyFile != null) parts.add(keyFileData(keyFile));
   if (parts.isEmpty) throw const KdbxException(KdbxProblem.credentialsMissing);
