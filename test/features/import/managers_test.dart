@@ -745,7 +745,8 @@ void main() {
     test("takes off the guard a spreadsheet's export puts before a formula character, but not from a password", () async {
       const guarded = "Site,Login,Secret,Remarks,Other\n'=Shop,'-bob,'+pw,'@note,x\n";
 
-      final login = (await _read(ImportSource.genericCsv, guarded, mapping: {'name': 0, 'username': 1, 'password': 2, 'note': 3})).logins.single;
+      final mapping = {'name': 0, 'username': 1, 'password': 2, 'note': 3};
+      final login = (await _read(ImportSource.genericCsv, guarded, mapping: mapping)).logins.single;
 
       expect((login.name, login.username, login.password, login.note), ('=Shop', '-bob', "'+pw", '@note'));
     });
