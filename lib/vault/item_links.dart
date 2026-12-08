@@ -214,6 +214,9 @@ bool _inTrash(VaultEntry<Object?>? entry) => switch (entry) {
   final Passkey item => item.isTrashed,
   final VaultFile item => item.isTrashed,
   final OtpAccount item => item.isTrashed,
+  final BackupService item => item.isTrashed,
+  final Contact item => item.isTrashed,
+  final KeyAccount item => item.isTrashed,
   _ => false,
 };
 
