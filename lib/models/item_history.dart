@@ -334,6 +334,7 @@ String _text(Object? value) => switch (value) {
   null => '',
   final String text => text,
   final num || final bool => '$value',
+  final List<Object?> list when list.every((item) => item is String) => list.join(', '),
   _ => jsonEncode(value),
 };
 
