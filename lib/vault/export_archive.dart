@@ -261,3 +261,19 @@ ExportArchive readExportArchive(Uint8List bytes) {
     files: {for (final MapEntry(key: id, value: entry) in files.entries) id: () => content(entry, archiveFileLimit)},
   );
 }
+
+/// The bytes of [entry], an entry of an archive another app's export came in, with no more than [limit] of them: an entry whose
+/// directory says it is larger, or that inflates to more or fewer bytes than the directory says, is refused before the content is
+/// kept. Throws [ExportArchiveError].
+Uint8List readArchiveEntry(ArchiveFile entry, int limit) {
+  if (entry.size < 0 || entry.size > limit) throw ExportArchiveError(ExportArchiveProblem.tooLarge, entry.name);
+  final out = _BoundedOutputStream(entry.size);
+  try {
+    entry.writeContent(out, freeMemory: true);
+  } catch (_) {
+    throw ExportArchiveError(ExportArchiveProblem.damaged, entry.name);
+  }
+  final data = out.getBytes();
+  if (data.length != entry.size) throw ExportArchiveError(ExportArchiveProblem.damaged, entry.name);
+  return data;
+}
