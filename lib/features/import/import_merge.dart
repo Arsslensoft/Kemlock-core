@@ -6,6 +6,7 @@ import '../../core/ids.dart';
 import '../../models/backup_service.dart';
 import '../../models/contact.dart';
 import '../../models/identity.dart';
+import '../../models/item_history.dart' show keepingChange, versionsOf, withVersions;
 import '../../models/json.dart' show unset;
 import '../../models/key_account.dart';
 import '../../models/login.dart';
@@ -13,6 +14,7 @@ import '../../models/otp_account.dart';
 import '../../models/passkey.dart';
 import '../../models/payment_card.dart';
 import '../../models/secure_note.dart';
+import '../../models/trash.dart';
 import '../../models/vault_file.dart';
 import '../../models/vault_key.dart';
 import '../../vault/vault_export.dart' show VaultExportPayload;
@@ -40,8 +42,42 @@ enum ImportMode {
 /// "google.com" with one secret are one (the duplicate cleaner plan, decision 3).
 bool isSameAccount(OtpAccount a, OtpAccount b) => sameCode(a, b);
 
-/// Whether [account] is in [current] already.
-bool isDuplicateAccount(OtpAccount account, List<OtpAccount> current) => current.any((e) => isSameAccount(e, account));
+/// Whether [account] is in [current] already. An account in the Trash is not: the import brings it back.
+bool isDuplicateAccount(OtpAccount account, List<OtpAccount> current) => liveItems(current).any((e) => isSameAccount(e, account));
+
+/// The ids of [current] that stop an import adding an item: those of the live items, and an item in the Trash's only when the
+/// import's own item of that id is in the Trash too (restoring it would bring back what the person deleted, and the import has
+/// nothing newer). The vault's items in the Trash are otherwise not held: an import brings them back ([addingImported]).
+Set<String> _heldIds<T extends Trashable<T>>(List<T> current, Iterable<T> incoming) {
+  final trashed = {
+    for (final item in incoming)
+      if (item.isTrashed) item.id,
+  };
+  return {
+    for (final item in current)
+      if (!item.isTrashed || trashed.contains(item.id)) item.id,
+  };
+}
+
+/// [current] with [added], the imported items the vault doesn't hold ([newLogins], [newNotes] and the others, which count only the
+/// live items as held): each added item whose id an item in the Trash has takes that item's place, restoring it with the imported
+/// content (stamped [at], epoch ms, the current time by default; the item's earlier versions stay, and the content it had goes
+/// among them), and the rest follow. Without it an import could neither add an item under an id the Trash holds (two items would
+/// share it) nor bring the item back.
+List<T> addingImported<T extends Trashable<T>>(List<T> current, List<T> added, {int? at}) {
+  final now = at ?? DateTime.now().millisecondsSinceEpoch;
+  final incoming = {for (final item in added) item.id: item};
+  final out = <T>[];
+  for (final item in current) {
+    final restored = item.isTrashed ? incoming.remove(item.id) : null;
+    out.add(restored == null ? item : keepingChange(withVersions(restored, versionsOf(item)).stamped(now), item, at: now));
+  }
+  return [
+    ...out,
+    for (final item in added)
+      if (incoming.containsKey(item.id)) item,
+  ];
+}
 
 /// What an import holds, before it is merged into the vault.
 class ImportPreview {
@@ -158,7 +194,8 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
 }) {
   final replace = mode == ImportMode.replace;
   final newAccounts = replace ? preview.accounts.length : preview.accounts.where((a) => !isDuplicateAccount(a, accounts)).length;
-  final newServices = replace ? preview.backupServices.length : preview.backupServices.where((s) => !_isHeldList(s, services)).length;
+  final liveServices = liveItems(services);
+  final newServices = replace ? preview.backupServices.length : preview.backupServices.where((s) => !_isHeldList(s, liveServices)).length;
   return (newAccounts: newAccounts, duplicates: preview.accounts.length - newAccounts, newServices: newServices);
 }
 
@@ -182,7 +219,8 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
   final held = [...accounts];
   final index = <String, int>{};
   for (var i = 0; i < held.length; i++) {
-    if (codeSecret(held[i]) case final secret?) {
+    // An account in the Trash is not held: the import brings it back
+    if (!held[i].isTrashed && codeSecret(held[i]) case final secret?) {
       index.putIfAbsent(secret, () => i);
     }
   }
@@ -196,15 +234,22 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
       held[at] = held[at].copyWith(counter: counter);
     }
   }
-  return (accounts: [...held, ...added], backupServices: [...services, ...preview.backupServices.where((s) => !_isHeldList(s, services))]);
+  final liveServices = liveItems(services);
+  return (
+    accounts: addingImported(held, added),
+    backupServices: addingImported(services, [
+      for (final service in preview.backupServices)
+        if (!_isHeldList(service, liveServices)) service,
+    ]),
+  );
 }
 
 /// The passkeys of [preview] that [current] doesn't hold, by relying party
 /// and credential id (or by id), each once.
 List<Passkey> newPasskeys(ImportPreview preview, List<Passkey> current) {
   String key(Passkey passkey) => jsonEncode(passkeyTagInput(passkey).values);
-  final heldIds = {for (final passkey in current) passkey.id};
-  final held = {for (final passkey in current) key(passkey)};
+  final heldIds = _heldIds(current, preview.passkeys);
+  final held = {for (final passkey in liveItems(current)) key(passkey)};
   return [
     for (final passkey in preview.passkeys)
       if (!heldIds.contains(passkey.id) && held.add(key(passkey))) passkey,
@@ -214,7 +259,7 @@ List<Passkey> newPasskeys(ImportPreview preview, List<Passkey> current) {
 /// The keys of [preview] that [current] doesn't hold, by [keyIdentity]: a
 /// PGP key by its fingerprint, any other by its key pair.
 List<VaultKey> newKeys(ImportPreview preview, List<VaultKey> current) {
-  final held = {for (final key in current) keyIdentity(key)};
+  final held = {for (final key in liveItems(current)) keyIdentity(key)};
   return [
     for (final key in preview.keys)
       if (held.add(keyIdentity(key))) key,
@@ -226,7 +271,7 @@ List<VaultKey> newKeys(ImportPreview preview, List<VaultKey> current) {
 /// may hold user IDs, subkeys or signatures the vault's copy lacks
 /// (openspec: add-pgp-key-editing, design decision 9).
 List<VaultKey> keysToCombine(ImportPreview preview, List<VaultKey> current) {
-  final held = {for (final key in current) keyIdentity(key): key};
+  final held = {for (final key in liveItems(current)) keyIdentity(key): key};
   return [
     for (final key in preview.keys)
       if (key.kind == KeyKind.pgp && (held[keyIdentity(key)]?.privateKey ?? key.privateKey) != key.privateKey) key,
@@ -236,7 +281,7 @@ List<VaultKey> keysToCombine(ImportPreview preview, List<VaultKey> current) {
 /// The on-key accounts of [preview] that [current] doesn't hold, by key and
 /// name, each once (openspec: add-security-key-codes, decision 10).
 List<KeyAccount> newKeyAccounts(ImportPreview preview, List<KeyAccount> current) {
-  final held = {for (final account in current) (account.device, account.name)};
+  final held = {for (final account in liveItems(current)) (account.device, account.name)};
   return [
     for (final account in preview.keyAccounts)
       if (held.add((account.device, account.name))) account,
@@ -246,7 +291,7 @@ List<KeyAccount> newKeyAccounts(ImportPreview preview, List<KeyAccount> current)
 /// The notes of [preview] that [current] doesn't hold, by id. An attachment no longer names the server file of the export's
 /// vault (`kemlockFile`): that file is under another item, so the new note's file is sent again from the phone.
 List<SecureNote> newNotes(ImportPreview preview, List<SecureNote> current) {
-  final held = {for (final note in current) note.id};
+  final held = _heldIds(current, preview.notes);
   return [
     for (final note in preview.notes)
       if (held.add(note.id)) _withoutServerFiles(note),
@@ -278,8 +323,8 @@ List<Login> newLogins(
   SiteResolver? sites,
 }) {
   final resolver = sites ?? siteResolver();
-  final held = {for (final login in current) login.id};
-  final heldCredentials = {for (final login in current) ...loginCredKeys(login, resolver)};
+  final held = _heldIds(current, preview.logins);
+  final heldCredentials = {for (final login in liveItems(current)) ...loginCredKeys(login, resolver)};
   final imported = {for (final account in preview.accounts) account.id: account};
   final vaultIds = {for (final account in accounts) account.id};
   String? linked(String? id) {
@@ -298,7 +343,7 @@ List<Login> newLogins(
 /// The cards of [preview] that [current] doesn't hold, by id, each once. An
 /// import only ever adds them.
 List<PaymentCard> newCards(ImportPreview preview, List<PaymentCard> current) {
-  final held = {for (final card in current) card.id};
+  final held = _heldIds(current, preview.cards);
   return [
     for (final card in preview.cards)
       if (held.add(card.id)) card,
@@ -307,7 +352,7 @@ List<PaymentCard> newCards(ImportPreview preview, List<PaymentCard> current) {
 
 /// The identities of [preview] that [current] doesn't hold, by id, each once.
 List<Identity> newIdentities(ImportPreview preview, List<Identity> current) {
-  final held = {for (final identity in current) identity.id};
+  final held = _heldIds(current, preview.identities);
   return [
     for (final identity in preview.identities)
       if (held.add(identity.id)) identity,
@@ -317,7 +362,7 @@ List<Identity> newIdentities(ImportPreview preview, List<Identity> current) {
 /// The File items of [preview] that [current] doesn't hold, by id, each once. The file no longer names the server file of the
 /// export's vault (`kemlockFile`), which is under another item: it is sent again from the phone.
 List<VaultFile> newFiles(ImportPreview preview, List<VaultFile> current) {
-  final held = {for (final file in current) file.id};
+  final held = _heldIds(current, preview.files);
   return [
     for (final file in preview.files)
       if (held.add(file.id)) file.copyWith(file: kmUnnamedFile(file.file)),
@@ -331,8 +376,8 @@ List<VaultFile> newFiles(ImportPreview preview, List<VaultFile> current) {
 /// vault holds (or an earlier contact of the import has taken): two contacts would share it.
 List<Contact> newContacts(ImportPreview preview, List<Contact> current) {
   String? fingerprint(Contact contact) => contactKeyInfo(contact)?.primary.fingerprintHex;
-  final held = {for (final contact in current) ?fingerprint(contact)};
-  final ids = {for (final contact in current) contact.id};
+  final held = {for (final contact in liveItems(current)) ?fingerprint(contact)};
+  final ids = _heldIds(current, preview.contacts);
   bool isNew(Contact contact) {
     if (ids.contains(contact.id)) return false;
     if (contact.hasKey) {
@@ -381,6 +426,9 @@ class MatchPlan<T> {
 /// earlier one is taken once. An entry kept beside a match whose id is the
 /// vault's gets a new one from [newId] through [withId].
 ///
+/// A match that is in the Trash ([trashed]) is replaced by the import's entry, which brings it back, whatever [choose] says, unless
+/// the import's own entry is in the Trash too: the import holds nothing newer than the deletion.
+///
 /// No rule of its own is here: the keys come from `duplicate_rules.dart`, so
 /// import and the duplicate cleaner can't disagree.
 MatchPlan<T> matchImport<T>({
@@ -391,6 +439,7 @@ MatchPlan<T> matchImport<T>({
   required T Function(T entry, String id) withId,
   String Function()? newId,
   DuplicateChoice Function(T entry)? choose,
+  bool Function(T entry)? trashed,
 }) {
   String idKey(T entry) => '\u0000id\u0000${idOf(entry)}';
   final index = <String, T>{};
@@ -422,7 +471,8 @@ MatchPlan<T> matchImport<T>({
       continue;
     }
     matches.add((held: match, incoming: entry));
-    switch (choose?.call(entry) ?? DuplicateChoice.skip) {
+    final restores = trashed != null && trashed(match) && !trashed(entry);
+    switch (restores ? DuplicateChoice.replace : choose?.call(entry) ?? DuplicateChoice.skip) {
       case DuplicateChoice.skip:
         break;
       case DuplicateChoice.keepBoth:
@@ -453,6 +503,7 @@ MatchPlan<Login> planLogins(
     withId: (login, id) => login.copyWith(id: id),
     newId: newId,
     choose: choose,
+    trashed: (login) => login.isTrashed,
   );
 }
 
@@ -470,6 +521,7 @@ MatchPlan<OtpAccount> planCodes(
   withId: (account, id) => account.copyWith(id: id),
   newId: newId,
   choose: choose,
+  trashed: (account) => account.isTrashed,
 );
 
 /// The passkeys of [preview] against [current], matched by relying party and credential id.
@@ -486,6 +538,7 @@ MatchPlan<Passkey> planPasskeys(
   withId: (passkey, id) => passkey.copyWith(id: id),
   newId: newId,
   choose: choose,
+  trashed: (passkey) => passkey.isTrashed,
 );
 
 /// The cards of [preview] against [current], matched by number and expiry.
@@ -502,13 +555,15 @@ MatchPlan<PaymentCard> planCards(
   withId: (card, id) => card.copyWith(id: id),
   newId: newId,
   choose: choose,
+  trashed: (card) => card.isTrashed,
 );
 
 /// [held] with [incoming] in its place at [at] (epoch ms): [held]'s id,
 /// space, time added and link to its code, and the password history it had.
 /// A password the import brings that differs from [held]'s becomes the
 /// login's, and the one it replaces goes first into the previous passwords,
-/// as sync's merge keeps them.
+/// as sync's merge keeps them. Its earlier versions (`history`) stay too, with what [held] held among them: an import is a change
+/// of the item like any other, and an imported file carries no history of its own to put in their place.
 Login replacingLogin(Login held, Login incoming, int at) {
   final merged = incoming.copyWith(
     id: held.id,
@@ -521,7 +576,8 @@ Login replacingLogin(Login held, Login incoming, int at) {
     updatedAt: at,
   );
   final next = incoming.password;
-  return next == null || next.isEmpty ? merged : merged.withPassword(next, at);
+  final replaced = next == null || next.isEmpty ? merged : merged.withPassword(next, at);
+  return keepingChange(withVersions(replaced, versionsOf(held)), held, at: at);
 }
 
 /// [held] with [incoming] in its place at [at]: [held]'s id, space, order and
@@ -538,6 +594,10 @@ OtpAccount replacingCode(OtpAccount held, OtpAccount incoming, int at) => incomi
 /// [held] with [incoming] in its place at [at]: [held]'s id and time added.
 Passkey replacingPasskey(Passkey held, Passkey incoming, int at) => incoming.copyWith(id: held.id, addedAt: held.addedAt, updatedAt: at);
 
-/// [held] with [incoming] in its place at [at]: [held]'s id, space and time added.
-PaymentCard replacingCard(PaymentCard held, PaymentCard incoming, int at) =>
-    incoming.copyWith(id: held.id, addedAt: held.addedAt, spaceId: held.spaceId ?? unset, updatedAt: at);
+/// [held] with [incoming] in its place at [at]: [held]'s id, space and time added, and its earlier versions with what it held among
+/// them (see [replacingLogin]).
+PaymentCard replacingCard(PaymentCard held, PaymentCard incoming, int at) => keepingChange(
+  withVersions(incoming.copyWith(id: held.id, addedAt: held.addedAt, spaceId: held.spaceId ?? unset, updatedAt: at), versionsOf(held)),
+  held,
+  at: at,
+);

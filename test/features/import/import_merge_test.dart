@@ -4,10 +4,14 @@ library;
 import 'package:kemlock_core/core/public_suffix_list.dart';
 import 'package:kemlock_core/features/duplicates/duplicate_sites.dart';
 import 'package:kemlock_core/features/import/import_merge.dart';
+import 'package:kemlock_core/features/sync/sync_merge.dart' show stampChanged;
 import 'package:kemlock_core/models/backup_service.dart';
+import 'package:kemlock_core/models/item_history.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
 import 'package:kemlock_core/models/passkey.dart';
+import 'package:kemlock_core/models/payment_card.dart';
+import 'package:kemlock_core/models/trash.dart';
 import 'package:test/test.dart';
 
 import '../keys/pgp_kit.dart';
@@ -242,6 +246,77 @@ void main() {
 
         expect(added([elsewhere]), ['new']);
       });
+    });
+  });
+
+  group('an item in the Trash (TH-M3)', () {
+    const mail = Login(id: 'l1', name: 'Mail', username: 'ada', password: 'one', websites: ['mail.example'], addedAt: 1, updatedAt: 100);
+    final trashed = mail.movedToTrash(200);
+    final incoming = mail.copyWith(name: 'Mail (file)', password: 'two');
+    final preview = ImportPreview(accounts: const [], backupServices: const [], logins: [incoming]);
+
+    test('is not held: the import brings its id back, in its place', () {
+      final added = newLogins(preview, [trashed], accounts: const [], mode: ImportMode.merge);
+
+      expect(added.map((l) => l.id), ['l1']);
+
+      final merged = addingImported([trashed], added, at: 300);
+      expect(merged, hasLength(1));
+      expect(merged.single.isTrashed, isFalse);
+      expect(merged.single.name, 'Mail (file)');
+      expect(merged.single.changedAt, 300);
+      expect(versionsOf(merged.single).single.data['name'], 'Mail', reason: 'what the item held goes among its versions');
+    });
+
+    test('stays put when the import’s own item is in the Trash too', () {
+      final both = ImportPreview(accounts: const [], backupServices: const [], logins: [incoming.movedToTrash(250)]);
+
+      expect(newLogins(both, [trashed], accounts: const [], mode: ImportMode.merge), isEmpty);
+    });
+
+    test('a live item still holds its id and credentials', () {
+      expect(newLogins(preview, [mail], accounts: const [], mode: ImportMode.merge), isEmpty);
+    });
+
+    test('addingImported adds the rest after the vault’s items', () {
+      const other = Login(id: 'l2', name: 'Other', addedAt: 1);
+
+      final merged = addingImported([trashed], [other, incoming], at: 300);
+
+      expect(merged.map((l) => l.id), ['l1', 'l2']);
+    });
+
+    test('a code in the Trash is not a duplicate, and the import restores it', () {
+      final held = _account('1', 'GitLab', 'AAAA').movedToTrash(50);
+      final code = ImportPreview(accounts: [_account('1', 'GitLab', 'AAAA')], backupServices: const []);
+
+      expect(isDuplicateAccount(code.accounts.single, [held]), isFalse);
+      final merged = mergeImport(code, accounts: [held], services: const [], mode: ImportMode.merge);
+
+      expect(merged.accounts.map((a) => a.id), ['1']);
+      expect(merged.accounts.single.isTrashed, isFalse);
+    });
+
+    test('a match in the Trash is replaced whatever is chosen', () {
+      final plan = planLogins(preview, [trashed]);
+
+      expect(plan.replaces.single.held.id, 'l1');
+      expect(plan.adds, isEmpty);
+    });
+
+    test('replacing a login or card keeps its earlier versions and records what it held', () {
+      final edited = stampChanged([mail.copyWith(name: 'Mail 2')], [mail], now: 150).single;
+
+      final replaced = replacingLogin(edited, incoming, 400);
+
+      expect(replaced.name, 'Mail (file)');
+      final names = versionsOf(replaced).map((v) => v.data['name']).toList();
+      expect(names, ['Mail 2', 'Mail']);
+
+      const card = PaymentCard(id: 'c1', name: 'Visa', number: '4111111111111111', addedAt: 1, updatedAt: 100);
+      final cardEdited = stampChanged([card.copyWith(name: 'Visa 2')], [card], now: 150).single;
+      final cardReplaced = replacingCard(cardEdited, card.copyWith(name: 'Visa (file)'), 400);
+      expect(versionsOf(cardReplaced).map((v) => v.data['name']), ['Visa 2', 'Visa']);
     });
   });
 }
