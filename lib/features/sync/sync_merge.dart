@@ -631,8 +631,22 @@ bool sameLists(Lists a, Lists b) => canonical(a.toJson()) == canonical(b.toJson(
 /// are kept. The winner keeps its own change time, so the next merge of the
 /// two picks it again and adds nothing.
 Login _keepLosingPassword(Login winner, Login other) {
+  var merged = winner;
+  final theirs = other.previousPasswords ?? const <PreviousPassword>[];
+  if (winner.changedAt == other.changedAt && theirs.isNotEmpty) {
+    // Copies changed at the same time: the previous passwords of both, so the result doesn't depend on which copy is local
+    final all = [...?winner.previousPasswords];
+    for (final previous in theirs) {
+      if (previous.password != winner.password && !all.any((kept) => kept.password == previous.password)) all.add(previous);
+    }
+    all.sort((a, b) {
+      final byTime = b.until.compareTo(a.until);
+      return byTime != 0 ? byTime : a.password.compareTo(b.password);
+    });
+    merged = winner.copyWith(previousPasswords: all.take(previousPasswordsKept).toList());
+  }
   final lost = other.password;
-  return lost == null ? winner : winner.keepingPrevious(lost, other.changedAt);
+  return lost == null ? merged : merged.keepingPrevious(lost, other.changedAt);
 }
 
 /// The two copies of the account's settings, field by field: a setting changed on one phone isn't lost to another setting changed on
@@ -662,9 +676,20 @@ List<T> _mergeEntries<T extends VaultEntry<T>>(
     if (theirs == null) {
       merged[entry.id] = entry;
     } else {
-      final (winner, loser) = entry.changedAt >= theirs.changedAt ? (entry, theirs) : (theirs, entry);
+      var (winner, loser) = entry.changedAt >= theirs.changedAt ? (entry, theirs) : (theirs, entry);
+      final tied = winner.changedAt == loser.changedAt && historyKindOf(winner) != null;
+      if (tied && _tieOrder(loser).compareTo(_tieOrder(winner)) > 0) {
+        // Copies changed at the same time: which is the winner can't depend on which one is this device's, or two devices
+        // would each keep their own and put the other's among the versions, for ever
+        (winner, loser) = (loser, winner);
+      }
       // What the merge discards, when it said something else, is kept among the winner's versions as a conflict
-      merged[entry.id] = keepingConflict(pick(winner, loser), loser);
+      var settled = keepingConflict(pick(winner, loser), loser);
+      if (tied || jsonEquals(contentOf(winner.toJson()), contentOf(loser.toJson()))) {
+        // The earlier versions of both copies, so the result is the same whichever device merges
+        settled = unitingHistory(settled, loser);
+      }
+      merged[entry.id] = settled;
     }
   }
   final out = <T>[];
@@ -677,6 +702,13 @@ List<T> _mergeEntries<T extends VaultEntry<T>>(
   }
   return _sortById(out);
 }
+
+/// What orders two copies changed at the same time: the body without the keys a merge combines on its own.
+String _tieOrder<T extends VaultEntry<T>>(T entry) => canonical(
+  entry.toJson()
+    ..remove(historyKey)
+    ..remove('previousPasswords'),
+);
 
 /// The fingerprint of the key [contact] holds, upper-case hexadecimal; null
 /// when it can't be read.

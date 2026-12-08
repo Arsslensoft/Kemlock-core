@@ -246,6 +246,45 @@ T keepingConflict<T extends VaultEntry<T>>(T winner, T loser) {
   return withVersions(winner, _with(versions, ItemVersion(at: loser.changedAt, data: lost, conflict: true)));
 }
 
+/// [winner] holding the earlier versions of both [winner] and [other], the two copies of one item that a merge settled on: the
+/// union by time, content and conflict mark, newest first, trimmed as ever. The result does not depend on which copy is which,
+/// so two devices that merge the same two copies end with the same item (a merge of copies changed at the same time, or whose
+/// contents are the same, never settles otherwise: each device would keep its own and rewrite the other's). Returns [winner]
+/// itself when there is nothing to add, and for a kind that keeps no history.
+T unitingHistory<T extends VaultEntry<T>>(T winner, T other) {
+  if (historyKindOf(winner) == null) {
+    return winner;
+  }
+  final mine = _read(winner.toJson());
+  final theirs = _read(other.toJson());
+  if (theirs.isEmpty) {
+    return winner;
+  }
+  String key(ItemVersion version) => jsonEncode([version.at, version.conflict, _sortedKeys(version.data)]);
+  final seen = <String>{};
+  final all = <(String, ItemVersion)>[];
+  for (final version in [...mine, ...theirs]) {
+    final id = key(version);
+    if (seen.add(id)) {
+      all.add((id, version));
+    }
+  }
+  if (all.length == mine.length) {
+    return winner;
+  }
+  all.sort((a, b) {
+    final byTime = b.$2.at.compareTo(a.$2.at);
+    return byTime != 0 ? byTime : a.$1.compareTo(b.$1);
+  });
+  return withVersions(winner, [for (final (_, version) in all) version]);
+}
+
+Object? _sortedKeys(Object? value) => switch (value) {
+  Map<String, Object?>() => {for (final key in value.keys.toList()..sort()) key: _sortedKeys(value[key])},
+  List<Object?>() => [for (final item in value) _sortedKeys(item)],
+  _ => value,
+};
+
 /// [current] with the content of its version number [index] (newest first) as its own, changed at [now]; the content it had
 /// goes among the versions, and the one restored leaves them. A login's password is changed the usual way, so the one it
 /// replaces is among its previous passwords. What is outside the content (links, tags, pin, favorite, files) stays as it is.
