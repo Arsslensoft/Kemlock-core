@@ -41,11 +41,35 @@ void main() {
     );
   });
 
-  test('names the files of notes and File items, and only an encrypted export that was told to carries them', () {
+  test('names the files of notes and File items, and an export carries them when it was told to, plain or encrypted', () {
     expect([for (final file in attached) file.id], [one.entry.id, two.entry.id]);
     expect(exportCarriesFiles(encrypted: true, includeFiles: true), isTrue);
     expect(exportCarriesFiles(encrypted: true, includeFiles: false), isFalse);
-    expect(exportCarriesFiles(encrypted: false, includeFiles: true), isFalse);
+    expect(exportCarriesFiles(encrypted: false, includeFiles: true), isTrue);
+    expect(exportCarriesFiles(encrypted: false, includeFiles: false), isFalse);
+  });
+
+  test('round-trips the files of a plain export, decrypted, under files/<id>/<name>', () async {
+    final zip = await buildExportArchive(
+      exportJson: _json,
+      files: plainArchiveFiles(attached, (file) => source.read('v', file.id, unb64(file.key))),
+    );
+
+    final archive = readExportArchive(zip);
+    final report = await storeArchiveFiles(target, 'w', attached, archive, plain: true);
+
+    expect(archive.files.keys, {one.entry.id, two.entry.id});
+    expect(archive.files[one.entry.id]!(), _bytes(1000, 1));
+    expect(report.stored, [one.entry.id, two.entry.id]);
+    expect(await target.read('w', two.entry.id, unb64(two.entry.key)), _bytes(70000, 2));
+  });
+
+  test('knows when an archive is over what a reader takes', () {
+    final big = NoteAttachment(id: 'big', name: 'big.bin', size: archiveTotalLimit, type: 'application/octet-stream', key: '', addedAt: 1);
+    expect(archiveFits(attached, encrypted: true), isTrue);
+    expect(archiveFits([...attached, big], encrypted: true), isFalse);
+    expect(archiveFits([...attached, big], encrypted: false), isFalse);
+    expect(archiveSizeEstimate(attached, encrypted: false), 1000 + 70000 + 2048);
   });
 
   test('round-trips the files of an encrypted export, sealed as the vault keeps them', () async {
