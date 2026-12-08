@@ -502,6 +502,61 @@ void main() {
       await expectLater(_read(ImportSource.protonPass, encrypted), _throwsCode(ImportErrorCode.protonEncrypted));
     });
 
+    test('reads the encrypted form by its mark alone, an identity\'s extra groups, a Wi-Fi item and an SSH key', () async {
+      final encrypted = jsonEncode({'version': '1', 'encrypted': true, 'salt': 'abc', 'content': 'bm90LXBncA=='});
+      await expectLater(_read(ImportSource.protonPass, encrypted), _throwsCode(ImportErrorCode.protonEncrypted));
+
+      Map<String, Object?> item(String type, Map<String, Object?> content) => {
+        'state': 1,
+        'data': {
+          'metadata': {'name': type},
+          'extraFields': <Object?>[],
+          'type': type,
+          'content': content,
+        },
+      };
+      Map<String, Object?> field(String name, String value) => {
+        'fieldName': name,
+        'type': 'text',
+        'data': {'content': value},
+      };
+      final json = {
+        'vaults': {
+          'v': {
+            'items': [
+              item('identity', {
+                'firstName': 'Alex',
+                'extraWorkDetails': [field('Badge', 'B-7')],
+                'extraSections': [
+                  {
+                    'sectionName': 'More',
+                    'sectionFields': [field('Nickname', 'Al')],
+                  },
+                ],
+              }),
+              item('wifi', {
+                'ssid': 'example-net',
+                'password': 'wifi-pw',
+                'security': 1,
+                'sections': <Object?>[],
+              }),
+              item('sshKey', {'privateKey': 'not a key'}),
+            ],
+          },
+        },
+      };
+
+      final result = await _read(ImportSource.protonPass, jsonEncode(json));
+
+      expect(_fields(result.identities.single.fields), [('Badge', 'B-7', CustomFieldKind.text), ('Nickname', 'Al', CustomFieldKind.text)]);
+      expect(_fields(result.notes.single.fields), [
+        ('SSID', 'example-net', CustomFieldKind.text),
+        ('Password', 'wifi-pw', CustomFieldKind.hidden),
+        ('Security', '1', CustomFieldKind.text),
+      ]);
+      expect(result.skips, [const ImportSkip('sshKey', SkipReason.sshKey)]);
+    });
+
     test('reads a login, with the email kept as a field beside the user name, extra fields and the code', () {
       final login = result.logins.first;
       expect(
