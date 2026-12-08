@@ -742,6 +742,14 @@ void main() {
       await expectLater(_read(ImportSource.genericCsv, text, mapping: {'note': 3}), _throwsCode(ImportErrorCode.unsupported));
     });
 
+    test("takes off the guard a spreadsheet's export puts before a formula character, but not from a password", () async {
+      const guarded = "Site,Login,Secret,Remarks,Other\n'=Shop,'-bob,'+pw,'@note,x\n";
+
+      final login = (await _read(ImportSource.genericCsv, guarded, mapping: {'name': 0, 'username': 1, 'password': 2, 'note': 3})).logins.single;
+
+      expect((login.name, login.username, login.password, login.note), ('=Shop', '-bob', "'+pw", '@note'));
+    });
+
     test('is not a CSV when it has one column or nothing under the header', () {
       expect(detectImport('hello'), isNull);
       expect(csvHeaderOf('a,b\n'), isEmpty);
