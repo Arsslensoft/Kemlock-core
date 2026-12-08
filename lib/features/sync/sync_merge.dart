@@ -23,6 +23,7 @@ import '../../crypto/keys/keys.dart' as crypto;
 import '../../models/backup_service.dart';
 import '../../models/contact.dart';
 import '../../models/identity.dart';
+import '../../models/item_history.dart';
 import '../../models/json.dart';
 import '../../models/key_account.dart';
 import '../../models/login.dart';
@@ -292,7 +293,17 @@ Object? _sortKeys(Object? value) => switch (value) {
 List<T> stampChanged<T extends VaultEntry<T>>(List<T> next, List<T> previous, {int? now}) {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final before = {for (final entry in previous) entry.id: _withoutStamp(entry)};
-  return [for (final entry in next) before[entry.id] == _withoutStamp(entry) ? entry : entry.stamped(at)];
+  final was = {for (final entry in previous) entry.id: entry};
+  return [
+    for (final entry in next)
+      if (before[entry.id] == _withoutStamp(entry))
+        entry
+      else if (was[entry.id] case final old?)
+        // A change to an item that was there: what it held goes among its earlier versions (lib/models/item_history.dart)
+        keepingChange(entry.stamped(at), old, at: at)
+      else
+        entry.stamped(at),
+  ];
 }
 
 /// The entries of one scope: the vault's own (null) or one shared space's.
@@ -649,10 +660,10 @@ List<T> _mergeEntries<T extends VaultEntry<T>>(
     final theirs = merged[entry.id];
     if (theirs == null) {
       merged[entry.id] = entry;
-    } else if (entry.changedAt >= theirs.changedAt) {
-      merged[entry.id] = pick(entry, theirs);
     } else {
-      merged[entry.id] = pick(theirs, entry);
+      final (winner, loser) = entry.changedAt >= theirs.changedAt ? (entry, theirs) : (theirs, entry);
+      // What the merge discards, when it said something else, is kept among the winner's versions as a conflict
+      merged[entry.id] = keepingConflict(pick(winner, loser), loser);
     }
   }
   final out = <T>[];
