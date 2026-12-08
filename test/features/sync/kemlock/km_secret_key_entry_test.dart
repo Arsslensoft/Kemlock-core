@@ -86,4 +86,17 @@ void main() {
       reason: 'a password-only account has no version to hold it to',
     );
   });
+
+  test('a scanned sheet of another account or server is told, typed text fits (L1)', () {
+    final server = Uri.parse('https://km.example');
+    final sheet = KmEmergencySheetText(serverUrl: 'https://km.example', email: 'Me@Example.com', formattedSecretKey: one.format(), createdAt: DateTime.utc(2026, 12, 7));
+
+    final own = parseKmSecretKeyEntry(sheet.toQrUri().toString());
+    expect(own.namesAccount(server, 'me@example.com'), isTrue);
+    expect(own.namesAccount(server, ' ME@example.com '), isTrue);
+    expect(own.namesAccount(server, 'other@example.com'), isFalse, reason: 'another account\'s sheet');
+    expect(own.namesAccount(Uri.parse('https://other.example'), 'me@example.com'), isFalse, reason: 'another server\'s sheet');
+    expect(own.namesAccount(Uri.parse('https://km.example:8443'), 'me@example.com'), isFalse);
+    expect(parseKmSecretKeyEntry(one.format()).namesAccount(server, 'me@example.com'), isTrue, reason: 'typed text names nothing');
+  });
 }
