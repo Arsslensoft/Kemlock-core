@@ -108,7 +108,7 @@ void main() {
       final onB = _merge(b, a);
 
       expect(onB, onA);
-      expect([for (final p in onA.previousPasswords!) p.password].toSet(), {'one', onA.password == 'two' ? 'three' : 'two'});
+      expect({for (final p in onA.previousPasswords!) p.password}, {'one', onA.password == 'two' ? 'three' : 'two'});
     });
   });
 

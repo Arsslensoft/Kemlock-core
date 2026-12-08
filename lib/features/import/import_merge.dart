@@ -220,7 +220,8 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
   final index = <String, int>{};
   for (var i = 0; i < held.length; i++) {
     // An account in the Trash is not held: the import brings it back
-    if (!held[i].isTrashed && codeSecret(held[i]) case final secret?) {
+    if (held[i].isTrashed) continue;
+    if (codeSecret(held[i]) case final secret?) {
       index.putIfAbsent(secret, () => i);
     }
   }

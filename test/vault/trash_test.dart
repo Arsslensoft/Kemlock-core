@@ -490,7 +490,7 @@ void main() {
       expect(change.removed, {'s1', 'c9'});
       expect(change.lists.backupServices, isEmpty);
       expect(change.lists.contacts, isEmpty);
-      expect(lists.restore(['s1']..add('c9'), _now).changed, {'s1', 'c9'});
+      expect(lists.restore(['s1', 'c9'], _now).changed, {'s1', 'c9'});
     });
   });
 

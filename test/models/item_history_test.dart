@@ -335,10 +335,10 @@ void main() {
     test('keeps them when the item comes out of a space, or stays in it', () {
       final inSpace = edited.inSpace('space-1');
 
-      expect(versionsOf(movedIntoSpace(inSpace, null)), isNotEmpty);
-      expect(versionsOf(movedIntoSpace(inSpace, '')), isNotEmpty);
-      expect(versionsOf(movedIntoSpace(inSpace, 'space-1')), isNotEmpty);
-      expect(versionsOf(movedIntoSpace(inSpace, 'space-2')), isEmpty);
+      expect(versionsOf(movedIntoSpace<Login>(inSpace, null)), isNotEmpty);
+      expect(versionsOf(movedIntoSpace<Login>(inSpace, '')), isNotEmpty);
+      expect(versionsOf(movedIntoSpace<Login>(inSpace, 'space-1')), isNotEmpty);
+      expect(versionsOf(movedIntoSpace<Login>(inSpace, 'space-2')), isEmpty);
     });
   });
 }

@@ -2,7 +2,6 @@ import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
 import 'trash.dart';
-import 'vault_entry.dart';
 
 /// Counter-based (RFC 4226) or time-based (RFC 6238). A key holds no other kind.
 enum KeyAccountType {
