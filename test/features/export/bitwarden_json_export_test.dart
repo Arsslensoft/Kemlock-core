@@ -98,7 +98,9 @@ void main() {
       final links = exportCodeLinks([account]);
 
       expect(links.exported, 1);
-      expect(links.text, startsWith('otpauth://totp/Larkspur:me?secret=JBSWY3DPEHPK3PXP'));
+      expect(links.text, startsWith('otpauth://totp/Larkspur:me?'));
+      expect(links.text, contains('secret=JBSWY3DPEHPK3PXP'));
+      expect(links.text.trim().split('\n'), hasLength(1));
     });
   });
 
@@ -155,8 +157,15 @@ void main() {
 
       final read = back.logins.single;
       expect(
-        (read.name, read.username, read.password, read.note, read.tags, read.isPinned),
-        (login.name, login.username, login.password, login.note, ['Work / Mail'], true),
+        [read.name, read.username, read.password, read.note, read.tags, read.isPinned],
+        [
+          login.name,
+          login.username,
+          login.password,
+          login.note,
+          ['Work / Mail'],
+          true,
+        ],
       );
       expect(read.rules.map((r) => (r.uri, r.match)), [('https://mail.example.com/login', WebsiteMatch.exact), ('example.com', null)]);
       expect(read.fields.map((f) => (f.name, f.value, f.kind)), [('Region', 'EU', 'text'), ('Answer', 'blue', 'hidden')]);

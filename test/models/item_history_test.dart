@@ -156,7 +156,16 @@ void main() {
 
       final restored = restoreVersion(decorated, 0, now: _t0 + 2 * _min);
 
-      expect((restored.pinned, restored.tags, restored.spaceId, restored.id, restored.addedAt), (true, ['t'], 's1', 'l1', 9));
+      expect(
+        [restored.pinned, restored.tags, restored.spaceId, restored.id, restored.addedAt],
+        [
+          true,
+          ['t'],
+          's1',
+          'l1',
+          9,
+        ],
+      );
       expect(restored.name, 'Larkspur Mail');
     });
 

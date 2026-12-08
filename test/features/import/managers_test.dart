@@ -72,7 +72,16 @@ void main() {
     test('reads a card, with its number as digits', () {
       final card = result.cards.single;
       expect((card.name, card.cardholder, card.number, card.brand), ('Everyday Visa', 'Alex Doe', '4111111111111111', 'Visa'));
-      expect((card.expMonth, card.expYear, card.code, card.note, card.tags), (3, 2029, '123', 'Chip and PIN', ['Home']));
+      expect(
+        [card.expMonth, card.expYear, card.code, card.note, card.tags],
+        [
+          3,
+          2029,
+          '123',
+          'Chip and PIN',
+          ['Home'],
+        ],
+      );
     });
 
     test('reads an identity with its address and documents', () {
@@ -258,8 +267,14 @@ void main() {
         ('Alex', 'Q', 'Doe', '1990-05-17', 'alex@example.com', '+1 555 0100'),
       );
       expect(
-        (me.address!.lines, me.address!.city, me.address!.region, me.address!.postalCode, me.address!.country),
-        (['1 Example Road'], 'Springfield', 'ST', '12345', 'us'),
+        [me.address!.lines, me.address!.city, me.address!.region, me.address!.postalCode, me.address!.country],
+        [
+          ['1 Example Road'],
+          'Springfield',
+          'ST',
+          '12345',
+          'us',
+        ],
       );
       expect(me.tags, ['personal']);
       expect(_fields(me.fields), [('occupation', 'Engineer', CustomFieldKind.text)]);
@@ -347,7 +362,14 @@ void main() {
 
       final login = result.logins.first;
       expect((login.name, login.username, login.password), ('Larkspur Mail', 'me@larkspur.example', 'pa,ss"word'));
-      expect((login.tags, login.isPinned, login.note), (['work', 'mail'], true, 'line one\nline two'));
+      expect(
+        [login.tags, login.isPinned, login.note],
+        [
+          ['work', 'mail'],
+          true,
+          'line one\nline two',
+        ],
+      );
       expect(login.accountId, result.accounts.single.id);
       expect(result.logins.last.name, 'Plain site');
     });
@@ -375,7 +397,15 @@ void main() {
 
     test('reads logins with the folder as a tag, the favourite, the note and the code', () {
       final login = result.logins.first;
-      expect((login.name, login.note, login.tags, login.isPinned), ('Larkspur Mail', 'recovery in the safe', ['Work / Mail'], true));
+      expect(
+        [login.name, login.note, login.tags, login.isPinned],
+        [
+          'Larkspur Mail',
+          'recovery in the safe',
+          ['Work / Mail'],
+          true,
+        ],
+      );
       expect(login.accountId, result.accounts.single.id);
       expect(result.logins, hasLength(2));
     });
@@ -387,7 +417,13 @@ void main() {
         ('Everyday Visa', 'Alex Doe', '4111111111111111', 'Visa', '123'),
       );
       expect((card.expMonth, card.expYear, card.validFromMonth, card.validFromYear), (3, 2029, 1, 2020));
-      expect((card.note, card.tags), ('chip and pin\nsecond line', ['Finance']));
+      expect(
+        [card.note, card.tags],
+        [
+          'chip and pin\nsecond line',
+          ['Finance'],
+        ],
+      );
     });
 
     test('reads an Address note as an identity and a Passport note as one with its document', () {
@@ -397,8 +433,13 @@ void main() {
         ('Dr', 'Alex', 'Doe', '1990-05-17', 'alex@example.com', '+1 555 0100'),
       );
       expect(
-        (home.address!.lines, home.address!.city, home.address!.region, home.address!.postalCode),
-        (['1 Example Road', 'Flat 2'], 'Springfield', 'ST', '12345'),
+        [home.address!.lines, home.address!.city, home.address!.region, home.address!.postalCode],
+        [
+          ['1 Example Road', 'Flat 2'],
+          'Springfield',
+          'ST',
+          '12345',
+        ],
       );
       final passport = result.identities.firstWhere((i) => i.name == 'My passport');
       final doc = passport.documents!.single;
@@ -432,7 +473,15 @@ void main() {
 
     test('reads credentials as logins: the category a tag, the other user names fields, the secret a code', () {
       final first = result.logins.first;
-      expect((first.name, first.username, first.password, first.tags), ('Larkspur Mail', 'me@larkspur.example', 'pw-one', ['Email']));
+      expect(
+        [first.name, first.username, first.password, first.tags],
+        [
+          'Larkspur Mail',
+          'me@larkspur.example',
+          'pw-one',
+          ['Email'],
+        ],
+      );
       expect(_fields(first.fields), [('Username 2', 'me2', CustomFieldKind.text)]);
       expect(first.accountId, result.accounts.single.id);
       final second = result.logins.last;
@@ -472,8 +521,14 @@ void main() {
       expect((name.title, name.givenName, name.middleName, name.familyName, name.birthDate), ('Dr', 'Alex', 'Q', 'Doe', '1990-05-17'));
       final address = result.identities.firstWhere((i) => i.name == 'Home address');
       expect(
-        (address.address!.lines, address.address!.city, address.address!.region, address.address!.postalCode, address.address!.country),
-        (['1 Example Road'], 'Springfield', 'ST', '12345', 'US'),
+        [address.address!.lines, address.address!.city, address.address!.region, address.address!.postalCode, address.address!.country],
+        [
+          ['1 Example Road'],
+          'Springfield',
+          'ST',
+          '12345',
+          'US',
+        ],
       );
       expect(_fields(result.notes.last.fields), [
         ('Type', 'website', CustomFieldKind.text),
@@ -632,8 +687,16 @@ void main() {
       expect(_fields(card.fields), [('Bank', 'Example Bank', CustomFieldKind.text)]);
       final me = result.identities.single;
       expect(
-        (me.givenName, me.familyName, me.email, me.phone, me.address!.lines, me.address!.city, me.address!.postalCode),
-        ('Alex', 'Doe', 'alex@example.com', '+1 555 0100', ['1 Example Road'], 'Springfield', '12345'),
+        [me.givenName, me.familyName, me.email, me.phone, me.address!.lines, me.address!.city, me.address!.postalCode],
+        [
+          'Alex',
+          'Doe',
+          'alex@example.com',
+          '+1 555 0100',
+          ['1 Example Road'],
+          'Springfield',
+          '12345',
+        ],
       );
       expect(_fields(me.fields), [('Hair colour', 'brown', CustomFieldKind.text)]);
       expect((result.notes.single.title, result.notes.single.text), ('Wi-Fi', 'network: example-net'));
@@ -714,7 +777,13 @@ void main() {
       );
 
       final login = result.logins.single;
-      expect((login.username, login.tags), ('me@example.com', ['Personal']));
+      expect(
+        [login.username, login.tags],
+        [
+          'me@example.com',
+          ['Personal'],
+        ],
+      );
     });
   });
 

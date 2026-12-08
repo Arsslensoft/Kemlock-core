@@ -54,7 +54,7 @@ void main() {
     expect(import.recycled, 1);
     final file = import.files.single;
     expect(file.name, 'att.txt');
-    expect(String.fromCharCodes(import.fileBytes[file.id]!), 'hello attachment\n');
+    expect(String.fromCharCodes(import.fileBytes[file.file.id]!), 'hello attachment\n');
     await expectLater(
       readKeePass(_fixture('keepassxc-2.7-kdbx41-aeskdf.kdbx'), password: 'wrong'),
       throwsA(isA<KdbxException>().having((e) => e.problem, 'problem', KdbxProblem.wrongCredentials)),

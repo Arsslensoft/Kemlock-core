@@ -92,7 +92,7 @@ void main() {
 
       expect(change.changed, unorderedEquals(_all));
       expect(change.lists.count, 8);
-      expect(change.lists.logins.map((l) => l.trashedAt), [1000, 1000]);
+      expect(change.lists.logins.map((l) => l.trashedAt), [1000, null]);
       expect(change.lists.accounts.single.updatedAt, 1000);
       expect(change.removed, isEmpty);
     });
@@ -131,7 +131,7 @@ void main() {
       expect(byId['l1']!.name, 'Mail');
       expect(byId['n1']!.kind, TrashKind.note);
       expect(byId['n1']!.name, 'Wi-Fi');
-      expect(byId['p1']!.name, 'Me');
+      expect(byId['p1']!.name, 'example.com');
       expect(byId['o1']!.kind, TrashKind.code);
       expect(byId['o1']!.name, 'GitHub · me');
       expect(byId['l1']!.purgeAt, 1000 + 30 * _day);

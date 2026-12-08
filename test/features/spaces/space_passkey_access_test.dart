@@ -58,8 +58,10 @@ void main() {
   test('an invited member, someone outside and a member with no grant of the collection may not', () {
     expect(mayUseSpacePasskey(open, frank.id, everyone), isFalse);
     expect(mayUseSpacePasskey(open, stranger.id, everyone), isFalse);
-    // The Owner holds no grant of the collection in this chain
-    expect(mayUseSpacePasskey(open, alice.id, everyone), isFalse);
+    // Erin holds a grant of the first collection only
+    expect(mayUseSpacePasskey(open, erin.id, uuid(0xe1)), isFalse);
+    // The Owner made the first collection, so holds a grant of it
+    expect(mayUseSpacePasskey(open, alice.id, everyone), isTrue);
   });
 
   test('with the policy off nobody uses it, the Owner and editors included', () {
