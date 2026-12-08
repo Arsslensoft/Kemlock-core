@@ -274,12 +274,12 @@ class ChainBuilder {
     );
   }
 
-  SignedChainEntry create(Person maker, {String? collection, int nameSeed = 7, Uint8List? spaceNameHash}) {
+  SignedChainEntry create(Person maker, {String? collection, int nameSeed = 7, Uint8List? spaceNameHash, Uint8List? collectionNameHash}) {
     final first = collection ?? uuid(0xe0);
     return add(maker, ChainKind.create, {
       'bundle': b64urlEncode(maker.bundle.bytes),
       'bundleSignature': b64urlEncode(maker.bundleSignature),
-      'collection': {'id': first, 'nameHash': hash64(nameSeed + 1)},
+      'collection': {'id': first, 'nameHash': collectionNameHash == null ? hash64(nameSeed + 1) : b64urlEncode(collectionNameHash)},
       'member': maker.id,
       'nameHash': spaceNameHash == null ? hash64(nameSeed) : b64urlEncode(spaceNameHash),
       'seals': [
@@ -385,7 +385,8 @@ class ChainBuilder {
 
   SignedChainEntry collectionDelete(Person by, String collection) => add(by, ChainKind.collectionDelete, {'collection': collection});
 
-  SignedChainEntry group(Person by, String id) => add(by, ChainKind.group, {'group': id, 'nameHash': hash64(11)});
+  SignedChainEntry group(Person by, String id, {Uint8List? nameHash}) =>
+      add(by, ChainKind.group, {'group': id, 'nameHash': nameHash == null ? hash64(11) : b64urlEncode(nameHash)});
 
   SignedChainEntry groupMembers(
     Person by,

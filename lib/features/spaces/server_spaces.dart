@@ -78,6 +78,7 @@ import 'space_chain_client.dart';
 import 'space_keys.dart';
 import 'space_manifest.dart';
 import 'space_move.dart';
+import 'space_names.dart';
 import 'space_replace.dart';
 import 'space_report_store.dart';
 import 'space_scope.dart';
@@ -1160,14 +1161,56 @@ class KmSpaceSync {
     }
   }
 
+  /// The names of the space, its collections and its groups, for the screens: each opened only through the chain's commitment
+  /// (`openCommittedName`), so a name the server made up, or one of another key version, is left out and the screen shows the start of
+  /// the id. Nothing is opened for an account that isn't a confirmed member, which holds no space key before that. A [KmError] when
+  /// the server's keys can't be read.
+  Future<SpaceNames> openNames(SpaceState chain) async {
+    final me = chain.member(account.accountId);
+    if (me == null || !me.isConfirmed) {
+      return noSpaceNames;
+    }
+    final served = await _serveSpace();
+    final keyring = await _openKeyringFrom(served, chain, me.id);
+    try {
+      final key = keyring.spaceKey;
+      if (key == null) {
+        return noSpaceNames;
+      }
+      return spaceNamesOf(
+        await openCommittedNames(chain: chain, served: served, spaceKey: key, spaceKeyVersion: keyring.spaceKeyVersion),
+      );
+    } finally {
+      keyring.dispose();
+    }
+  }
+
+  /// The text of every name of the space, its collections and its groups, read with [keyring] (the space key it holds, at the version
+  /// the chain's names are at): what [replaceKeys] needs to seal them again under a new space key. A name that can't be opened is
+  /// left out, and the replacement stops with [KeyReplacementProblem.missingName] rather than commit a name nobody read.
+  Future<Map<NameTarget, String>> readNames(SpaceState chain, SpaceKeyring keyring) async {
+    final key = keyring.spaceKey;
+    if (key == null) {
+      return const {};
+    }
+    return openCommittedNames(chain: chain, served: await _serveSpace(), spaceKey: key, spaceKeyVersion: keyring.spaceKeyVersion);
+  }
+
   /// Opens the keys the server sealed to this account for the space: `GET /kem/v1/spaces/{id}`, each through the chain's
   /// commitment and at the chain's current key version, never the version the server names.
-  Future<SpaceKeyring> _openKeyring(SpaceState chain, String member) async {
+  Future<SpaceKeyring> _openKeyring(SpaceState chain, String member) async => _openKeyringFrom(await _serveSpace(), chain, member);
+
+  /// `GET /kem/v1/spaces/{id}`: the space as the server serves it to this account, with its sealed names and keys.
+  Future<Map<String, Object?>> _serveSpace() async {
     final safeSpace = kmPathSegment(space, label: 'space');
     final raw = await connection.call((token) => _api.callValue('GET', server, '/spaces/$safeSpace', token: token));
     if (raw is! Map<String, Object?>) {
       throw const KmError(KmProblem.server, message: 'a space answer');
     }
+    return raw;
+  }
+
+  Future<SpaceKeyring> _openKeyringFrom(Map<String, Object?> raw, SpaceState chain, String member) async {
     final me = raw['me'];
     if (me is! Map<String, Object?>) {
       throw const KmError(KmProblem.server, message: 'a space answer');
