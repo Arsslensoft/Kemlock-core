@@ -1,0 +1,138 @@
+{
+  "version": "1.24.0",
+  "userId": "user-1",
+  "encrypted": false,
+  "vaults": {
+    "share-1": {
+      "name": "Personal",
+      "description": "",
+      "items": [
+        {
+          "itemId": "p-login",
+          "shareId": "share-1",
+          "data": {
+            "metadata": { "name": "Larkspur Mail", "note": "recovery in the safe", "itemUuid": "u1" },
+            "extraFields": [
+              { "fieldName": "Region", "type": "text", "data": { "content": "EU" } },
+              { "fieldName": "Pin", "type": "hidden", "data": { "content": "4321" } },
+              { "fieldName": "Backup code", "type": "totp", "data": { "totpUri": "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP" } }
+            ],
+            "type": "login",
+            "content": {
+              "itemEmail": "me@larkspur.example",
+              "itemUsername": "me",
+              "password": "pw-one",
+              "urls": ["https://mail.larkspur.example", "https://larkspur.example"],
+              "totpUri": "otpauth://totp/Larkspur:me?secret=JBSWY3DPEHPK3PXP&issuer=Larkspur",
+              "passkeys": []
+            }
+          },
+          "state": 1,
+          "aliasEmail": null,
+          "pinned": true,
+          "createTime": 1735718400,
+          "modifyTime": 1770112800
+        },
+        {
+          "itemId": "p-alias",
+          "data": { "metadata": { "name": "Shop alias", "note": "", "itemUuid": "u2" }, "extraFields": [], "type": "alias", "content": {} },
+          "state": 1,
+          "aliasEmail": "shop.abc123@passmail.example",
+          "pinned": false,
+          "createTime": 1735718400,
+          "modifyTime": 1735718400
+        },
+        {
+          "itemId": "p-card",
+          "data": {
+            "metadata": { "name": "Everyday Visa", "note": "", "itemUuid": "u3" },
+            "extraFields": [],
+            "type": "creditCard",
+            "content": {
+              "cardholderName": "Alex Doe",
+              "cardType": 0,
+              "number": "4111111111111111",
+              "verificationNumber": "123",
+              "expirationDate": "2029-03",
+              "pin": "0000"
+            }
+          },
+          "state": 1,
+          "pinned": false,
+          "createTime": 1735718400,
+          "modifyTime": 1735718400
+        },
+        {
+          "itemId": "p-ident",
+          "data": {
+            "metadata": { "name": "Me", "note": "", "itemUuid": "u4" },
+            "extraFields": [],
+            "type": "identity",
+            "content": {
+              "fullName": "Alex Q Doe",
+              "firstName": "Alex",
+              "middleName": "Q",
+              "lastName": "Doe",
+              "email": "alex@example.com",
+              "phoneNumber": "+1 555 0100",
+              "birthdate": "1990-05-17",
+              "gender": "x",
+              "organization": "Example Corp",
+              "streetAddress": "1 Example Road",
+              "zipOrPostalCode": "12345",
+              "city": "Springfield",
+              "stateOrProvince": "ST",
+              "countryOrRegion": "US",
+              "socialSecurityNumber": "000-00-0000",
+              "passportNumber": "X1234567",
+              "licenseNumber": "D1234567"
+            }
+          },
+          "state": 1,
+          "pinned": false,
+          "createTime": 1735718400,
+          "modifyTime": 1735718400
+        },
+        {
+          "itemId": "p-note",
+          "data": { "metadata": { "name": "Wi-Fi", "note": "network: example-net", "itemUuid": "u5" }, "extraFields": [], "type": "note", "content": {} },
+          "state": 1,
+          "pinned": false,
+          "createTime": 1735718400,
+          "modifyTime": 1735718400
+        },
+        {
+          "itemId": "p-custom",
+          "data": {
+            "metadata": { "name": "Server", "note": "", "itemUuid": "u6" },
+            "extraFields": [],
+            "type": "custom",
+            "content": {
+              "sections": [
+                {
+                  "sectionName": "Access",
+                  "sectionFields": [
+                    { "fieldName": "Host", "type": "text", "data": { "content": "db.example.com" } },
+                    { "fieldName": "Token", "type": "hidden", "data": { "content": "tok-123" } }
+                  ]
+                }
+              ]
+            }
+          },
+          "state": 1,
+          "pinned": false,
+          "createTime": 1735718400,
+          "modifyTime": 1735718400
+        },
+        {
+          "itemId": "p-trash",
+          "data": { "metadata": { "name": "Old", "note": "", "itemUuid": "u7" }, "extraFields": [], "type": "note", "content": {} },
+          "state": 2,
+          "pinned": false,
+          "createTime": 1735718400,
+          "modifyTime": 1735718400
+        }
+      ]
+    }
+  }
+}

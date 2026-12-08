@@ -1,0 +1,4 @@
+type,number,name,issue_date,expiration_date,place_of_issue,state
+passport,X1234567,Alex Doe,2020-06-01,2030-06-01,US,
+driver_license,D1234567,Alex Doe,2019-01-01,2029-01-01,US,ST
+social_security,000-00-0000,Alex Doe,,,,
