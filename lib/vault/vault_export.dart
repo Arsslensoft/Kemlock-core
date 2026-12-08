@@ -14,6 +14,7 @@ import '../models/otp_account.dart';
 import '../models/passkey.dart';
 import '../models/payment_card.dart';
 import '../models/secure_note.dart';
+import '../models/trash.dart';
 import '../models/vault_file.dart';
 import '../models/vault_key.dart';
 import 'sealed_value.dart';
@@ -89,18 +90,29 @@ Map<String, Object?> _items(
   List<Login> logins,
   List<PaymentCard> cards,
   List<Identity> identities,
-  List<VaultFile> files,
-) => {
-  if (keys.isNotEmpty) 'keys': [for (final key in keys) key.toJson()],
-  if (notes.isNotEmpty) 'notes': [for (final note in notes) note.toJson()],
-  if (passkeys.isNotEmpty) 'passkeys': [for (final passkey in passkeys) passkey.toJson()],
-  if (keyAccounts.isNotEmpty) 'keyAccounts': [for (final account in keyAccounts) account.toJson()],
-  if (contacts.isNotEmpty) 'contacts': [for (final contact in contacts) contact.toJson()],
-  if (logins.isNotEmpty) 'logins': [for (final login in logins) login.toJson()],
-  if (cards.isNotEmpty) 'cards': [for (final card in cards) card.toJson()],
-  if (identities.isNotEmpty) 'identities': [for (final identity in identities) identity.toJson()],
-  if (files.isNotEmpty) 'files': [for (final file in files) file.toJson()],
-};
+  List<VaultFile> files, {
+  bool includeTrash = false,
+}) {
+  List<T> kept<T extends Trashable<T>>(List<T> items) => includeTrash ? items : liveItems(items);
+  final liveKeys = kept(keys);
+  final liveNotes = kept(notes);
+  final livePasskeys = kept(passkeys);
+  final liveLogins = kept(logins);
+  final liveCards = kept(cards);
+  final liveIdentities = kept(identities);
+  final liveFiles = kept(files);
+  return {
+    if (liveKeys.isNotEmpty) 'keys': [for (final key in liveKeys) key.toJson()],
+    if (liveNotes.isNotEmpty) 'notes': [for (final note in liveNotes) note.toJson()],
+    if (livePasskeys.isNotEmpty) 'passkeys': [for (final passkey in livePasskeys) passkey.toJson()],
+    if (keyAccounts.isNotEmpty) 'keyAccounts': [for (final account in keyAccounts) account.toJson()],
+    if (contacts.isNotEmpty) 'contacts': [for (final contact in contacts) contact.toJson()],
+    if (liveLogins.isNotEmpty) 'logins': [for (final login in liveLogins) login.toJson()],
+    if (liveCards.isNotEmpty) 'cards': [for (final card in liveCards) card.toJson()],
+    if (liveIdentities.isNotEmpty) 'identities': [for (final identity in liveIdentities) identity.toJson()],
+    if (liveFiles.isNotEmpty) 'files': [for (final file in liveFiles) file.toJson()],
+  };
+}
 
 List<T> _read<T>(Object? list, T Function(Map<String, Object?> json) from) => [
   if (list is List)
@@ -177,7 +189,8 @@ List<BackupService> _services(Object? list) => [
 
 /// A self-contained encrypted export of the given accounts and services,
 /// and the vault's [keys], [notes], [passkeys], [contacts], [logins], [cards], [identities] and [files], and
-/// the names of its [keyAccounts], whose secrets stay on their key.
+/// the names of its [keyAccounts], whose secrets stay on their key. Items in the Trash are left out unless [includeTrash] is true: the
+/// person asked for the Trash to go with the export, and the items keep their `trashedAt`.
 ///
 /// Each export gets its own ML-KEM-1024 key pair, whose private key is
 /// wrapped under [password] (scrypt, then AES-256-GCM); the data is
@@ -208,6 +221,7 @@ Future<String> exportVault(
   RecoveryKey? recoveryKey,
   DeriveKey deriveKey = deriveVaultKey,
   DateTime? now,
+  bool includeTrash = false,
 }) async {
   final salt = randomBytes(32);
   final kek = await deriveKey(password, salt);
@@ -215,9 +229,9 @@ Future<String> exportVault(
   try {
     final wrapped = await aesGcmEncrypt(kek, pair.secretKey, nonce: authenticatedWrapNonce());
     final payload = {
-      'accounts': [for (final a in accounts) a.toJson()],
+      'accounts': [for (final a in includeTrash ? accounts : liveItems(accounts)) a.toJson()],
       'backupServices': [for (final s in backupServices) s.toJson()],
-      ..._items(keys, notes, passkeys, keyAccounts, contacts, logins, cards, identities, files),
+      ..._items(keys, notes, passkeys, keyAccounts, contacts, logins, cards, identities, files, includeTrash: includeTrash),
     };
     final sealed = await sealValue(
       utf8.encode(jsonEncode(payload)),
@@ -370,7 +384,8 @@ Future<VaultExportPayload> _decrypt(Map<String, Object?> exported, Uint8List sec
   }
 }
 
-/// A plain JSON export, readable by anyone: private keys, passkeys and passwords too.
+/// A plain JSON export, readable by anyone: private keys, passkeys and passwords too. Items in the Trash are left out unless
+/// [includeTrash] is true.
 String exportVaultPlaintext(
   List<OtpAccount> accounts,
   List<BackupService> backupServices, {
@@ -384,14 +399,15 @@ String exportVaultPlaintext(
   List<Identity> identities = const [],
   List<VaultFile> files = const [],
   DateTime? now,
+  bool includeTrash = false,
 }) => _indent.convert({
   'version': exportVersion,
   'app': formatAppName,
   'exportedAt': isoString(now ?? DateTime.now()),
   'scheme': 'plaintext',
-  'accounts': [for (final a in accounts) a.toJson()],
+  'accounts': [for (final a in includeTrash ? accounts : liveItems(accounts)) a.toJson()],
   'backupServices': [for (final s in backupServices) s.toJson()],
-  ..._items(keys, notes, passkeys, keyAccounts, contacts, logins, cards, identities, files),
+  ..._items(keys, notes, passkeys, keyAccounts, contacts, logins, cards, identities, files, includeTrash: includeTrash),
 });
 
 /// True for an encrypted export, false for a plain one; throws [ExportFileError] for anything else.

@@ -14,6 +14,7 @@ import '../../models/login.dart';
 import '../../models/otp_account.dart';
 import '../../models/passkey.dart';
 import '../../models/payment_card.dart';
+import '../../models/trash.dart' show liveItems;
 import '../../models/vault_key.dart';
 import '../../models/website_rule.dart';
 import '../../vault/item_links.dart' show linkIdOf;
@@ -59,7 +60,7 @@ class SiteMatcher {
   }
 }
 
-/// The engine's input for a vault's [logins] (those of every scope together).
+/// The engine's input for a vault's [logins] (those of every scope together). Items in the Trash are left out of every list.
 ///
 /// - [sites] gives each login's `domains` and each passkey's.
 /// - [hiddenPasswordIds] are the ids of the logins whose password a space rule hides from this person: they go in with no password
@@ -75,6 +76,39 @@ class SiteMatcher {
 /// A login linked to a code (`accountId`, or a two-way link with an OTP account) has a code; one linked to a passkey lists it. The
 /// legacy `codeWarning: false` becomes a dismissal of `noTwoStep`.
 ReportInput reportInputFromVault({
+  required List<Login> logins,
+  List<Passkey> passkeys = const [],
+  List<OtpAccount> accounts = const [],
+  List<PaymentCard> cards = const [],
+  List<Identity> identities = const [],
+  List<VaultKey> keys = const [],
+  required SiteMatcher sites,
+  required int now,
+  int oldPasswordDays = 365,
+  Set<String> hiddenPasswordIds = const {},
+  Map<String, int> pwned = const {},
+  ReportData data = ReportData.empty,
+  Map<String, Map<String, HealthIgnoreEntry>> deviceIgnores = const {},
+  Owner? account,
+}) => _liveReportInput(
+  // Items in the Trash are in no report, and a link to one finds nothing (docs/trash.md)
+  logins: liveItems(logins),
+  passkeys: liveItems(passkeys),
+  accounts: liveItems(accounts),
+  cards: liveItems(cards),
+  identities: liveItems(identities),
+  keys: liveItems(keys),
+  sites: sites,
+  now: now,
+  oldPasswordDays: oldPasswordDays,
+  hiddenPasswordIds: hiddenPasswordIds,
+  pwned: pwned,
+  data: data,
+  deviceIgnores: deviceIgnores,
+  account: account,
+);
+
+ReportInput _liveReportInput({
   required List<Login> logins,
   List<Passkey> passkeys = const [],
   List<OtpAccount> accounts = const [],

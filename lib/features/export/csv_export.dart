@@ -6,6 +6,7 @@
 import '../../models/login.dart';
 import '../../models/otp_account.dart';
 import '../../models/secure_note.dart';
+import '../../models/trash.dart' show liveItems;
 import '../accounts/otpauth.dart';
 
 /// The header, which the CSV importer (`formats/csv_logins.dart`) reads back.
@@ -32,12 +33,12 @@ String _row(List<String?> fields, {int exact = -1}) =>
 /// before `=`, `+`, `-`, `@`, a tab or a carriage return, and the reader takes it off again. The password is written exactly as it is,
 /// so one that starts with such a character is as it was (the caller's warning says so). Each login has its linked code in `login_totp`
 /// (an otpauth:// link; Steam as `steam://`, and none for an HOTP code, which the field can't carry). A tag becomes the
-/// folder, the first of them, nested as `A/B`.
+/// folder, the first of them, nested as `A/B`. Items in the Trash are left out of every export but a Kemlock JSON one that asks for them.
 String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<SecureNote> notes = const []}) {
   final byId = {for (final account in accounts) account.id: account};
   String? folder(List<String>? tags) => tags == null || tags.isEmpty ? null : tags.first.replaceAll(' / ', '/');
   final lines = [loginCsvHeader];
-  for (final login in logins) {
+  for (final login in liveItems(logins)) {
     final code = byId[login.accountId];
     String? totp;
     if (code != null) {
@@ -63,7 +64,7 @@ String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<Secu
       ], exact: 9),
     );
   }
-  for (final note in notes) {
+  for (final note in liveItems(notes)) {
     lines.add(_row([folder(note.tags), '', 'note', note.title, note.text, '', '0', '', '', '', '']));
   }
   return '${lines.join('\n')}\n';
@@ -78,11 +79,11 @@ class CodeLinks {
   final int skipped;
 }
 
-/// [accounts] as one otpauth:// link a line, as Aegis and every authenticator read them.
+/// [accounts] (but those in the Trash) as one otpauth:// link a line, as Aegis and every authenticator read them.
 CodeLinks exportCodeLinks(List<OtpAccount> accounts) {
   final lines = <String>[];
   var skipped = 0;
-  for (final account in accounts) {
+  for (final account in liveItems(accounts)) {
     try {
       lines.add(buildOtpUri(account));
     } on FormatException {

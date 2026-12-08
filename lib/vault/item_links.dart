@@ -36,6 +36,7 @@ import '../models/otp_account.dart';
 import '../models/passkey.dart';
 import '../models/payment_card.dart';
 import '../models/secure_note.dart';
+import '../models/trash.dart' show TrashableItem;
 import '../models/vault_entry.dart';
 import '../models/vault_file.dart';
 import '../models/vault_key.dart';
@@ -193,14 +194,28 @@ List<LinkedItem> linkedItemsOf(Lists lists, VaultEntry<Object?> entry, {Owner? a
   }
   return [
     for (final id in found.keys.toList()..sort())
-      LinkedItem(
-        id: id,
-        entry: found[id]!.entry,
-        oneWay: !found[id]!.legacy && found[id]!.entry != null && found[id]!.forward != found[id]!.reverse,
-        viaLinkedLogin: found[id]!.legacy,
-      ),
+      // An item in the Trash isn't shown as linked: its links stay, and show again once it is restored
+      if (!_inTrash(found[id]!.entry))
+        LinkedItem(
+          id: id,
+          entry: found[id]!.entry,
+          oneWay: !found[id]!.legacy && found[id]!.entry != null && found[id]!.forward != found[id]!.reverse,
+          viaLinkedLogin: found[id]!.legacy,
+        ),
   ];
 }
+
+bool _inTrash(VaultEntry<Object?>? entry) => switch (entry) {
+  final Login item => item.isTrashed,
+  final PaymentCard item => item.isTrashed,
+  final Identity item => item.isTrashed,
+  final SecureNote item => item.isTrashed,
+  final VaultKey item => item.isTrashed,
+  final Passkey item => item.isTrashed,
+  final VaultFile item => item.isTrashed,
+  final OtpAccount item => item.isTrashed,
+  _ => false,
+};
 
 class _Found {
   _Found(this.id, this.entry);

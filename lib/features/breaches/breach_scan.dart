@@ -4,6 +4,7 @@ library;
 
 import '../../models/backup_service.dart';
 import '../../models/otp_account.dart';
+import '../../models/trash.dart' show liveItems;
 import '../accounts/service_names.dart';
 import 'breach_list.dart';
 
@@ -57,7 +58,7 @@ class BreachFindings {
 bool isNewBreach(Breach breach, {required int addedAt, List<String>? dismissed}) =>
     addedAt < breach.listedBy && !(dismissed?.contains(breach.name) ?? false);
 
-/// Finds the breaches of every account and backup-code list in [list].
+/// Finds the breaches of every account (but those in the Trash) and backup-code list in [list].
 BreachFindings scanBreaches(List<OtpAccount> accounts, List<BackupService> services, BreachList list) {
   final byEntry = <String, EntryBreaches>{};
   final alerts = <String, ({Breach breach, List<OtpAccount> accounts, List<BackupService> services})>{};
@@ -74,7 +75,7 @@ BreachFindings scanBreaches(List<OtpAccount> accounts, List<BackupService> servi
     return byEntry[id] = EntryBreaches(fresh: fresh, earlier: earlier);
   }
 
-  for (final account in accounts) {
+  for (final account in liveItems(accounts)) {
     for (final breach in sort(account.id, account.issuer, account.addedAt, account.breachesDismissed).fresh) {
       alerts.putIfAbsent(breach.name, () => (breach: breach, accounts: [], services: [])).accounts.add(account);
     }

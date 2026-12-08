@@ -9,6 +9,7 @@ import '../crypto/bytes.dart';
 import '../crypto/kdf.dart';
 import '../models/backup_service.dart';
 import '../models/otp_account.dart';
+import '../models/trash.dart' show liveItems;
 
 // QR transfer (the app's `qr_transfer.dart`, with zlib from `package:archive` in place of `dart:io`): a vault moved between devices as one or more QR codes, as
 // `qrVault.ts` writes them.
@@ -125,7 +126,8 @@ int? _counter(Object? value) => value is int && value >= 0 ? value : null;
 
 Uint8List _compactJson(List<OtpAccount> accounts, List<BackupService> backupServices) => utf8.encode(
   jsonEncode({
-    'a': [for (final a in accounts) _compactAccount(a)],
+    // Codes in the Trash are not transferred
+    'a': [for (final a in liveItems(accounts)) _compactAccount(a)],
     'b': [
       for (final s in backupServices)
         {
