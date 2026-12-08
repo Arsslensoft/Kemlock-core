@@ -1,11 +1,17 @@
 /// Adding a security key or an account passkey from a client that is not a page of the server (the phone app, the browser
 /// extension): WebAuthn binds a new credential to the origin of the page that makes it, so the server's own connector page,
 /// `GET /kem/v1/webauthn` with `mode=create`, makes it, in the system's auth session, and hands `{state, credential, prf?}` back
-/// to an address the page allows. The app's is `kemlock://sso`, the page answers it in the QUERY (`?result=<base64url JSON>&state=`),
-/// the callback the native sheets already read for single sign-on; the extension's gets the fragment (`docs/self-hosting.md` of the
-/// server).
+/// to an address the page allows. The app's is `kemlock://sso`, the page answers it in the QUERY (`?epk=&result=&state=`), the callback
+/// the native sheets already read for single sign-on; the extension's gets the fragment (`docs/self-hosting.md` of the server).
 ///
-/// - [kmCreationAddress] is the page's address for a request, and [kmReadCreationAnswer] reads what comes back to a callback.
+/// On Android any app can claim the `kemlock` scheme and so read that callback, and the answer holds the attestation and the PRF
+/// output that opens the vault. So the answer is SEALED: the app makes a one-time ECDH P-256 key pair per request ([KmConnectorKey]),
+/// puts its public key in the request (`rk`), and the page, which refuses the app's callback without it, encrypts the whole answer to
+/// it: ECDH P-256 of the page's one-time key (`epk`, sent in the clear) and `rk`, HKDF-SHA-256 with salt `epk || rk` and info
+/// `kemlock-webauthn-result-v1`, AES-256-GCM with the `state` as additional data, `result` being the 12-byte nonce and the ciphertext
+/// with its tag. Only this app opens it; another app that reads the callback holds `epk`, a sealed blob and the state, nothing more.
+///
+/// - [kmCreationAddress] is the page's address for a request, and [kmReadCreationAnswer] opens what comes back to a callback.
 /// - [KmPasskeyCreator] is what a client implements: open the address, wait for the callback, and read it.
 /// - [KmWebauthnEnrol] runs the routes: for a security key `POST /account/two-factor/webauthn` (options) then `.../confirm`, for a
 ///   passkey `POST /account/passkeys/options` then `POST /account/passkeys`, with the PRF wrap of the root key when the authenticator
@@ -19,7 +25,10 @@ import 'dart:typed_data';
 
 import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/prf_wrap.dart';
+import '../../../crypto/aes_gcm.dart';
 import '../../../crypto/bytes.dart';
+import '../../../crypto/hkdf.dart';
+import '../../../crypto/p256.dart';
 import '../../../models/json.dart';
 import 'km_account.dart';
 import 'km_api.dart';
@@ -30,6 +39,55 @@ const kmConnectorPath = '/kem/v1/webauthn';
 
 /// The app's callback, which the page accepts as exact text.
 const kmConnectorCallback = 'kemlock://sso';
+
+/// What the connector page's answer is sealed under (HKDF info).
+const kmConnectorSealInfo = 'kemlock-webauthn-result-v1';
+
+/// One request's one-time key pair for the page's sealed answer. Its private half stays here: make one per request, give
+/// [publicText] to [kmCreationAddress], open the answer with [kmReadCreationAnswer], then [wipe] it.
+class KmConnectorKey {
+  KmConnectorKey() : _pair = newP256KeyPair();
+
+  /// A key from a given pair, for tests that know what the page would have sealed to.
+  KmConnectorKey.fromPair(P256KeyPair pair) : _pair = pair;
+
+  final P256KeyPair _pair;
+
+  /// The public key as the page takes it in `rk`: base64url of the 65-byte uncompressed point.
+  String get publicText => b64urlEncode(_pair.point);
+
+  /// The answer the page sealed to this key (`epk`, and `result` as nonce then ciphertext and tag, both base64url) for [state], or a
+  /// [KmWebauthnError] when it does not open: not sealed to this key, for another request, or changed on the way.
+  Future<Uint8List> open(String epk, String result, String state) async {
+    Uint8List? shared;
+    Uint8List? key;
+    try {
+      final point = b64urlDecode(epk);
+      final sealed = b64urlDecode(result);
+      // A nonce, and at least the tag after it
+      if (point.length != 65 || point[0] != 4 || sealed.length < 12 + 16) {
+        throw const KmWebauthnError(KmWebauthnIssue.failed, 'a malformed sealed answer');
+      }
+      shared = p256SharedSecret(_pair.d, point);
+      key = hkdfSha256(
+        shared,
+        salt: concatBytes([point, _pair.point]),
+        info: utf8.encode(kmConnectorSealInfo),
+      );
+      return await aesGcmDecrypt(key, sealed.sublist(0, 12), sealed.sublist(12), aad: utf8.encode(state));
+    } on KmWebauthnError {
+      rethrow;
+    } catch (_) {
+      throw const KmWebauthnError(KmWebauthnIssue.failed, 'the answer did not open');
+    } finally {
+      if (shared != null) wipe(shared);
+      if (key != null) wipe(key);
+    }
+  }
+
+  /// Forgets the private half.
+  void wipeKey() => wipe(_pair.d);
+}
 
 /// A credential the connector page made: `PublicKeyCredential.toJSON()` of it, and the PRF output when asked for and given.
 typedef KmNewCredential = ({Map<String, Object?> credential, Uint8List? prfOutput});
@@ -42,9 +100,12 @@ enum KmWebauthnIssue {
   /// The page refused the request (options for another relying party, a mode it does not know).
   invalid,
 
-  /// The page answered with an assertion or nothing that is a new credential: a server whose connector page can't make credentials
-  /// yet.
+  /// The page answered with an assertion or nothing that is a new credential, or in the clear: a server whose connector page can't
+  /// make credentials, or seal its answer, yet.
   connectorOld,
+
+  /// The authenticator already holds a credential for this account (the page's `exists`: the creation options excluded it).
+  exists,
 
   /// The callback was not this request's own, or was not an answer.
   failed,
@@ -70,8 +131,16 @@ String _text(List<int> bytes) => b64urlEncode(bytes);
 
 /// The connector page's address for making a credential from [options] (the server's `PublicKeyCredentialCreationOptions`, binary
 /// values base64url, with or without a `publicKey` wrapper). The request is in the fragment, which no server sees. [prf] false asks for
-/// a security key (`prf=0`), true for a passkey that may open the vault. The page answers [redirect], the app's `kemlock://sso`.
-Uri kmCreationAddress(Uri server, Map<String, Object?> options, String state, {required bool prf, String redirect = kmConnectorCallback}) {
+/// a security key (`prf=0`), true for a passkey that may open the vault. The page answers [redirect], the app's `kemlock://sso`, sealed
+/// to [key]'s public half (`rk`), without which the page does nothing for that address.
+Uri kmCreationAddress(
+  Uri server,
+  Map<String, Object?> options,
+  String state, {
+  required bool prf,
+  required KmConnectorKey key,
+  String redirect = kmConnectorCallback,
+}) {
   if (server.scheme != 'https' || server.host.isEmpty) throw const KmError(KmProblem.insecure);
   final inner = options['publicKey'] is Map<String, Object?> ? options['publicKey']! as Map<String, Object?> : options;
   final fragment = Uri(
@@ -79,6 +148,7 @@ Uri kmCreationAddress(Uri server, Map<String, Object?> options, String state, {r
       'options': _text(utf8.encode(jsonEncode({...inner, 'timeout': 120000}))),
       'state': state,
       'redirect': redirect,
+      'rk': key.publicText,
       'mode': 'create',
       if (!prf) 'prf': '0',
     },
@@ -86,16 +156,22 @@ Uri kmCreationAddress(Uri server, Map<String, Object?> options, String state, {r
   return Uri.parse('${server.origin}$kmConnectorPath#$fragment');
 }
 
-/// What the callback [redirect] carries for the request that made [state]: the credential and PRF output, null when the person
-/// cancelled on the page. A redirect that is not for [state] (in the query and in the answer), or is not an answer, throws.
-KmNewCredential? kmReadCreationAnswer(Uri redirect, String state) {
+/// What the callback [redirect] carries for the request that made [state] and [key]: the credential and PRF output, null when the
+/// person cancelled on the page. The answer is opened with [key] (it is sealed, see above). A redirect that is not for [state] (in the
+/// query and in the answer), is not sealed to [key] (a page too old to seal throws [KmWebauthnIssue.connectorOld]), or is not an answer,
+/// throws.
+Future<KmNewCredential?> kmReadCreationAnswer(Uri redirect, String state, KmConnectorKey key) async {
   bool same(String? got) => constantTimeEquals(Uint8List.fromList(utf8.encode(got ?? '')), Uint8List.fromList(utf8.encode(state)));
   if (!same(redirect.queryParameters['state'])) throw const KmWebauthnError(KmWebauthnIssue.failed, 'the callback is for another request');
   final result = redirect.queryParameters['result'];
   if (result == null || result.isEmpty) throw const KmWebauthnError(KmWebauthnIssue.failed, 'no answer');
+  final epk = redirect.queryParameters['epk'];
+  // A page that does not seal ignored `rk` and answered in the clear: nothing in that is trusted or read
+  if (epk == null || epk.isEmpty) throw const KmWebauthnError(KmWebauthnIssue.connectorOld, 'an answer that is not sealed');
+  final plain = await key.open(epk, result, state);
   final Object? body;
   try {
-    body = jsonDecode(utf8.decode(b64urlDecode(result)));
+    body = jsonDecode(utf8.decode(plain));
   } on FormatException {
     throw const KmWebauthnError(KmWebauthnIssue.failed, 'an unreadable answer');
   }
@@ -108,6 +184,7 @@ KmNewCredential? kmReadCreationAnswer(Uri redirect, String state) {
       'cancelled' => null,
       'invalid' => throw const KmWebauthnError(KmWebauthnIssue.invalid),
       'unavailable' => throw const KmWebauthnError(KmWebauthnIssue.unavailable),
+      'exists' => throw const KmWebauthnError(KmWebauthnIssue.exists),
       _ => throw KmWebauthnError(KmWebauthnIssue.failed, error),
     };
   }

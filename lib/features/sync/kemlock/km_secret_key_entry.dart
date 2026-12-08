@@ -23,6 +23,9 @@ enum KmSecretKeyEntryProblem {
 
   /// The key is of another version than the account's.
   version,
+
+  /// A scanned sheet names another server or another account than the one this phone is signed in to.
+  mismatch,
 }
 
 /// Typed or scanned text that is not a usable Secret Key.
@@ -45,6 +48,22 @@ class KmSecretKeyEntry {
   /// The server and the email a scanned Emergency Sheet named, or null for typed text.
   final String? serverUrl;
   final String? email;
+
+  /// Whether a scanned sheet is for this [server] and [email]: a sheet that names another one is another account's key, which would
+  /// be kept for this one and fail every password change after. Typed text names nothing and fits.
+  bool namesAccount(Uri server, String email) {
+    final mail = this.email;
+    if (mail != null && mail.trim().toLowerCase() != email.trim().toLowerCase()) return false;
+    final url = serverUrl;
+    if (url != null) {
+      final named = Uri.tryParse(url.trim());
+      if (named == null || named.scheme.toLowerCase() != server.scheme.toLowerCase() || named.host.toLowerCase() != server.host.toLowerCase()) {
+        return false;
+      }
+      if (named.port != server.port) return false;
+    }
+    return true;
+  }
 
   /// The version of the key: 1 or 2.
   int get version => v1 != null ? 1 : 2;

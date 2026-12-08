@@ -332,6 +332,26 @@ void main() {
       );
     });
 
+    test('an identity key other than the one a store holds for the server (M1)', () async {
+      final other = Uint8List.fromList(identityKey)..[3] ^= 1;
+      Uri? asked;
+      final changes = KmAccountChanges(
+        connection: testConnection(server, seen),
+        opaque: FakeKmOpaque(),
+        opaque2: opaque2,
+        loadPinnedOpaque2ServerKey: (uri) async {
+          asked = uri;
+          return other;
+        },
+        argon2: argon2,
+      );
+
+      await refused(
+        () => changes.changePassword(profile: _profile(), account: testAccount(), current: 'old password 12', next: 'new password 34'),
+      );
+      expect(asked, kmTestServer);
+    });
+
     test('an identity key that does not vouch for the key it signed', () async {
       advertisedIdentity = Uint8List.fromList(identityKey)..[3] ^= 1;
       await refused(change);

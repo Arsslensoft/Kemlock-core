@@ -113,11 +113,21 @@ void main() {
     expect(seen.last.body, {'proof': '222'});
   });
 
-  test('the recovery code is asked with no proof while no step is on, and with one otherwise', () async {
+  test('the recovery code takes a proof of a step that is on, or the password proved again when none is (M3)', () async {
+    // The server wants one either way (`require_proof_for_recovery_code`); with nothing at all it is asked and refused there
     expect(await api.recoveryCode(), 'ABCD-EFGH');
     expect(seen.last.body, <String, Object?>{});
     await api.recoveryCode(proof: ' 333 ');
     expect(seen.last.body, {'proof': '333'});
+    await api.recoveryCode(passwordProof: {'loginState': 'LS', 'finalization': 'Zmlu'});
+    expect(seen.last.body, {
+      'proof': {
+        'password': {'loginState': 'LS', 'finalization': 'Zmlu'},
+      },
+    });
+    // A code of a step wins over a password proof, which is then not sent
+    await api.recoveryCode(proof: '444', passwordProof: {'loginState': 'LS', 'finalization': 'Zmlu'});
+    expect(seen.last.body, {'proof': '444'});
   });
 
   test('passkeys are listed, renamed and removed', () async {

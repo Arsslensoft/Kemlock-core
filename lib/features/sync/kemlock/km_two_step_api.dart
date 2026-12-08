@@ -96,6 +96,8 @@ class KmTwoStepApi {
 
   Future<Map<String, Object?>?> _call(String method, String route, {Object? body, bool absentIsNull = false}) => connection.call(
     (token) => connection.api.call(method, connection.server, route, token: token, body: body, absentIsNull: absentIsNull),
+    // A proof of the password is a one-time login state: a 401 for it is not a token to renew and ask again
+    replay: !kmCarriesLoginState(body),
   );
 
   Map<String, Object?> _object(Map<String, Object?>? json, String what) =>
@@ -186,11 +188,14 @@ class KmTwoStepApi {
 
   // ─── The recovery code ─────────────────────────────────────────────────
 
-  /// The account's recovery code, or null when it has none or spent it. [proof] is a fresh proof that is not the recovery
-  /// code itself (the server wants none while the account has no second step). The server makes the code first when the
-  /// account has none.
-  Future<String?> recoveryCode({String? proof}) async {
-    final json = _object(await _call('POST', '$_factor/recovery-code', body: _withProof(const {}, proof)), 'code');
+  /// The account's recovery code, or null when it has none or spent it. The server always wants a fresh proof that is not the
+  /// recovery code itself (`require_proof_for_recovery_code`), even while the account has no second step: [proof] is a code of a
+  /// step that is on; with none on, [passwordProof] is the master password proved again, as `proveCurrent` makes it
+  /// (`{loginState, finalization}`), sent as `{"password": ...}`. The server makes the code first when the account has none.
+  Future<String?> recoveryCode({String? proof, Map<String, Object?>? passwordProof}) async {
+    final text = proof?.trim();
+    final Object? fresh = text != null && text.isNotEmpty ? text : (passwordProof == null ? null : {'password': passwordProof});
+    final json = _object(await _call('POST', '$_factor/recovery-code', body: {'proof': ?fresh}), 'code');
     return asOptionalString(json['code']);
   }
 
