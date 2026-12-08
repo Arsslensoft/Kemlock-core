@@ -100,6 +100,7 @@ void main() {
           .createAlias(const ForwarderSettings(token: _token, baseUrl: 'https://sl.me.org/'), const AliasRequest());
 
       expect(fake.requests.single.url.toString(), 'https://sl.me.org/api/alias/random/new');
+      expect(fake.requests.single.url.hasQuery, isFalse);
     });
 
     test('maps the errors', () async {
