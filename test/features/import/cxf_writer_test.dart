@@ -928,9 +928,17 @@ void main() {
       expect(result.json, isNot(contains('history')));
     });
 
-    test('plans without decoding a key: one the vault holds badly is only found when it is written', () async {
-      final key = (await _sshKey()).copyWith(privateKey: '!!not base64!!');
-      final items = CxfExportItems(keys: [key]);
+    test('plans without decoding a key: one the vault holds badly is only found when it is written', () {
+      const key = VaultKey(
+        id: 'key-3',
+        name: 'Bad key',
+        kind: KeyKind.ssh,
+        algorithm: 'ed25519',
+        privateKey: '!!not base64!!',
+        origin: KeyOrigin.imported,
+        addedAt: _added,
+      );
+      const items = CxfExportItems(keys: [key]);
 
       final plan = cxfPlan(items);
 
