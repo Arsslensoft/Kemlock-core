@@ -8,6 +8,10 @@ import 'dart:typed_data';
 
 import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/prf_wrap.dart';
+import 'package:kemlock_core/crypto/aes_gcm.dart';
+import 'package:kemlock_core/crypto/bytes.dart';
+import 'package:kemlock_core/crypto/hkdf.dart';
+import 'package:kemlock_core/crypto/p256.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_webauthn_create.dart';
 import 'package:test/test.dart';
@@ -16,8 +20,29 @@ import 'km_account_kit.dart';
 
 const _state = 'c3RhdGUtZm9yLXRoaXMtcmVxdWVzdA';
 
-Uri _callback(Map<String, Object?> body, {String state = _state, String? query}) =>
-    Uri.parse('kemlock://sso?result=${b64urlEncode(utf8.encode(jsonEncode(body)))}&state=${query ?? state}');
+/// The app's one-time key of the tests, and what the page does with it (`docs/self-hosting.md` of the server): ECDH P-256 of a
+/// one-time key and `rk`, HKDF-SHA-256 (salt `epk || rk`, info `kemlock-webauthn-result-v1`), AES-256-GCM with the state as AAD.
+final _key = KmConnectorKey();
+
+Future<Uri> _sealed(Map<String, Object?> body, {String state = _state, String? query, KmConnectorKey? to, String? sealState}) async {
+  final recipient = b64urlDecode((to ?? _key).publicText);
+  final page = newP256KeyPair();
+  final key = hkdfSha256(
+    p256SharedSecret(page.d, recipient),
+    salt: concatBytes([page.point, recipient]),
+    info: utf8.encode('kemlock-webauthn-result-v1'),
+  );
+  final box = await aesGcmEncrypt(key, utf8.encode(jsonEncode(body)), aad: utf8.encode(sealState ?? state));
+  return Uri.parse(
+    'kemlock://sso?epk=${b64urlEncode(page.point)}&result=${b64urlEncode(concatBytes([box.nonce, box.ct]))}&state=${query ?? state}',
+  );
+}
+
+/// What a page that ignores `rk` answers: the plain form.
+Uri _plain(Map<String, Object?> body) => Uri.parse('kemlock://sso?result=${b64urlEncode(utf8.encode(jsonEncode(body)))}&state=$_state');
+
+Future<void> _refused(Future<Object?> read, KmWebauthnIssue issue) =>
+    expectLater(read, throwsA(isA<KmWebauthnError>().having((e) => e.issue, 'issue', issue)));
 
 Map<String, Object?> _credential() => {
   'id': 'cred-1',
@@ -57,6 +82,7 @@ void main() {
         },
         _state,
         prf: true,
+        key: _key,
       );
 
       expect(address.origin, 'https://km.example');
@@ -66,6 +92,8 @@ void main() {
       expect(params['state'], _state);
       expect(params['redirect'], 'kemlock://sso');
       expect(params['mode'], 'create');
+      expect(params['rk'], _key.publicText, reason: 'the page seals its answer to this one-time key');
+      expect(b64urlDecode(params['rk']!), hasLength(65));
       expect(params.containsKey('prf'), isFalse);
       final options = jsonDecode(utf8.decode(b64urlDecode(params['options']!))) as Map<String, Object?>;
       expect(options['challenge'], 'Y2g');
@@ -74,76 +102,105 @@ void main() {
     });
 
     test('a security key leaves PRF out', () {
-      final address = kmCreationAddress(kmTestServer, {'challenge': 'Y2g'}, _state, prf: false);
+      final address = kmCreationAddress(kmTestServer, {'challenge': 'Y2g'}, _state, prf: false, key: _key);
 
       expect(Uri.splitQueryString(address.fragment)['prf'], '0');
     });
 
     test('only an https server is asked', () {
       expect(
-        () => kmCreationAddress(Uri.parse('http://km.example'), {'challenge': 'Y2g'}, _state, prf: true),
+        () => kmCreationAddress(Uri.parse('http://km.example'), {'challenge': 'Y2g'}, _state, prf: true, key: _key),
         throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.insecure)),
       );
     });
   });
 
   group('the answer', () {
-    test('is read from the callback query for this request, with the PRF output', () {
+    test('is opened with the app\'s key and read for this request, with the PRF output', () async {
       final prf = Uint8List.fromList(List.filled(32, 9));
-      final made = kmReadCreationAnswer(_callback({'state': _state, 'credential': _credential(), 'prf': b64urlEncode(prf)}), _state)!;
+      final made = (await kmReadCreationAnswer(
+        await _sealed({'state': _state, 'credential': _credential(), 'prf': b64urlEncode(prf)}),
+        _state,
+        _key,
+      ))!;
 
       expect(made.credential['id'], 'cred-1');
       expect(made.prfOutput, prf);
     });
 
-    test('a cancel on the page is null', () {
-      expect(kmReadCreationAnswer(_callback({'state': _state, 'error': 'cancelled'}), _state), isNull);
+    test('a cancel on the page is null', () async {
+      expect(await kmReadCreationAnswer(await _sealed({'state': _state, 'error': 'cancelled'}), _state, _key), isNull);
     });
 
-    test('the page\'s other failures are told apart', () {
-      KmWebauthnIssue issue(String error) {
+    test('the page\'s other failures are told apart', () async {
+      Future<KmWebauthnIssue> issue(String error) async {
         try {
-          kmReadCreationAnswer(_callback({'state': _state, 'error': error}), _state);
+          await kmReadCreationAnswer(await _sealed({'state': _state, 'error': error}), _state, _key);
         } on KmWebauthnError catch (e) {
           return e.issue;
         }
         throw StateError('no error');
       }
 
-      expect(issue('invalid'), KmWebauthnIssue.invalid);
-      expect(issue('unavailable'), KmWebauthnIssue.unavailable);
-      expect(issue('something else'), KmWebauthnIssue.failed);
+      expect(await issue('invalid'), KmWebauthnIssue.invalid);
+      expect(await issue('unavailable'), KmWebauthnIssue.unavailable);
+      expect(await issue('something else'), KmWebauthnIssue.failed);
     });
 
-    test('a callback for another request is refused, in the query and in the answer', () {
-      expect(
-        () => kmReadCreationAnswer(_callback({'state': _state, 'credential': _credential()}, query: 'another-state'), _state),
-        throwsA(isA<KmWebauthnError>().having((e) => e.issue, 'issue', KmWebauthnIssue.failed)),
+    test('a callback for another request is refused, in the query and in the answer', () async {
+      await _refused(
+        kmReadCreationAnswer(await _sealed({'state': _state, 'credential': _credential()}, query: 'another-state'), _state, _key),
+        KmWebauthnIssue.failed,
       );
-      expect(
-        () => kmReadCreationAnswer(_callback({'state': 'another-state', 'credential': _credential()}), _state),
-        throwsA(isA<KmWebauthnError>().having((e) => e.issue, 'issue', KmWebauthnIssue.failed)),
+      await _refused(
+        kmReadCreationAnswer(await _sealed({'state': 'another-state', 'credential': _credential()}), _state, _key),
+        KmWebauthnIssue.failed,
       );
     });
 
-    test('an assertion, which a page of before answers, is a connector that is too old', () {
+    test('an answer sealed to another key, or for another state, or changed on the way, does not open (M6)', () async {
+      final body = {'state': _state, 'credential': _credential(), 'prf': b64urlEncode(List.filled(32, 9))};
+
+      await _refused(kmReadCreationAnswer(await _sealed(body, to: KmConnectorKey()), _state, _key), KmWebauthnIssue.failed);
+      // The additional data is the state: a blob sealed for another request does not open under this one
+      await _refused(kmReadCreationAnswer(await _sealed(body, sealState: 'another-state'), _state, _key), KmWebauthnIssue.failed);
+      final sealed = await _sealed(body);
+      final raw = b64urlDecode(sealed.queryParameters['result']!);
+      raw[raw.length - 1] ^= 1;
+      final flipped = sealed.replace(queryParameters: {...sealed.queryParameters, 'result': b64urlEncode(raw)});
+      await _refused(kmReadCreationAnswer(flipped, _state, _key), KmWebauthnIssue.failed);
+      // An epk that is not a point of the curve
+      final off = sealed.replace(queryParameters: {...sealed.queryParameters, 'epk': b64urlEncode([4, ...List.filled(64, 1)])});
+      await _refused(kmReadCreationAnswer(off, _state, _key), KmWebauthnIssue.failed);
+      // Nor does a truncated one
+      final short = sealed.replace(queryParameters: {...sealed.queryParameters, 'result': b64urlEncode(raw.sublist(0, 20))});
+      await _refused(kmReadCreationAnswer(short, _state, _key), KmWebauthnIssue.failed);
+    });
+
+    test('an answer in the clear, which a page that does not seal sends, is read as nothing but a connector that is too old (M6)', () async {
+      await _refused(kmReadCreationAnswer(_plain({'state': _state, 'credential': _credential()}), _state, _key), KmWebauthnIssue.connectorOld);
+    });
+
+    test('an assertion, which a page of before answers, is a connector that is too old', () async {
       final assertion = {
         'id': 'cred-1',
         'rawId': 'AAAA',
         'response': {'authenticatorData': 'AA', 'clientDataJSON': 'AA', 'signature': 'AA'},
       };
 
-      expect(
-        () => kmReadCreationAnswer(_callback({'state': _state, 'credential': assertion}), _state),
-        throwsA(isA<KmWebauthnError>().having((e) => e.issue, 'issue', KmWebauthnIssue.connectorOld)),
-      );
+      await _refused(kmReadCreationAnswer(await _sealed({'state': _state, 'credential': assertion}), _state, _key), KmWebauthnIssue.connectorOld);
     });
 
-    test('no result at all is not an answer', () {
-      expect(
-        () => kmReadCreationAnswer(Uri.parse('kemlock://sso?state=$_state'), _state),
-        throwsA(isA<KmWebauthnError>().having((e) => e.issue, 'issue', KmWebauthnIssue.failed)),
-      );
+    test('no result at all is not an answer', () async {
+      await _refused(kmReadCreationAnswer(Uri.parse('kemlock://sso?state=$_state'), _state, _key), KmWebauthnIssue.failed);
+    });
+
+    test('a wiped key opens nothing', () async {
+      final mine = KmConnectorKey();
+      final sealed = await _sealed({'state': _state, 'credential': _credential()}, to: mine);
+      mine.wipeKey();
+
+      await _refused(kmReadCreationAnswer(sealed, _state, mine), KmWebauthnIssue.failed);
     });
   });
 
