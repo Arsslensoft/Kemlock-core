@@ -6,7 +6,6 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:http/http.dart' as http;
 import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/prf_wrap.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
@@ -24,7 +23,11 @@ Map<String, Object?> _credential() => {
   'id': 'cred-1',
   'rawId': b64urlEncode(List.generate(16, (i) => i)),
   'type': 'public-key',
-  'response': {'attestationObject': 'YXR0', 'clientDataJSON': 'Y2xp', 'transports': ['usb']},
+  'response': {
+    'attestationObject': 'YXR0',
+    'clientDataJSON': 'Y2xp',
+    'transports': ['usb'],
+  },
   'clientExtensionResults': <String, Object?>{},
 };
 
@@ -44,7 +47,17 @@ class _Creator implements KmPasskeyCreator {
 void main() {
   group('the page address', () {
     test('carries the request in the fragment: options, state, the app callback and mode=create', () {
-      final address = kmCreationAddress(kmTestServer, {'publicKey': {'challenge': 'Y2g', 'rp': {'name': 'Kemlock'}}}, _state, prf: true);
+      final address = kmCreationAddress(
+        kmTestServer,
+        {
+          'publicKey': {
+            'challenge': 'Y2g',
+            'rp': {'name': 'Kemlock'},
+          },
+        },
+        _state,
+        prf: true,
+      );
 
       expect(address.origin, 'https://km.example');
       expect(address.path, '/kem/v1/webauthn');
@@ -139,12 +152,28 @@ void main() {
       final seen = <Seen>[];
       final connection = testConnection((request, body) async {
         final route = request.url.path.replaceFirst('/kem/v1', '');
-        if (route == '/account/two-factor/webauthn') return jsonResponse({'options': {'challenge': 'Y2g', 'rp': {'name': 'Kemlock'}}});
-        return jsonResponse({'enabled': true, 'keys': [{'id': 1, 'name': 'YubiKey'}]});
+        if (route == '/account/two-factor/webauthn') {
+          return jsonResponse({
+            'options': {
+              'challenge': 'Y2g',
+              'rp': {'name': 'Kemlock'},
+            },
+          });
+        }
+        return jsonResponse({
+          'enabled': true,
+          'keys': [
+            {'id': 1, 'name': 'YubiKey'},
+          ],
+        });
       }, seen);
       final creator = _Creator((credential: _credential(), prfOutput: Uint8List.fromList(List.filled(32, 1))));
 
-      final keys = await KmWebauthnEnrol(connection: connection, account: testAccount(), creator: creator).addSecurityKey(' YubiKey ', proof: ' 123456 ');
+      final keys = await KmWebauthnEnrol(
+        connection: connection,
+        account: testAccount(),
+        creator: creator,
+      ).addSecurityKey(' YubiKey ', proof: ' 123456 ');
 
       expect(creator.asked.single.prf, isFalse);
       expect(keys!.single.name, 'YubiKey');
@@ -158,7 +187,12 @@ void main() {
 
     test('a dismissed prompt stores nothing', () async {
       final seen = <Seen>[];
-      final connection = testConnection((request, body) async => jsonResponse({'options': {'challenge': 'Y2g'}}), seen);
+      final connection = testConnection(
+        (request, body) async => jsonResponse({
+          'options': {'challenge': 'Y2g'},
+        }),
+        seen,
+      );
 
       final keys = await KmWebauthnEnrol(connection: connection, account: testAccount(), creator: _Creator(null)).addSecurityKey('Key');
 
@@ -175,7 +209,14 @@ void main() {
       final rawId = List.generate(16, (i) => i);
       final connection = testConnection((request, body) async {
         final route = request.url.path.replaceFirst('/kem/v1', '');
-        if (route == '/account/passkeys/options') return jsonResponse({'options': {'challenge': 'Y2g', 'user': {'id': 'dQ'}}});
+        if (route == '/account/passkeys/options') {
+          return jsonResponse({
+            'options': {
+              'challenge': 'Y2g',
+              'user': {'id': 'dQ'},
+            },
+          });
+        }
         return jsonResponse({'id': 'pk-1', 'name': 'Pixel', 'prf': true, 'createdAt': '2026-12-01T08:00:00Z'});
       }, seen);
       final creator = _Creator((credential: _credential(), prfOutput: prf));
@@ -204,11 +245,19 @@ void main() {
       final seen = <Seen>[];
       final connection = testConnection((request, body) async {
         final route = request.url.path.replaceFirst('/kem/v1', '');
-        if (route == '/account/passkeys/options') return jsonResponse({'options': {'challenge': 'Y2g'}});
+        if (route == '/account/passkeys/options') {
+          return jsonResponse({
+            'options': {'challenge': 'Y2g'},
+          });
+        }
         return jsonResponse({'id': 'pk-2', 'name': 'Phone', 'prf': false});
       }, seen);
 
-      final row = await KmWebauthnEnrol(connection: connection, account: testAccount(), creator: _Creator((credential: _credential(), prfOutput: null))).addPasskey('Phone');
+      final row = await KmWebauthnEnrol(
+        connection: connection,
+        account: testAccount(),
+        creator: _Creator((credential: _credential(), prfOutput: null)),
+      ).addPasskey('Phone');
 
       expect(row!.prf, isFalse);
       expect((seen.last.body! as Map<String, Object?>).containsKey('prf'), isFalse);

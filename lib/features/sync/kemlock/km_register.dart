@@ -65,7 +65,12 @@ Future<bool> kmSignupsOpen(KmApi api, Uri server) async {
 Future<Map<String, Object?>> newKmAccountKeys(String accountId, Uint8List root, int keyVersion) async {
   final kx1 = await Kx1.generate();
   final sig1 = await Sig1.generate();
-  final bundle = KeyBundle(accountId: uuidBytes(accountId), keyVersion: keyVersion, kx1PublicKey: kx1.publicKey, sig1PublicKey: sig1.publicKey);
+  final bundle = KeyBundle(
+    accountId: uuidBytes(accountId),
+    keyVersion: keyVersion,
+    kx1PublicKey: kx1.publicKey,
+    sig1PublicKey: sig1.publicKey,
+  );
   final keys = AccountKeys.fromRoot(root);
   try {
     return {

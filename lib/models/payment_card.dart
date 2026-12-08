@@ -2,7 +2,6 @@ import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
 import 'trash.dart';
-import 'vault_entry.dart';
 
 /// The digits of a card number typed or pasted: spaces, dashes and every
 /// other character leave, so "4111-1111 1111-1111" is 4111111111111111.

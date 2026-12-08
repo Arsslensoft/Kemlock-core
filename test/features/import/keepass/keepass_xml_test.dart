@@ -23,10 +23,10 @@ void main() {
     expect(import.logins.map((login) => login.name), ['Example', 'Mail']);
     final example = import.logins.first;
     expect(example.password, 's3cret-new');
-    expect([for (final field in example.fields) (field.name, field.value, field.kind)], [
-      ('Recovery', 'abc123', CustomFieldKind.hidden),
-      ('Pin', '1234', CustomFieldKind.text),
-    ]);
+    expect(
+      [for (final field in example.fields) (field.name, field.value, field.kind)],
+      [('Recovery', 'abc123', CustomFieldKind.hidden), ('Pin', '1234', CustomFieldKind.text)],
+    );
     expect(example.previousPasswords!.map((previous) => previous.password), ['s3cret-mid', 's3cret-old']);
     expect(import.accounts, hasLength(2));
     expect(import.notes.single.title, 'Just a note');
@@ -52,7 +52,10 @@ void main() {
     // 2024-03-04T05:06:07Z is 63846000367 s after 0001-01-01
     final seconds = (modified ~/ 1000) + 62135596800;
     final packed = base64.encode(Uint8List(8)..buffer.asByteData().setInt64(0, seconds, Endian.little));
-    final xml = _plain().replaceFirst('<LastModificationTime>2024-03-04T05:06:07Z</LastModificationTime>', '<LastModificationTime>$packed</LastModificationTime>');
+    final xml = _plain().replaceFirst(
+      '<LastModificationTime>2024-03-04T05:06:07Z</LastModificationTime>',
+      '<LastModificationTime>$packed</LastModificationTime>',
+    );
     final example = parseKeePassXml(xml).root.entries.first;
     expect(example.modified, modified);
     expect(example.created, created);

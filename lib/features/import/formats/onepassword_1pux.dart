@@ -55,7 +55,9 @@ _Field _field(Map<String, Object?> raw) {
     text = digits != null && digits.length == 6 ? '${digits.substring(0, 4)}-${digits.substring(4)}' : digits;
   } else if (kind == 'address') {
     final address = _map(inner);
-    text = [for (final key in ['street', 'zip', 'city', 'state', 'country']) textOf(address[key])].nonNulls.join(', ');
+    text = [
+      for (final key in ['street', 'zip', 'city', 'state', 'country']) textOf(address[key]),
+    ].nonNulls.join(', ');
     if (text.isEmpty) text = null;
   } else if (inner is Map<String, Object?> || inner is List<Object?>) {
     text = null;
@@ -65,8 +67,7 @@ _Field _field(Map<String, Object?> raw) {
   return _Field(textOf(raw['id']) ?? '', textOf(raw['title']) ?? textOf(raw['name']) ?? '', kind, inner, text);
 }
 
-CustomField? _custom(_Field field) =>
-    customField(field.title.isEmpty ? field.id : field.title, field.text, hidden: field.secret);
+CustomField? _custom(_Field field) => customField(field.title.isEmpty ? field.id : field.title, field.text, hidden: field.secret);
 
 /// What a 1PUX export holds. Throws an [ImportError] ([ImportErrorCode.unsupported]) for JSON that isn't one.
 Future<ForeignImport> read1Pux(Map<String, Object?> json, {required String Function() newId, required int now}) async {
@@ -126,7 +127,8 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
           if (!identical(field, totp)) ?_custom(field),
       ];
       final history = [
-        for (final past in _list(details['passwordHistory'])) ?previousPassword(_map(past)['value'], epochMillis(_map(past)['time'], seconds: true)),
+        for (final past in _list(details['passwordHistory']))
+          ?previousPassword(_map(past)['value'], epochMillis(_map(past)['time'], seconds: true)),
       ];
       sink.addLogin(
         name: title,
@@ -164,7 +166,20 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
         updatedAt: updatedAt,
       );
     case '004':
-      final used = {'firstname', 'initial', 'lastname', 'birthdate', 'company', 'email', 'username', 'address', 'defphone', 'cellphone', 'homephone', 'busphone'};
+      final used = {
+        'firstname',
+        'initial',
+        'lastname',
+        'birthdate',
+        'company',
+        'email',
+        'username',
+        'address',
+        'defphone',
+        'cellphone',
+        'homephone',
+        'busphone',
+      };
       sink.addIdentity(
         name: title,
         givenName: text('firstname'),
@@ -243,12 +258,22 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
         updatedAt: updatedAt,
       );
     case '114':
-      final key = fields.where((field) => field.value is Map<String, Object?> && (field.value! as Map<String, Object?>).containsKey('privateKey')).firstOrNull;
+      final key = fields
+          .where((field) => field.value is Map<String, Object?> && (field.value! as Map<String, Object?>).containsKey('privateKey'))
+          .firstOrNull;
       final privateKey = key == null ? null : textOf((key.value! as Map<String, Object?>)['privateKey']);
       if (privateKey == null) {
         sink.skip(title, SkipReason.sshKey);
       } else {
-        await sink.addSshKey(name: title, privateKey: privateKey, note: note, tags: tags, pinned: pinned, addedAt: addedAt, updatedAt: updatedAt);
+        await sink.addSshKey(
+          name: title,
+          privateKey: privateKey,
+          note: note,
+          tags: tags,
+          pinned: pinned,
+          addedAt: addedAt,
+          updatedAt: updatedAt,
+        );
       }
     default:
       // Secure notes, and every category that has no item of its own: its fields go with the note
@@ -269,5 +294,11 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
 IdentityAddress? _address(_Field? field) {
   if (field == null || field.kind != 'address') return null;
   final address = _map(field.value);
-  return addressOf([textOf(address['street'])], city: textOf(address['city']), region: textOf(address['state']), postalCode: textOf(address['zip']), country: textOf(address['country']));
+  return addressOf(
+    [textOf(address['street'])],
+    city: textOf(address['city']),
+    region: textOf(address['state']),
+    postalCode: textOf(address['zip']),
+    country: textOf(address['country']),
+  );
 }

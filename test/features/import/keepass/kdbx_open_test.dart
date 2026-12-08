@@ -52,15 +52,15 @@ void _expectSample(KeePassImport import, {bool attachment = true}) {
   expect(example.source, keePassSource);
   expect(example.addedAt, created);
   expect(example.updatedAt, modified);
-  expect([for (final field in example.fields) (field.name, field.value, field.kind)], [
-    ('Recovery', 'abc123', CustomFieldKind.hidden),
-    ('Pin', '1234', CustomFieldKind.text),
-  ]);
+  expect(
+    [for (final field in example.fields) (field.name, field.value, field.kind)],
+    [('Recovery', 'abc123', CustomFieldKind.hidden), ('Pin', '1234', CustomFieldKind.text)],
+  );
   expect(example.passwordChangedAt, modified);
-  expect([for (final previous in example.previousPasswords!) (previous.password, previous.until)], [
-    ('s3cret-mid', modified),
-    ('s3cret-old', middle),
-  ]);
+  expect(
+    [for (final previous in example.previousPasswords!) (previous.password, previous.until)],
+    [('s3cret-mid', modified), ('s3cret-old', middle)],
+  );
   final code = import.accounts.singleWhere((account) => account.id == example.accountId);
   expect(code.secret, 'JBSWY3DPEHPK3PXP');
   expect((code.issuer, code.label), ('Example', 'alice'));
@@ -91,12 +91,7 @@ void main() {
 
   group('KDBX 3.1', () {
     test('opens AES-KDF with AES-256-CBC, gzip and a Salsa20 inner stream', () async {
-      final file = await writeKdbx(
-        sampleXml(),
-        composite,
-        options: const KdbxOptions(version: 3, innerStream: 2),
-        binaries: [_attachment],
-      );
+      final file = await writeKdbx(sampleXml(), composite, options: const KdbxOptions(version: 3, innerStream: 2), binaries: [_attachment]);
       _expectSample(await _read(file, password: 'correct horse'));
     });
 
@@ -148,7 +143,12 @@ void main() {
     });
 
     test('opens Argon2d', () async {
-      final file = await writeKdbx(sampleXml(), composite, options: const KdbxOptions(kdf: TestKdf.argon2d), binaries: [_attachment]);
+      final file = await writeKdbx(
+        sampleXml(),
+        composite,
+        options: const KdbxOptions(kdf: TestKdf.argon2d),
+        binaries: [_attachment],
+      );
       _expectSample(await _read(file, password: 'correct horse'));
     });
 
@@ -184,10 +184,16 @@ void main() {
 
   group('key files', () {
     final keyData = Uint8List.fromList(List.generate(32, (i) => 255 - i));
-    final keyFile = Uint8List.fromList(utf8.encode('<KeyFile><Meta><Version>1.00</Version></Meta><Key><Data>${base64.encode(keyData)}</Data></Key></KeyFile>'));
+    final keyFile = Uint8List.fromList(
+      utf8.encode('<KeyFile><Meta><Version>1.00</Version></Meta><Key><Data>${base64.encode(keyData)}</Data></Key></KeyFile>'),
+    );
 
     test('opens a database with a password and a key file', () async {
-      final file = await writeKdbx(sampleXml(), testComposite(password: 'pw', keyData: keyData), binaries: [_attachment]);
+      final file = await writeKdbx(
+        sampleXml(),
+        testComposite(password: 'pw', keyData: keyData),
+        binaries: [_attachment],
+      );
       _expectSample(await _read(file, password: 'pw', keyFile: keyFile));
       await expectLater(_read(file, password: 'pw'), _problem(KdbxProblem.wrongCredentials));
       await expectLater(_read(file, keyFile: keyFile), _problem(KdbxProblem.wrongCredentials));
@@ -207,7 +213,10 @@ void main() {
 
   group('what it refuses', () {
     test('a file that is not a KeePass database', () async {
-      await expectLater(_read(Uint8List.fromList(utf8.encode('hello world, not KeePass')), password: 'x'), _problem(KdbxProblem.unsupported));
+      await expectLater(
+        _read(Uint8List.fromList(utf8.encode('hello world, not KeePass')), password: 'x'),
+        _problem(KdbxProblem.unsupported),
+      );
       await expectLater(_read(Uint8List(0), password: 'x'), _problem(KdbxProblem.unsupported));
     });
 
@@ -246,10 +255,16 @@ void main() {
 
     test('AES-KDF rounds over the limit, in both versions', () async {
       for (final version in [3, 4]) {
-        final file = await writeKdbx(sampleXml(), composite, options: KdbxOptions(version: version, innerStream: 2, declaredRounds: 400000000));
+        final file = await writeKdbx(
+          sampleXml(),
+          composite,
+          options: KdbxOptions(version: version, innerStream: 2, declaredRounds: 400000000),
+        );
         await expectLater(
           _read(file, password: 'correct horse'),
-          throwsA(isA<KdbxException>().having((e) => e.problem, 'problem', KdbxProblem.tooHeavy).having((e) => e.detail, 'detail', 'rounds')),
+          throwsA(
+            isA<KdbxException>().having((e) => e.problem, 'problem', KdbxProblem.tooHeavy).having((e) => e.detail, 'detail', 'rounds'),
+          ),
         );
       }
     });

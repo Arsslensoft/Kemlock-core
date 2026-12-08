@@ -86,14 +86,8 @@ class KeePassImport {
   bool get holdsNothing => logins.isEmpty && notes.isEmpty && accounts.isEmpty && files.isEmpty && skips.isEmpty;
 
   /// The import as the preview of an import sheet.
-  ImportPreview toPreview() => ImportPreview(
-    accounts: accounts,
-    backupServices: const [],
-    logins: logins,
-    notes: notes,
-    files: files,
-    skips: skips,
-  );
+  ImportPreview toPreview() =>
+      ImportPreview(accounts: accounts, backupServices: const [], logins: logins, notes: notes, files: files, skips: skips);
 }
 
 /// Turns [database] into Kemlock's kinds. Each item gets an id from [newId] (a UUID by default) and, where KeePass has no time,
@@ -213,17 +207,7 @@ class _Mapper {
     _attachments(entry, name, itemId, tags, links, addedAt);
 
     if (!hasSecrets) {
-      notes.add(
-        SecureNote(
-          id: itemId,
-          title: name,
-          text: note,
-          tags: tags,
-          addedAt: addedAt,
-          updatedAt: entry.modified,
-          links: links,
-        ),
-      );
+      notes.add(SecureNote(id: itemId, title: name, text: note, tags: tags, addedAt: addedAt, updatedAt: entry.modified, links: links));
       return;
     }
 
@@ -393,11 +377,7 @@ _Otp _otpOf(KeePassEntry entry, String name, String username) {
     if (secret.isEmpty) continue;
     final account = finish(_fromTimeOtp(key, secret, entry));
     if (account != null) {
-      return (
-        account: account,
-        used: const {...timeOtp, 'TimeOtp-Length', 'TimeOtp-Period', 'TimeOtp-Algorithm'},
-        unreadable: false,
-      );
+      return (account: account, used: const {...timeOtp, 'TimeOtp-Length', 'TimeOtp-Period', 'TimeOtp-Algorithm'}, unreadable: false);
     }
     unreadable = true;
   }

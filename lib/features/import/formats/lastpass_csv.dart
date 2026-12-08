@@ -17,7 +17,12 @@ const _lastPassName = 'LastPass';
 
 /// Whether the header [table] is LastPass's: its `extra`, `grouping` and `url` columns beside a name and a password.
 bool looksLikeLastPassCsv(CsvTable table) =>
-    table.has(['url']) && table.has(['username']) && table.has(['password']) && table.has(['extra']) && table.has(['grouping']) && table.has(['name']);
+    table.has(['url']) &&
+    table.has(['username']) &&
+    table.has(['password']) &&
+    table.has(['extra']) &&
+    table.has(['grouping']) &&
+    table.has(['name']);
 
 const _months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 
@@ -79,7 +84,9 @@ ForeignImport readLastPassCsv(String text, {required String Function() newId, re
     final totp = row.take(const ['totp']);
     final extra = row.take(const ['extra'], exact: true);
     final title = row.take(const ['name']);
-    final tags = importTags([folderTag(row.take(const ['grouping']).replaceAll(r'\', '/'))]);
+    final tags = importTags([
+      folderTag(row.take(const ['grouping']).replaceAll(r'\', '/')),
+    ]);
     final pinned = row.flag(const ['fav']);
     if (address == 'http://sn') {
       _secureNote(sink, titleOf(title), extra, tags, pinned);
@@ -155,7 +162,17 @@ void _secureNote(ImportSink sink, String title, String extra, List<String>? tags
         tags: tags,
         pinned: pinned,
         fields: rest({
-          'Title', 'First Name', 'Middle Name', 'Last Name', 'Company', 'Email Address', 'Phone', 'Mobile Phone', 'Evening Phone', 'Username', 'Birthday', //
+          'Title',
+          'First Name',
+          'Middle Name',
+          'Last Name',
+          'Company',
+          'Email Address',
+          'Phone',
+          'Mobile Phone',
+          'Evening Phone',
+          'Username',
+          'Birthday', //
           'Address 1', 'Address 2', 'Address 3', 'City / Town', 'State', 'County', 'Zip / Postal Code', 'Country',
         }),
       );
@@ -173,12 +190,27 @@ void _secureNote(ImportSink sink, String title, String extra, List<String>? tags
         ),
         documents: [
           if (value('Number') case final number?)
-            sink.document(IdentityDocumentType.driversLicence, number, country: value('Country'), expiresOn: _date(value('Expiration Date'))),
+            sink.document(
+              IdentityDocumentType.driversLicence,
+              number,
+              country: value('Country'),
+              expiresOn: _date(value('Expiration Date')),
+            ),
         ],
         note: form.note,
         tags: tags,
         pinned: pinned,
-        fields: rest({'Name', 'Date of Birth', 'Address', 'City / Town', 'State', 'Zip / Postal Code', 'Country', 'Number', 'Expiration Date'}),
+        fields: rest({
+          'Name',
+          'Date of Birth',
+          'Address',
+          'City / Town',
+          'State',
+          'Zip / Postal Code',
+          'Country',
+          'Number',
+          'Expiration Date',
+        }),
       );
     case 'Passport':
       sink.addIdentity(

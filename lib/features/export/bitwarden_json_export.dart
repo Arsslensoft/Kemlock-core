@@ -70,7 +70,17 @@ Future<BitwardenJsonExport> exportBitwardenJson({
     return folders.putIfAbsent(name, makeId);
   }
 
-  Map<String, Object?> base(String id, int type, String name, List<String>? tags, bool pinned, String? note, List<CustomField> fields, int added, int? changed) => {
+  Map<String, Object?> base(
+    String id,
+    int type,
+    String name,
+    List<String>? tags,
+    bool pinned,
+    String? note,
+    List<CustomField> fields,
+    int added,
+    int? changed,
+  ) => {
     'id': id,
     'organizationId': null,
     'folderId': folderOf(tags),
@@ -109,7 +119,8 @@ Future<BitwardenJsonExport> exportBitwardenJson({
         'totp': totp,
       },
       'passwordHistory': [
-        for (final past in login.previousPasswords ?? const <PreviousPassword>[]) {'lastUsedDate': _iso(past.until), 'password': past.password},
+        for (final past in login.previousPasswords ?? const <PreviousPassword>[])
+          {'lastUsedDate': _iso(past.until), 'password': past.password},
       ],
     });
   }
@@ -130,7 +141,17 @@ Future<BitwardenJsonExport> exportBitwardenJson({
     String? number(IdentityDocumentType type) => identity.documents?.where((document) => document.kind == type).firstOrNull?.number;
     final lines = identity.address?.lines ?? const <String>[];
     items.add({
-      ...base(identity.id, 4, identity.name, identity.tags, identity.isPinned, identity.note, identity.fields, identity.addedAt, identity.updatedAt),
+      ...base(
+        identity.id,
+        4,
+        identity.name,
+        identity.tags,
+        identity.isPinned,
+        identity.note,
+        identity.fields,
+        identity.addedAt,
+        identity.updatedAt,
+      ),
       'identity': {
         'title': identity.title,
         'firstName': identity.givenName,

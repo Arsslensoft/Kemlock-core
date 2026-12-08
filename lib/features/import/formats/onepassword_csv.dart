@@ -8,7 +8,8 @@ import 'csv_table.dart';
 import 'foreign_items.dart';
 
 /// Whether the header [table] is 1Password's: a title, a password, tags and an archived flag, which no other manager writes.
-bool looksLikeOnePasswordCsv(CsvTable table) => table.has(['title']) && table.has(['password']) && table.has(['archived']) && table.has(['tags']);
+bool looksLikeOnePasswordCsv(CsvTable table) =>
+    table.has(['title']) && table.has(['password']) && table.has(['archived']) && table.has(['tags']);
 
 /// The logins of a 1Password CSV file. Throws an [ImportError] ([ImportErrorCode.unsupported]) for a file that isn't one.
 ForeignImport readOnePasswordCsv(String text, {required String Function() newId, required int now}) {

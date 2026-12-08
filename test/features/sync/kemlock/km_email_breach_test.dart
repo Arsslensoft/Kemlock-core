@@ -60,7 +60,14 @@ void main() {
               'dataClasses': ['Passwords'],
               'isVerified': true,
             },
-            {'name': 'New', 'title': 'New site', 'domain': 'new.example', 'breachDate': '2024-01-02', 'dataClasses': [], 'isVerified': false},
+            {
+              'name': 'New',
+              'title': 'New site',
+              'domain': 'new.example',
+              'breachDate': '2024-01-02',
+              'dataClasses': [],
+              'isVerified': false,
+            },
           ],
         });
       }, seen),

@@ -90,7 +90,15 @@ Future<ForeignImport> readBitwardenJson(Map<String, Object?> json, {required Str
         if (privateKey == null) {
           sink.skip(title, SkipReason.sshKey);
         } else {
-          await sink.addSshKey(name: title, privateKey: privateKey, note: note, tags: tags, pinned: pinned, addedAt: addedAt, updatedAt: updatedAt);
+          await sink.addSshKey(
+            name: title,
+            privateKey: privateKey,
+            note: note,
+            tags: tags,
+            pinned: pinned,
+            addedAt: addedAt,
+            updatedAt: updatedAt,
+          );
         }
       default:
         sink.skip(title, SkipReason.unknownType, detail: textOf(raw['type']));
@@ -114,7 +122,10 @@ void _login(
   final uris = [for (final uri in _list(login['uris'])) _map(uri)];
   final sites = websiteRules(
     [for (final uri in uris) textOf(uri['uri'])],
-    matches: [for (final uri in uris) uri['match'] is int && (uri['match']! as int) >= 0 && (uri['match']! as int) <= WebsiteMatch.never ? uri['match']! as int : null],
+    matches: [
+      for (final uri in uris)
+        uri['match'] is int && (uri['match']! as int) >= 0 && (uri['match']! as int) <= WebsiteMatch.never ? uri['match']! as int : null,
+    ],
   );
   var passkeys = 0;
   for (final credential in _list(login['fido2Credentials'])) {
@@ -126,19 +137,22 @@ void _login(
       continue;
     }
     passkeys++;
-    sink.passkeys.add(
-      passkey.copyWith(id: sink.newId(), addedAt: passkey.addedAt == 0 ? (addedAt ?? sink.now) : passkey.addedAt),
-    );
+    sink.passkeys.add(passkey.copyWith(id: sink.newId(), addedAt: passkey.addedAt == 0 ? (addedAt ?? sink.now) : passkey.addedAt));
   }
   final history = [
-    for (final past in _list(raw['passwordHistory']))
-      ?previousPassword(_map(past)['password'], epochMillis(_map(past)['lastUsedDate'])),
+    for (final past in _list(raw['passwordHistory'])) ?previousPassword(_map(past)['password'], epochMillis(_map(past)['lastUsedDate'])),
   ];
   final username = textOf(login['username']);
   final password = login['password'] is String ? login['password']! as String : null;
   final totp = textOf(login['totp']);
   // A login that is only a passkey is the passkey: no empty login beside it
-  if (passkeys > 0 && username == null && (password == null || password.isEmpty) && sites.isEmpty && totp == null && note == null && fields.isEmpty) {
+  if (passkeys > 0 &&
+      username == null &&
+      (password == null || password.isEmpty) &&
+      sites.isEmpty &&
+      totp == null &&
+      note == null &&
+      fields.isEmpty) {
     return;
   }
   sink.addLogin(

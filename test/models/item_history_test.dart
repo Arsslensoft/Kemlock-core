@@ -214,8 +214,12 @@ void main() {
     });
 
     test('names a custom field by its name, and a hidden one is secret', () {
-      final withField = _mail.copyWith(fields: const [CustomField(name: 'PIN', value: '1234', kind: CustomFieldKind.hidden)]);
-      final other = withField.copyWith(fields: const [CustomField(name: 'PIN', value: '9999', kind: CustomFieldKind.hidden)]);
+      final withField = _mail.copyWith(
+        fields: const [CustomField(name: 'PIN', value: '1234', kind: CustomFieldKind.hidden)],
+      );
+      final other = withField.copyWith(
+        fields: const [CustomField(name: 'PIN', value: '9999', kind: CustomFieldKind.hidden)],
+      );
       final next = _edit(withField, other, _t0 + _min);
 
       final change = changesSince(next, versionsOf(next).single).single;
@@ -228,7 +232,11 @@ void main() {
 
     test('a card’s number and code are secret', () {
       const card = PaymentCard(id: 'c1', name: 'Visa', number: '4111', code: '123', addedAt: 1, updatedAt: _t0);
-      final next = stampChanged([card.copyWith(number: '4222', code: '999')], [card], now: _t0 + _min).single;
+      final next = stampChanged(
+        [card.copyWith(number: '4222', code: '999')],
+        [card],
+        now: _t0 + _min,
+      ).single;
 
       final changes = changesSince(next, versionsOf(next).single);
 
@@ -248,7 +256,11 @@ void main() {
       final login = Login.fromJson({
         ..._mail.toJson(),
         'history': [
-          {'at': _t0, 'data': {'name': 'Old'}, 'colour': 'amber'},
+          {
+            'at': _t0,
+            'data': {'name': 'Old'},
+            'colour': 'amber',
+          },
           'junk',
         ],
       });

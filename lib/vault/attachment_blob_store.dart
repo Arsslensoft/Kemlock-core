@@ -100,9 +100,7 @@ class BlobAttachmentStore implements AttachmentStore {
   Future<List<StoredAttachment>> list(String vaultId) async {
     // A blob store keeps no time of its own: the moment it is listed stands for it, as nothing here reads it
     final at = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-    return [
-      for (final MapEntry(:key, :value) in (await blobs.sizes(vaultId)).entries) (id: key, size: value, modified: at),
-    ];
+    return [for (final MapEntry(:key, :value) in (await blobs.sizes(vaultId)).entries) (id: key, size: value, modified: at)];
   }
 
   @override

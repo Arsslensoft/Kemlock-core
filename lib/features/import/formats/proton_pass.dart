@@ -32,7 +32,9 @@ bool looksLikeProtonPass(Map<String, Object?> json) {
 
 /// Whether [json] is the passphrase-encrypted form: `encrypted` and a PGP message in it, with no vaults.
 bool isProtonEncrypted(Map<String, Object?> json) =>
-    json['encrypted'] == true && json['vaults'] == null && json.values.any((value) => value is String && value.contains('BEGIN PGP MESSAGE'));
+    json['encrypted'] == true &&
+    json['vaults'] == null &&
+    json.values.any((value) => value is String && value.contains('BEGIN PGP MESSAGE'));
 
 CustomField? _extraField(Map<String, Object?> field) {
   final name = textOf(field['fieldName']);
@@ -53,7 +55,9 @@ List<CustomField> _restOf(Map<String, Object?> content, Set<String> used) => [
     if (!used.contains(key) && value is String) ?customField(key, value, hidden: looksSecretKey(key)),
 ];
 
-bool looksSecretKey(String key) => RegExp(r'password|secret|pin$|number$|code$|ssn', caseSensitive: false).hasMatch(key) && !RegExp('phone', caseSensitive: false).hasMatch(key);
+bool looksSecretKey(String key) =>
+    RegExp(r'password|secret|pin$|number$|code$|ssn', caseSensitive: false).hasMatch(key) &&
+    !RegExp('phone', caseSensitive: false).hasMatch(key);
 
 /// What an unencrypted Proton Pass export holds. Throws an [ImportError]: [ImportErrorCode.unsupported] for JSON that isn't one, and
 /// the encrypted form isn't read here (`isProtonEncrypted`).
@@ -160,7 +164,16 @@ void _item(ImportSink sink, Map<String, Object?> item, String? vaultTag) {
         pinned: pinned,
         fields: [
           ..._restOf(content, const {
-            'fullName', 'firstName', 'middleName', 'lastName', 'organization', 'email', 'phoneNumber', 'birthdate', 'streetAddress', 'city', //
+            'fullName',
+            'firstName',
+            'middleName',
+            'lastName',
+            'organization',
+            'email',
+            'phoneNumber',
+            'birthdate',
+            'streetAddress',
+            'city', //
             'stateOrProvince', 'zipOrPostalCode', 'countryOrRegion', 'socialSecurityNumber', 'passportNumber', 'licenseNumber',
           }),
           ...extra,
@@ -175,7 +188,15 @@ void _item(ImportSink sink, Map<String, Object?> item, String? vaultTag) {
         for (final section in _list(content['sections']))
           for (final field in _list(_map(section)['sectionFields'])) ..._extraFields([field]),
       ];
-      sink.addNote(title: title, text: note, tags: tags, pinned: pinned, fields: [...fields, ...extra], addedAt: addedAt, updatedAt: updatedAt);
+      sink.addNote(
+        title: title,
+        text: note,
+        tags: tags,
+        pinned: pinned,
+        fields: [...fields, ...extra],
+        addedAt: addedAt,
+        updatedAt: updatedAt,
+      );
     default:
       sink.skip(title, SkipReason.unknownType, detail: textOf(data['type']));
   }

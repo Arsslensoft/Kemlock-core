@@ -33,7 +33,12 @@ void main() {
   });
 
   test('a scanned Emergency Sheet gives the key with the server and the account it is for', () {
-    final sheet = KmEmergencySheetText(serverUrl: 'https://km.example', email: 'Me@Example.com', formattedSecretKey: one.format(), createdAt: DateTime.utc(2026, 12, 7));
+    final sheet = KmEmergencySheetText(
+      serverUrl: 'https://km.example',
+      email: 'Me@Example.com',
+      formattedSecretKey: one.format(),
+      createdAt: DateTime.utc(2026, 12, 7),
+    );
 
     final scanned = parseKmSecretKeyEntry(sheet.toQrUri().toString());
 
@@ -43,7 +48,12 @@ void main() {
   });
 
   test('the sheet\'s QR is the format the first Emergency Sheet wrote', () {
-    final sheet = KmEmergencySheetText(serverUrl: 'https://km.example', email: 'me@example.com', formattedSecretKey: one.format(), createdAt: DateTime.utc(2026, 12, 7));
+    final sheet = KmEmergencySheetText(
+      serverUrl: 'https://km.example',
+      email: 'me@example.com',
+      formattedSecretKey: one.format(),
+      createdAt: DateTime.utc(2026, 12, 7),
+    );
     final old = KmSecretKeyEntry(v1: one).v1!;
 
     expect(sheet.toQrUri().scheme, 'kemlock-sk');
@@ -70,6 +80,10 @@ void main() {
   test('a key of the account\'s own version passes the version check', () {
     expect(parseKmSecretKeyEntry(one.format(), expectedVersion: 1).version, 1);
     expect(parseKmSecretKeyEntry(two.format(), expectedVersion: 2).version, 2);
-    expect(parseKmSecretKeyEntry(one.format(), expectedVersion: 0).version, 1, reason: 'a password-only account has no version to hold it to');
+    expect(
+      parseKmSecretKeyEntry(one.format(), expectedVersion: 0).version,
+      1,
+      reason: 'a password-only account has no version to hold it to',
+    );
   });
 }

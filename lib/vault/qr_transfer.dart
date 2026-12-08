@@ -94,9 +94,8 @@ class QrItems {
   bool get hasPrivateKeys => keys.any((key) => key.privateKey.isNotEmpty) || passkeys.isNotEmpty;
 
   /// These items as a transfer of the given kind can carry them: a plain transfer carries no passkey.
-  QrItems forTransfer({required bool encrypted}) => encrypted
-      ? this
-      : QrItems(logins: logins, cards: cards, identities: identities, notes: notes, keys: keys, contacts: contacts);
+  QrItems forTransfer({required bool encrypted}) =>
+      encrypted ? this : QrItems(logins: logins, cards: cards, identities: identities, notes: notes, keys: keys, contacts: contacts);
 }
 
 /// What a transfer brought over. The codes of a version 1 transfer have new ids, added now; a version 2 transfer's
@@ -462,7 +461,12 @@ QrTransfer _expand(Object? payload, int now) {
     backupServices.add(BackupService(id: idOf(item['x']), serviceName: (serviceName as String?) ?? '', codes: codes, addedAt: now));
   }
   final map = payload is Map<String, Object?> ? payload : const <String, Object?>{};
-  List<T> items<T>(String key, T Function(Map<String, Object?> json) from, String Function(T item) getId, T Function(T item, String id) withId) {
+  List<T> items<T>(
+    String key,
+    T Function(Map<String, Object?> json) from,
+    String Function(T item) getId,
+    T Function(T item, String id) withId,
+  ) {
     if (!keepIds) return const [];
     final raw = map[key];
     if (raw == null) return const [];

@@ -17,7 +17,6 @@ import 'dart:typed_data';
 import '../../crypto/account/encoding.dart';
 import 'space_keys.dart';
 import 'space_state.dart';
-import 'space_types.dart';
 
 /// What a space's names read as: the space's own, and each collection's and group's by id. A name that can't be shown is not
 /// in the maps (and [space] is null).
@@ -92,13 +91,7 @@ Future<Map<NameTarget, String>> openCommittedNames({
     if (box == null) {
       continue;
     }
-    final text = await openCommittedName(
-      state: chain,
-      target: target,
-      sealed: box,
-      spaceKey: spaceKey,
-      spaceKeyVersion: spaceKeyVersion,
-    );
+    final text = await openCommittedName(state: chain, target: target, sealed: box, spaceKey: spaceKey, spaceKeyVersion: spaceKeyVersion);
     if (text != null) {
       names[target] = text;
     }

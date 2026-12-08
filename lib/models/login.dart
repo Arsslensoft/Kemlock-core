@@ -3,7 +3,6 @@ import 'health_ignore.dart';
 import 'item_link.dart';
 import 'json.dart';
 import 'trash.dart';
-import 'vault_entry.dart';
 import 'website_rule.dart';
 
 /// The most previous passwords a login keeps, newest first.

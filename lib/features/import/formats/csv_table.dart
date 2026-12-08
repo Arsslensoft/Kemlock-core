@@ -14,7 +14,10 @@ String csvKey(String header) => header.toLowerCase().replaceAll(RegExp('[^a-z0-9
 
 final _guard = RegExp(r"^'[=+\-@\t\r]");
 
-final _secretName = RegExp(r'password|passwd|pin\b|secret|private|cvv|cvc|security ?code|token|otp|passphrase|license ?key', caseSensitive: false);
+final _secretName = RegExp(
+  r'password|passwd|pin\b|secret|private|cvv|cvc|security ?code|token|otp|passphrase|license ?key',
+  caseSensitive: false,
+);
 
 /// Whether a column called [name] holds a secret, by what it is called.
 bool looksSecret(String name) => _secretName.hasMatch(name);

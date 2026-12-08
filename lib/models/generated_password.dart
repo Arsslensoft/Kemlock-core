@@ -59,13 +59,7 @@ class GeneratedPassword {
   /// How many days the record is kept.
   int get keepDays => isUsername ? generatedUsernameDays : generatedPasswordDays;
 
-  Map<String, Object?> toJson() => {
-    'password': password,
-    'site': ?site,
-    'at': at,
-    if (isUsername) 'kind': 'username',
-    'via': ?via,
-  };
+  Map<String, Object?> toJson() => {'password': password, 'site': ?site, 'at': at, if (isUsername) 'kind': 'username', 'via': ?via};
 
   @override
   bool operator ==(Object other) =>

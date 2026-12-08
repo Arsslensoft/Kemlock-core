@@ -33,7 +33,9 @@ Future<Map<String, Object?>> _export({int kdfType = 0, String password = _passwo
   } else {
     final argon = DartArgon2id(parallelism: 1, memory: 16 * 1024, iterations: 2, hashLength: 32);
     final saltHash = Uint8List.fromList(hash.sha256.convert(utf8.encode(_salt)).bytes);
-    master = Uint8List.fromList(await (await argon.deriveKey(secretKey: SecretKeyData(utf8.encode(password)), nonce: saltHash)).extractBytes());
+    master = Uint8List.fromList(
+      await (await argon.deriveKey(secretKey: SecretKeyData(utf8.encode(password)), nonce: saltHash)).extractBytes(),
+    );
     kdf = {'kdfType': 1, 'kdfIterations': 2, 'kdfMemory': 16, 'kdfParallelism': 1};
   }
   final key = _stretch(master);
@@ -102,7 +104,10 @@ void main() {
 
       await expectLater(readPasswordManager(ImportSource.bitwarden, text, password: 'not it'), _throwsCode(ImportErrorCode.badPassword));
       await expectLater(readPasswordManager(ImportSource.bitwarden, text), _throwsCode(ImportErrorCode.passwordRequired));
-      await expectLater(readImport(text, detectImport(text)!, password: 'not it'), throwsA(isA<ImportReadError>().having((e) => e.problem, 'problem', ImportProblem.badPassword)));
+      await expectLater(
+        readImport(text, detectImport(text)!, password: 'not it'),
+        throwsA(isA<ImportReadError>().having((e) => e.problem, 'problem', ImportProblem.badPassword)),
+      );
     });
 
     test('refuses data that was changed after it was encrypted', () async {
@@ -111,7 +116,10 @@ void main() {
       final changed = Uint8List.fromList(data.data)..[0] ^= 1;
       file['data'] = EncString(type: 2, iv: data.iv, data: changed, mac: data.mac).toString();
 
-      await expectLater(readPasswordManager(ImportSource.bitwarden, jsonEncode(file), password: _password), _throwsCode(ImportErrorCode.badPassword));
+      await expectLater(
+        readPasswordManager(ImportSource.bitwarden, jsonEncode(file), password: _password),
+        _throwsCode(ImportErrorCode.badPassword),
+      );
     });
 
     test('refuses a file that lacks a part, or asks for a cost out of bounds', () async {
@@ -119,8 +127,14 @@ void main() {
       final noSalt = {...file}..remove('salt');
       final cheap = {...file, 'kdfIterations': 1};
 
-      await expectLater(readPasswordManager(ImportSource.bitwarden, jsonEncode(noSalt), password: _password), _throwsCode(ImportErrorCode.unsupported));
-      await expectLater(readPasswordManager(ImportSource.bitwarden, jsonEncode(cheap), password: _password), _throwsCode(ImportErrorCode.unsupported));
+      await expectLater(
+        readPasswordManager(ImportSource.bitwarden, jsonEncode(noSalt), password: _password),
+        _throwsCode(ImportErrorCode.unsupported),
+      );
+      await expectLater(
+        readPasswordManager(ImportSource.bitwarden, jsonEncode(cheap), password: _password),
+        _throwsCode(ImportErrorCode.unsupported),
+      );
     });
 
     test('says an export encrypted by the account cannot be opened, and why, whatever the password', () async {
@@ -128,11 +142,18 @@ void main() {
         'encrypted': true,
         'encKeyValidation_DO_NOT_EDIT': '2.a|b|c',
         'items': [
-          {'type': 1, 'name': '2.d|e|f', 'login': {'totp': '2.g|h|i'}},
+          {
+            'type': 1,
+            'name': '2.d|e|f',
+            'login': {'totp': '2.g|h|i'},
+          },
         ],
       });
 
-      await expectLater(readPasswordManager(ImportSource.bitwarden, restricted, password: _password), _throwsCode(ImportErrorCode.bitwardenEncrypted));
+      await expectLater(
+        readPasswordManager(ImportSource.bitwarden, restricted, password: _password),
+        _throwsCode(ImportErrorCode.bitwardenEncrypted),
+      );
       expect(const ImportError(ImportErrorCode.bitwardenEncrypted).message, contains('account'));
       await expectLater(
         readImport(restricted, detectImport(restricted)!, password: _password),

@@ -76,7 +76,9 @@ String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<Secu
     );
   }
   for (final note in liveItems(notes)) {
-    lines.add(_row([folder(note.tags), note.isPinned ? '1' : '', 'note', note.title, note.text, _fieldLines(note.fields), '0', '', '', '', '']));
+    lines.add(
+      _row([folder(note.tags), note.isPinned ? '1' : '', 'note', note.title, note.text, _fieldLines(note.fields), '0', '', '', '', '']),
+    );
   }
   return '${lines.join('\n')}\n';
 }

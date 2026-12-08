@@ -7,7 +7,6 @@ import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/features/spaces/space_keys.dart';
 import 'package:kemlock_core/features/spaces/space_names.dart';
 import 'package:kemlock_core/features/spaces/space_state.dart';
-import 'package:kemlock_core/features/spaces/space_types.dart';
 import 'package:test/test.dart';
 
 import 'chain_kit.dart';
@@ -53,11 +52,7 @@ void main() {
 
   test('opens the name of the space, each collection and each group the chain committed to', () async {
     final names = await openCommittedNames(chain: state, served: served(), spaceKey: key, spaceKeyVersion: 1);
-    expect(names, {
-      const NameTarget.space(): 'Team',
-      NameTarget.collection(finance): 'Finance',
-      NameTarget.group(staff): 'Staff',
-    });
+    expect(names, {const NameTarget.space(): 'Team', NameTarget.collection(finance): 'Finance', NameTarget.group(staff): 'Staff'});
     final read = spaceNamesOf(names);
     expect(read.space, 'Team');
     expect(read.collections, {finance: 'Finance'});
@@ -94,7 +89,12 @@ void main() {
   test('an answer that is not an object, or lacks a part, gives what it has', () async {
     expect(sealedNamesOf('nope'), isEmpty);
     expect(sealedNamesOf({'space': 7, 'collections': 'x', 'groups': null}), isEmpty);
-    expect(sealedNamesOf({'space': {'name': b64urlEncode(own)}}).keys, [const NameTarget.space()]);
+    expect(
+      sealedNamesOf({
+        'space': {'name': b64urlEncode(own)},
+      }).keys,
+      [const NameTarget.space()],
+    );
   });
 
   test('no names reads as none', () {

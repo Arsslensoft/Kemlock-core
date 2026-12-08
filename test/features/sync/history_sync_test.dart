@@ -16,8 +16,12 @@ const _base = Login(id: 'l1', name: 'Mail', username: 'ada', password: 'one', ad
 
 Login _edit(Login before, Login after, int at) => stampChanged([after], [before], now: at).single;
 
-Login _merge(Login local, Login remote) =>
-    mergeScope(Lists(logins: [local]), const ['l1'], SyncDoc(logins: [remote]), now: now).doc.logins.single;
+Login _merge(Login local, Login remote) => mergeScope(
+  Lists(logins: [local]),
+  const ['l1'],
+  SyncDoc(logins: [remote]),
+  now: now,
+).doc.logins.single;
 
 void main() {
   group('a sync that discards a differing copy keeps it as a conflict version', () {
@@ -49,7 +53,12 @@ void main() {
     });
 
     test('is written in the sync file with the marker, and read back', () {
-      final doc = mergeScope(Lists(logins: [phoneA]), const ['l1'], SyncDoc(logins: [phoneB]), now: now).doc;
+      final doc = mergeScope(
+        Lists(logins: [phoneA]),
+        const ['l1'],
+        SyncDoc(logins: [phoneB]),
+        now: now,
+      ).doc;
 
       final back = SyncDoc.fromJson(jsonDecode(jsonEncode(doc.toJson())) as Map<String, Object?>);
 
@@ -111,7 +120,12 @@ void main() {
     final a = stampChanged([base.copyWith(text: 'from a')], [base], now: now - 5 * _min).single;
     final b = stampChanged([base.copyWith(text: 'from b')], [base], now: now - _min).single;
 
-    final merged = mergeScope(Lists(notes: [a]), const ['n1'], SyncDoc(notes: [b]), now: now).doc.notes.single;
+    final merged = mergeScope(
+      Lists(notes: [a]),
+      const ['n1'],
+      SyncDoc(notes: [b]),
+      now: now,
+    ).doc.notes.single;
 
     expect(merged.text, 'from b');
     expect(versionsOf(merged).where((v) => v.conflict).single.data['text'], 'from a');

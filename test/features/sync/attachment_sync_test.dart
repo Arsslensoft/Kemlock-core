@@ -49,7 +49,12 @@ void main() {
     test('puts each file under its opaque name, once, and never sends it again', () async {
       final a = await attach(100);
       final b = await attach(70000, name: 'big.bin');
-      final lists = Lists(notes: [_note('n1', [a.entry])], files: [VaultFile(id: 'f1', name: 'big.bin', file: b.entry, addedAt: 1)]);
+      final lists = Lists(
+        notes: [
+          _note('n1', [a.entry]),
+        ],
+        files: [VaultFile(id: 'f1', name: 'big.bin', file: b.entry, addedAt: 1)],
+      );
 
       final names = await sync.upload(dav, lists);
 
@@ -67,7 +72,14 @@ void main() {
     test('names nothing of the file: the name is the attachment id and nothing else', () async {
       final a = await attach(10, name: 'passport.pdf');
 
-      await sync.upload(dav, Lists(notes: [_note('n1', [a.entry])]));
+      await sync.upload(
+        dav,
+        Lists(
+          notes: [
+            _note('n1', [a.entry]),
+          ],
+        ),
+      );
 
       final name = server.blobs.keys.single.substring(folder.length);
       expect(name, 'backmycodes-file-${a.entry.id}');
@@ -78,7 +90,14 @@ void main() {
       final a = await attach(100000);
       server.blobs[pathOf(a.entry)] = Uint8List.sublistView(a.sealed, 0, 5000);
 
-      await sync.upload(dav, Lists(notes: [_note('n1', [a.entry])]));
+      await sync.upload(
+        dav,
+        Lists(
+          notes: [
+            _note('n1', [a.entry]),
+          ],
+        ),
+      );
 
       expect(server.blobs[pathOf(a.entry)], a.sealed);
     });
@@ -91,7 +110,14 @@ void main() {
       final wrong = NoteAttachment(id: lying.entry.id, name: 'lying.bin', size: 9000, key: lying.entry.key, addedAt: 1);
       server.blobs[pathOf(wrong)] = Uint8List.sublistView(lying.sealed, 0, 100);
 
-      await sync.upload(dav, Lists(notes: [_note('n1', [lost.entry, wrong])]));
+      await sync.upload(
+        dav,
+        Lists(
+          notes: [
+            _note('n1', [lost.entry, wrong]),
+          ],
+        ),
+      );
 
       expect(server.blobs[pathOf(lost.entry)], theirs);
       expect(server.blobs[pathOf(wrong)], hasLength(100));
@@ -102,7 +128,14 @@ void main() {
       server.respond = (request) async => request.method == 'PUT' ? throw StateError('network') : server.handle(request);
 
       await expectLater(
-        sync.upload(dav, Lists(notes: [_note('n1', [a.entry])])),
+        sync.upload(
+          dav,
+          Lists(
+            notes: [
+              _note('n1', [a.entry]),
+            ],
+          ),
+        ),
         throwsA(isA<DavError>().having((e) => e.problem, 'problem', DavProblem.network)),
       );
     });
@@ -111,7 +144,14 @@ void main() {
   group('fetching on demand', () {
     test('reads the file, keeps it once it opens, and gives it back', () async {
       final a = await attach(3000);
-      await sync.upload(dav, Lists(notes: [_note('n1', [a.entry])]));
+      await sync.upload(
+        dav,
+        Lists(
+          notes: [
+            _note('n1', [a.entry]),
+          ],
+        ),
+      );
       await store.delete(vault, a.entry.id);
 
       final fetched = await sync.fetch(dav, a.entry);
@@ -155,12 +195,34 @@ void main() {
     test('deletes the file of an attachment the person removed, once no note names it', () async {
       final a = await attach(100);
       final b = await attach(100);
-      await sync.upload(dav, Lists(notes: [_note('n1', [a.entry, b.entry])]));
+      await sync.upload(
+        dav,
+        Lists(
+          notes: [
+            _note('n1', [a.entry, b.entry]),
+          ],
+        ),
+      );
 
-      final removed = removedFiles({
-        fileIdsKey: [a.entry.id, b.entry.id],
-      }, Lists(notes: [_note('n1', [b.entry])]));
-      final failed = await sync.deleteRemoved(dav, removed, SyncDoc(notes: [_note('n1', [b.entry])]));
+      final removed = removedFiles(
+        {
+          fileIdsKey: [a.entry.id, b.entry.id],
+        },
+        Lists(
+          notes: [
+            _note('n1', [b.entry]),
+          ],
+        ),
+      );
+      final failed = await sync.deleteRemoved(
+        dav,
+        removed,
+        SyncDoc(
+          notes: [
+            _note('n1', [b.entry]),
+          ],
+        ),
+      );
 
       expect(removed, {a.entry.id});
       expect(failed, isEmpty);
@@ -170,9 +232,24 @@ void main() {
 
     test('keeps the file while the written document still names it, as another device may have brought it back', () async {
       final a = await attach(100);
-      await sync.upload(dav, Lists(notes: [_note('n1', [a.entry])]));
+      await sync.upload(
+        dav,
+        Lists(
+          notes: [
+            _note('n1', [a.entry]),
+          ],
+        ),
+      );
 
-      final failed = await sync.deleteRemoved(dav, {a.entry.id}, SyncDoc(notes: [_note('n2', [a.entry])]));
+      final failed = await sync.deleteRemoved(
+        dav,
+        {a.entry.id},
+        SyncDoc(
+          notes: [
+            _note('n2', [a.entry]),
+          ],
+        ),
+      );
 
       expect(failed, isEmpty);
       expect(server.blobs.containsKey(pathOf(a.entry)), isTrue);
@@ -184,16 +261,30 @@ void main() {
       await sync.upload(dav, Lists(files: [item]));
 
       // Still there: nothing was removed
-      expect(removedFiles({fileIdsKey: [a.entry.id]}, Lists(files: [item])), isEmpty);
+      expect(
+        removedFiles({
+          fileIdsKey: [a.entry.id],
+        }, Lists(files: [item])),
+        isEmpty,
+      );
       // Gone for good: removed, and deleted
-      final removed = removedFiles({fileIdsKey: [a.entry.id]}, const Lists());
+      final removed = removedFiles({
+        fileIdsKey: [a.entry.id],
+      }, const Lists());
       await sync.deleteRemoved(dav, removed, const SyncDoc());
       expect(server.blobs.containsKey(pathOf(a.entry)), isFalse);
     });
 
     test('says which deletions did not go through, to try again', () async {
       final a = await attach(100);
-      await sync.upload(dav, Lists(notes: [_note('n1', [a.entry])]));
+      await sync.upload(
+        dav,
+        Lists(
+          notes: [
+            _note('n1', [a.entry]),
+          ],
+        ),
+      );
       server.respond = (request) async => request.method == 'DELETE' ? throw StateError('network') : server.handle(request);
 
       final failed = await sync.deleteRemoved(dav, {a.entry.id}, const SyncDoc());

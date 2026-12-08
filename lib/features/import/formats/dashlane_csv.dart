@@ -13,7 +13,6 @@
 // A zip of several CSVs reaches the importers as one text, a bundle (`bundleText`): a JSON object of the file names and their text.
 import 'dart:convert';
 
-import '../../../models/custom_field.dart';
 import '../../../models/identity.dart';
 import '../../../models/payment_card.dart' show cardDigits;
 import '../importers.dart';
@@ -169,11 +168,16 @@ void _id(ImportSink sink, CsvRow row) {
     _ => IdentityDocumentType.idCard,
   };
   sink.addIdentity(
-    name: titleOf(name, [[first, last].where((part) => part.isNotEmpty).join(' '), type]),
+    name: titleOf(name, [
+      [first, last].where((part) => part.isNotEmpty).join(' '),
+      type,
+    ]),
     givenName: first.isEmpty ? null : first,
     familyName: last.isEmpty ? null : last,
     birthDate: isoDate(birth),
-    documents: [if (number.isNotEmpty) sink.document(documentType, number, country: place, issuedOn: isoDate(issued), expiresOn: isoDate(expires))],
+    documents: [
+      if (number.isNotEmpty) sink.document(documentType, number, country: place, issuedOn: isoDate(issued), expiresOn: isoDate(expires)),
+    ],
     fields: row.rest(),
   );
 }
@@ -195,7 +199,11 @@ void _personal(ImportSink sink, CsvRow row) {
   final country = row.take(const ['country']);
   final birth = row.take(const ['birthdate', 'dateofbirth']);
   final company = row.take(const ['company', 'jobtitle']);
-  final name = titleOf(itemName, [[first, last].where((part) => part.isNotEmpty).join(' '), email, type]);
+  final name = titleOf(itemName, [
+    [first, last].where((part) => part.isNotEmpty).join(' '),
+    email,
+    type,
+  ]);
   sink.addIdentity(
     name: name,
     title: title.isEmpty ? null : title,

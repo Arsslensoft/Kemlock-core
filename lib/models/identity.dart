@@ -2,7 +2,6 @@ import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
 import 'trash.dart';
-import 'vault_entry.dart';
 
 /// The most address lines an identity keeps.
 const identityAddressLines = 3;

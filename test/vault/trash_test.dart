@@ -373,7 +373,14 @@ void main() {
     });
 
     test('of the export scope and the Credential Exchange plan, unless asked for', () {
-      final vault = Lists(logins: [_l1, trashedLogin], accounts: [trashedCode, _code.copyWith(id: 'o2')], notes: [trashedNote]);
+      final vault = Lists(
+        logins: [_l1, trashedLogin],
+        accounts: [
+          trashedCode,
+          _code.copyWith(id: 'o2'),
+        ],
+        notes: [trashedNote],
+      );
 
       expect(exportScope(vault).lists.logins.map((l) => l.id), ['l1']);
       expect(exportScope(vault).lists.accounts.map((a) => a.id), ['o2']);

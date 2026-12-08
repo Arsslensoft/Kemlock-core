@@ -27,15 +27,7 @@ final _bodies = <String, Map<String, Object?>>{
   'card': {'id': 'c1', 'name': 'Visa', 'addedAt': 1},
   'identity': {'id': 'i1', 'name': 'Me', 'addedAt': 1},
   'note': {'id': 'n1', 'title': 'Note', 'text': '', 'addedAt': 1},
-  'key': {
-    'id': 'k1',
-    'name': 'Key',
-    'kind': 'ssh',
-    'algorithm': 'ed25519',
-    'privateKey': 'AAAA',
-    'origin': 'generated',
-    'addedAt': 1,
-  },
+  'key': {'id': 'k1', 'name': 'Key', 'kind': 'ssh', 'algorithm': 'ed25519', 'privateKey': 'AAAA', 'origin': 'generated', 'addedAt': 1},
   'passkey': {
     'id': 'p1',
     'credentialId': 'AAAA',
@@ -115,11 +107,17 @@ void main() {
     });
 
     test('survives JSON text and keeps the keys it does not know', () {
-      final json = {..._bodies['login']!, 'trashedAt': _iso, 'later': {'x': 1}};
+      final json = {
+        ..._bodies['login']!,
+        'trashedAt': _iso,
+        'later': {'x': 1},
+      };
       final back = Login.fromJson(jsonDecode(jsonEncode(Login.fromJson(json).toJson())) as Map<String, Object?>);
 
       expect(back.trashedAt, _ms);
-      expect(back.extra, {'later': {'x': 1}});
+      expect(back.extra, {
+        'later': {'x': 1},
+      });
     });
 
     test('trashedAt is not among the keys a login keeps as unknown', () {

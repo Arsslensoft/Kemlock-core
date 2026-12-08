@@ -97,7 +97,8 @@ class ForwarderException implements Exception {
   final String? detail;
 
   @override
-  String toString() => 'ForwarderException(${problem.name}${statusCode == null ? '' : ', $statusCode'}${detail == null ? '' : ': $detail'})';
+  String toString() =>
+      'ForwarderException(${problem.name}${statusCode == null ? '' : ', $statusCode'}${detail == null ? '' : ': $detail'})';
 }
 
 /// One service's settings, as the person gave them.
@@ -131,7 +132,8 @@ class ForwarderSettings {
   };
 
   @override
-  bool operator ==(Object other) => other is ForwarderSettings && other.token == token && other.baseUrl == baseUrl && other.domain == domain;
+  bool operator ==(Object other) =>
+      other is ForwarderSettings && other.token == token && other.baseUrl == baseUrl && other.domain == domain;
 
   @override
   int get hashCode => Object.hash(token, baseUrl, domain);

@@ -2,7 +2,6 @@ import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
 import 'trash.dart';
-import 'vault_entry.dart';
 import 'website_rule.dart';
 
 /// totp: RFC 6238 time-based codes. hotp: RFC 4226 counter-based codes.

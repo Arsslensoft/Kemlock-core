@@ -13,8 +13,14 @@ import 'package:test/test.dart';
 
 KeePassString _s(String key, String value, {bool protected = false}) => KeePassString(key, value, protected: protected);
 
-KeePassEntry _entry(List<KeePassString> strings, {List<String> tags = const [], List<KeePassAttachment> attachments = const [], List<KeePassEntry> history = const [], int? modified, bool expires = false}) =>
-    KeePassEntry(strings: strings, tags: tags, attachments: attachments, history: history, modified: modified, expires: expires);
+KeePassEntry _entry(
+  List<KeePassString> strings, {
+  List<String> tags = const [],
+  List<KeePassAttachment> attachments = const [],
+  List<KeePassEntry> history = const [],
+  int? modified,
+  bool expires = false,
+}) => KeePassEntry(strings: strings, tags: tags, attachments: attachments, history: history, modified: modified, expires: expires);
 
 KeePassImport _map(List<KeePassEntry> entries, {List<KeePassGroup> groups = const [], String? recycleBin, bool attachments = true}) {
   var next = 0;
@@ -30,7 +36,9 @@ KeePassImport _map(List<KeePassEntry> entries, {List<KeePassGroup> groups = cons
 }
 
 OtpAccount _code(List<KeePassString> strings, {String title = 'Site', String user = 'me'}) {
-  final import = _map([_entry([_s('Title', title), _s('UserName', user), ...strings])]);
+  final import = _map([
+    _entry([_s('Title', title), _s('UserName', user), ...strings]),
+  ]);
   return import.accounts.single;
 }
 
@@ -73,12 +81,17 @@ void main() {
       final login = _map([
         _entry([_s('Title', 'T'), _s('Password', 'p'), _s('Plain', 'a'), _s('Secret', 'b', protected: true), _s('Empty', '')]),
       ]).logins.single;
-      expect([for (final field in login.fields) (field.name, field.kind)], [('Plain', CustomFieldKind.text), ('Secret', CustomFieldKind.hidden)]);
+      expect(
+        [for (final field in login.fields) (field.name, field.kind)],
+        [('Plain', CustomFieldKind.text), ('Secret', CustomFieldKind.hidden)],
+      );
     });
 
     test('adds the group path as a tag, with the entry\'s tags, once each', () {
       final import = _map(
-        [_entry([_s('Title', 'In root'), _s('Password', 'p')], tags: ['x'])],
+        [
+          _entry([_s('Title', 'In root'), _s('Password', 'p')], tags: ['x']),
+        ],
         groups: [
           KeePassGroup(
             uuid: 'a',
@@ -101,15 +114,25 @@ void main() {
 
     test('leaves the recycle bin out, and counts what was in it', () {
       final import = _map(
-        [_entry([_s('Title', 'Kept'), _s('Password', 'p')])],
+        [
+          _entry([_s('Title', 'Kept'), _s('Password', 'p')]),
+        ],
         recycleBin: 'bin',
         groups: [
           KeePassGroup(
             uuid: 'bin',
             name: 'Recycle Bin',
-            entries: [_entry([_s('Title', 'Gone'), _s('Password', 'p')])],
+            entries: [
+              _entry([_s('Title', 'Gone'), _s('Password', 'p')]),
+            ],
             groups: [
-              KeePassGroup(uuid: 'inner', name: 'Old', entries: [_entry([_s('Title', 'Gone too'), _s('Password', 'p')])]),
+              KeePassGroup(
+                uuid: 'inner',
+                name: 'Old',
+                entries: [
+                  _entry([_s('Title', 'Gone too'), _s('Password', 'p')]),
+                ],
+              ),
             ],
           ),
         ],
@@ -143,11 +166,7 @@ void main() {
 
     test('makes the previous passwords newest first, with when each was replaced', () {
       final login = _map([
-        _entry(
-          [_s('Title', 'H'), _s('Password', 'c')],
-          modified: 300,
-          history: [version('a', 100), version('b', 200)],
-        ),
+        _entry([_s('Title', 'H'), _s('Password', 'c')], modified: 300, history: [version('a', 100), version('b', 200)]),
       ]).logins.single;
       expect([for (final previous in login.previousPasswords!) (previous.password, previous.until)], [('b', 300), ('a', 200)]);
       expect(login.passwordChangedAt, 300);
@@ -161,11 +180,7 @@ void main() {
       expect(same.passwordChangedAt, isNull);
 
       final many = _map([
-        _entry(
-          [_s('Title', 'H'), _s('Password', 'p9')],
-          modified: 900,
-          history: [for (var i = 1; i < 9; i++) version('p$i', i * 100)],
-        ),
+        _entry([_s('Title', 'H'), _s('Password', 'p9')], modified: 900, history: [for (var i = 1; i < 9; i++) version('p$i', i * 100)]),
       ]).logins.single;
       expect(many.previousPasswords!.map((previous) => previous.password), ['p8', 'p7', 'p6', 'p5', 'p4']);
     });
@@ -253,11 +268,10 @@ void main() {
         ),
       ]);
       expect(import.files, isEmpty);
-      expect([for (final skip in import.skips) (skip.reason, skip.detail)], [
-        (SkipReason.file, 'empty'),
-        (SkipReason.file, 'huge'),
-        (SkipReason.unreadable, 'broken'),
-      ]);
+      expect(
+        [for (final skip in import.skips) (skip.reason, skip.detail)],
+        [(SkipReason.file, 'empty'), (SkipReason.file, 'huge'), (SkipReason.unreadable, 'broken')],
+      );
 
       final off = _map([
         _entry([_s('Title', 'T'), _s('Password', 'p')], attachments: [attach('a.txt', () => Uint8List(1))]),

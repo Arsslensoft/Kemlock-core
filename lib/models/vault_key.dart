@@ -2,7 +2,6 @@ import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
 import 'trash.dart';
-import 'vault_entry.dart';
 
 /// What a key is for, as the vault names it.
 abstract final class KeyKind {

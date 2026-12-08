@@ -78,19 +78,31 @@ void main() {
     test('reads an identity with its address and documents', () {
       final identity = result.identities.single;
       expect((identity.title, identity.givenName, identity.middleName, identity.familyName), ('Dr', 'Alex', 'Q', 'Doe'));
-      expect((identity.company, identity.email, identity.phone, identity.username), ('Example Corp', 'alex@example.com', '+1 555 0100', 'adoe'));
+      expect(
+        (identity.company, identity.email, identity.phone, identity.username),
+        ('Example Corp', 'alex@example.com', '+1 555 0100', 'adoe'),
+      );
       expect(identity.address!.lines, ['1 Example Road', 'Flat 2']);
-      expect((identity.address!.city, identity.address!.region, identity.address!.postalCode, identity.address!.country), ('Springfield', 'ST', '12345', 'US'));
-      expect({for (final d in identity.documents!) d.kind: d.number}, {
-        IdentityDocumentType.taxNumber: '000-00-0000',
-        IdentityDocumentType.passport: 'X1234567',
-        IdentityDocumentType.driversLicence: 'D1234567',
-      });
+      expect(
+        (identity.address!.city, identity.address!.region, identity.address!.postalCode, identity.address!.country),
+        ('Springfield', 'ST', '12345', 'US'),
+      );
+      expect(
+        {for (final d in identity.documents!) d.kind: d.number},
+        {
+          IdentityDocumentType.taxNumber: '000-00-0000',
+          IdentityDocumentType.passport: 'X1234567',
+          IdentityDocumentType.driversLicence: 'D1234567',
+        },
+      );
     });
 
     test('reads a secure note, and lists a trashed item and a type it does not know', () {
       expect((result.notes.single.title, result.notes.single.text), ('Wi-Fi', 'network: example-net\npassword: swordfish'));
-      expect(result.skips, [const ImportSkip('Old thing', SkipReason.trashed), const ImportSkip('From the future', SkipReason.unknownType, detail: '9')]);
+      expect(result.skips, [
+        const ImportSkip('Old thing', SkipReason.trashed),
+        const ImportSkip('From the future', SkipReason.unknownType, detail: '9'),
+      ]);
       expect(result.skipped, 2);
     });
 
@@ -180,13 +192,22 @@ void main() {
       expect(login.accountId, result.accounts.single.id);
 
       final card = result.cards.single;
-      expect((card.name, card.cardholder, card.number, card.brand, card.code), ('Everyday Visa', 'Alex Doe', '4111111111111111', 'visa', '123'));
+      expect(
+        (card.name, card.cardholder, card.number, card.brand, card.code),
+        ('Everyday Visa', 'Alex Doe', '4111111111111111', 'visa', '123'),
+      );
       expect((card.expMonth, card.expYear, card.validFromMonth, card.validFromYear, card.note), (3, 2029, 1, 2020, 'chip and pin'));
       expect(_fields(card.fields), [('Issuing bank', 'Example Bank', CustomFieldKind.text)]);
 
       final me = result.identities.firstWhere((i) => i.name == 'Me');
-      expect((me.givenName, me.middleName, me.familyName, me.birthDate, me.email, me.phone), ('Alex', 'Q', 'Doe', '1990-05-17', 'alex@example.com', '+1 555 0100'));
-      expect((me.address!.lines, me.address!.city, me.address!.region, me.address!.postalCode, me.address!.country), (['1 Example Road'], 'Springfield', 'ST', '12345', 'us'));
+      expect(
+        (me.givenName, me.middleName, me.familyName, me.birthDate, me.email, me.phone),
+        ('Alex', 'Q', 'Doe', '1990-05-17', 'alex@example.com', '+1 555 0100'),
+      );
+      expect(
+        (me.address!.lines, me.address!.city, me.address!.region, me.address!.postalCode, me.address!.country),
+        (['1 Example Road'], 'Springfield', 'ST', '12345', 'us'),
+      );
       expect(me.tags, ['personal']);
       expect(_fields(me.fields), [('occupation', 'Engineer', CustomFieldKind.text)]);
 
@@ -211,7 +232,10 @@ void main() {
           {
             'categoryUuid': '003',
             'details': {'notesPlain': 'x', 'sections': <Object?>[]},
-            'overview': {'title': 'Shared note', 'tags': ['a']},
+            'overview': {
+              'title': 'Shared note',
+              'tags': ['a'],
+            },
           },
         ],
       });
@@ -293,18 +317,30 @@ void main() {
 
     test('reads a Credit Card note as a card', () {
       final card = result.cards.single;
-      expect((card.name, card.cardholder, card.number, card.brand, card.code), ('Everyday Visa', 'Alex Doe', '4111111111111111', 'Visa', '123'));
+      expect(
+        (card.name, card.cardholder, card.number, card.brand, card.code),
+        ('Everyday Visa', 'Alex Doe', '4111111111111111', 'Visa', '123'),
+      );
       expect((card.expMonth, card.expYear, card.validFromMonth, card.validFromYear), (3, 2029, 1, 2020));
       expect((card.note, card.tags), ('chip and pin\nsecond line', ['Finance']));
     });
 
     test('reads an Address note as an identity and a Passport note as one with its document', () {
       final home = result.identities.firstWhere((i) => i.name == 'Home address');
-      expect((home.title, home.givenName, home.familyName, home.birthDate, home.email, home.phone), ('Dr', 'Alex', 'Doe', '1990-05-17', 'alex@example.com', '+1 555 0100'));
-      expect((home.address!.lines, home.address!.city, home.address!.region, home.address!.postalCode), (['1 Example Road', 'Flat 2'], 'Springfield', 'ST', '12345'));
+      expect(
+        (home.title, home.givenName, home.familyName, home.birthDate, home.email, home.phone),
+        ('Dr', 'Alex', 'Doe', '1990-05-17', 'alex@example.com', '+1 555 0100'),
+      );
+      expect(
+        (home.address!.lines, home.address!.city, home.address!.region, home.address!.postalCode),
+        (['1 Example Road', 'Flat 2'], 'Springfield', 'ST', '12345'),
+      );
       final passport = result.identities.firstWhere((i) => i.name == 'My passport');
       final doc = passport.documents!.single;
-      expect((doc.kind, doc.number, doc.issuedOn, doc.expiresOn, passport.birthDate), (IdentityDocumentType.passport, 'X1234567', '2020-06-01', '2030-06-01', '1990-05-17'));
+      expect(
+        (doc.kind, doc.number, doc.issuedOn, doc.expiresOn, passport.birthDate),
+        (IdentityDocumentType.passport, 'X1234567', '2020-06-01', '2030-06-01', '1990-05-17'),
+      );
     });
 
     test('keeps any other note type as a note of its lines, and a plain note as it is', () {
@@ -343,10 +379,17 @@ void main() {
       expect(result.notes.map((n) => n.title), ['Wi-Fi', 'Savings', 'My blog']);
       expect(result.notes.first.text, 'network: example-net\npassword: swordfish');
       final card = result.cards.single;
-      expect((card.name, card.cardholder, card.number, card.code, card.expMonth, card.expYear), ('Everyday Visa', 'Alex Doe', '4111111111111111', '123', 3, 2029));
+      expect(
+        (card.name, card.cardholder, card.number, card.code, card.expMonth, card.expYear),
+        ('Everyday Visa', 'Alex Doe', '4111111111111111', '123', 3, 2029),
+      );
       expect(_fields(card.fields), [('Bank', 'Example Bank', CustomFieldKind.text)]);
       final savings = result.notes[1];
-      expect(_fields(savings.fields), [('Type', 'bank', CustomFieldKind.text), ('Holder', 'Alex Doe', CustomFieldKind.text), ('Bank', 'Example Bank', CustomFieldKind.text)]);
+      expect(_fields(savings.fields), [
+        ('Type', 'bank', CustomFieldKind.text),
+        ('Holder', 'Alex Doe', CustomFieldKind.text),
+        ('Bank', 'Example Bank', CustomFieldKind.text),
+      ]);
 
       final documents = [
         for (final identity in result.identities)
@@ -363,8 +406,14 @@ void main() {
       final name = result.identities.firstWhere((i) => i.name == 'Alex Doe' && i.documents == null);
       expect((name.title, name.givenName, name.middleName, name.familyName, name.birthDate), ('Dr', 'Alex', 'Q', 'Doe', '1990-05-17'));
       final address = result.identities.firstWhere((i) => i.name == 'Home address');
-      expect((address.address!.lines, address.address!.city, address.address!.region, address.address!.postalCode, address.address!.country), (['1 Example Road'], 'Springfield', 'ST', '12345', 'US'));
-      expect(_fields(result.notes.last.fields), [('Type', 'website', CustomFieldKind.text), ('url', 'https://blog.example', CustomFieldKind.text)]);
+      expect(
+        (address.address!.lines, address.address!.city, address.address!.region, address.address!.postalCode, address.address!.country),
+        (['1 Example Road'], 'Springfield', 'ST', '12345', 'US'),
+      );
+      expect(_fields(result.notes.last.fields), [
+        ('Type', 'website', CustomFieldKind.text),
+        ('url', 'https://blog.example', CustomFieldKind.text),
+      ]);
     });
 
     test('reads the credentials file alone, told by its header', () async {
@@ -383,14 +432,22 @@ void main() {
 
     test('is detected, and its encrypted form is refused with its own error', () async {
       expect(detectImport(_fixture('proton-pass.json'))!.source, ImportSource.protonPass);
-      final encrypted = jsonEncode({'version': '1', 'encrypted': true, 'salt': 'abc', 'content': '-----BEGIN PGP MESSAGE-----\nxyz\n-----END PGP MESSAGE-----'});
+      final encrypted = jsonEncode({
+        'version': '1',
+        'encrypted': true,
+        'salt': 'abc',
+        'content': '-----BEGIN PGP MESSAGE-----\nxyz\n-----END PGP MESSAGE-----',
+      });
       expect(detectImport(encrypted)!.source, ImportSource.protonPass);
       await expectLater(_read(ImportSource.protonPass, encrypted), _throwsCode(ImportErrorCode.protonEncrypted));
     });
 
     test('reads a login, with the email kept as a field beside the user name, extra fields and the code', () {
       final login = result.logins.first;
-      expect((login.name, login.username, login.password, login.note, login.isPinned), ('Larkspur Mail', 'me', 'pw-one', 'recovery in the safe', true));
+      expect(
+        (login.name, login.username, login.password, login.note, login.isPinned),
+        ('Larkspur Mail', 'me', 'pw-one', 'recovery in the safe', true),
+      );
       expect(login.rules.map((r) => r.uri), ['https://mail.larkspur.example', 'https://larkspur.example']);
       expect(_fields(login.fields), [
         ('Email', 'me@larkspur.example', CustomFieldKind.text),
@@ -409,14 +466,23 @@ void main() {
 
     test('reads a card, an identity, a note and a custom item, and lists the trashed one', () {
       final card = result.cards.single;
-      expect((card.cardholder, card.number, card.code, card.pin, card.expMonth, card.expYear), ('Alex Doe', '4111111111111111', '123', '0000', 3, 2029));
+      expect(
+        (card.cardholder, card.number, card.code, card.pin, card.expMonth, card.expYear),
+        ('Alex Doe', '4111111111111111', '123', '0000', 3, 2029),
+      );
       final me = result.identities.single;
-      expect((me.givenName, me.familyName, me.company, me.email, me.birthDate), ('Alex', 'Doe', 'Example Corp', 'alex@example.com', '1990-05-17'));
+      expect(
+        (me.givenName, me.familyName, me.company, me.email, me.birthDate),
+        ('Alex', 'Doe', 'Example Corp', 'alex@example.com', '1990-05-17'),
+      );
       expect(me.documents!.length, 3);
       expect(_fields(me.fields), [('gender', 'x', CustomFieldKind.text)]);
       expect(result.notes.map((n) => n.title), ['Wi-Fi', 'Server']);
       expect(result.notes.first.text, 'network: example-net');
-      expect(_fields(result.notes.last.fields), [('Host', 'db.example.com', CustomFieldKind.text), ('Token', 'tok-123', CustomFieldKind.hidden)]);
+      expect(_fields(result.notes.last.fields), [
+        ('Host', 'db.example.com', CustomFieldKind.text),
+        ('Token', 'tok-123', CustomFieldKind.hidden),
+      ]);
       expect(result.skips, [const ImportSkip('Old', SkipReason.trashed)]);
     });
   });
@@ -431,7 +497,10 @@ void main() {
 
     test('reads a login with nested folders as one tag, the favourite, the note, the code and the other fields', () {
       final login = result.logins.first;
-      expect((login.name, login.username, login.password, login.note, login.isPinned), ('Larkspur Mail', 'me@larkspur.example', 'pw-one', 'recovery in the safe', true));
+      expect(
+        (login.name, login.username, login.password, login.note, login.isPinned),
+        ('Larkspur Mail', 'me@larkspur.example', 'pw-one', 'recovery in the safe', true),
+      );
       expect(login.tags, ['Work / Mail']);
       expect(login.rules.map((r) => r.uri), ['https://mail.larkspur.example']);
       expect(_fields(login.fields), [('Recovery email', 'backup@example.com', CustomFieldKind.text)]);
@@ -441,10 +510,16 @@ void main() {
 
     test('reads a card, an identity and a note', () {
       final card = result.cards.single;
-      expect((card.cardholder, card.number, card.code, card.brand, card.expMonth, card.expYear), ('Alex Doe', '4111111111111111', '123', 'Visa', 3, 2029));
+      expect(
+        (card.cardholder, card.number, card.code, card.brand, card.expMonth, card.expYear),
+        ('Alex Doe', '4111111111111111', '123', 'Visa', 3, 2029),
+      );
       expect(_fields(card.fields), [('Bank', 'Example Bank', CustomFieldKind.text)]);
       final me = result.identities.single;
-      expect((me.givenName, me.familyName, me.email, me.phone, me.address!.lines, me.address!.city, me.address!.postalCode), ('Alex', 'Doe', 'alex@example.com', '+1 555 0100', ['1 Example Road'], 'Springfield', '12345'));
+      expect(
+        (me.givenName, me.familyName, me.email, me.phone, me.address!.lines, me.address!.city, me.address!.postalCode),
+        ('Alex', 'Doe', 'alex@example.com', '+1 555 0100', ['1 Example Road'], 'Springfield', '12345'),
+      );
       expect(_fields(me.fields), [('Hair colour', 'brown', CustomFieldKind.text)]);
       expect((result.notes.single.title, result.notes.single.text), ('Wi-Fi', 'network: example-net'));
     });

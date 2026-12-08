@@ -13,12 +13,12 @@ import 'package:kemlock_core/models/backup_service.dart';
 import 'package:kemlock_core/models/contact.dart';
 import 'package:kemlock_core/models/identity.dart';
 import 'package:kemlock_core/models/item_link.dart';
+import 'package:kemlock_core/models/key_account.dart';
 import 'package:kemlock_core/models/login.dart';
+import 'package:kemlock_core/models/otp_account.dart';
 import 'package:kemlock_core/models/passkey.dart';
 import 'package:kemlock_core/models/payment_card.dart';
 import 'package:kemlock_core/models/secure_note.dart';
-import 'package:kemlock_core/models/key_account.dart';
-import 'package:kemlock_core/models/otp_account.dart';
 import 'package:kemlock_core/models/vault_key.dart';
 import 'package:kemlock_core/vault/qr_transfer.dart';
 import 'package:test/test.dart';
@@ -462,7 +462,9 @@ void main() {
     });
 
     test('many items split across several QR codes and come back whole', () async {
-      final many = [for (var i = 0; i < 150; i++) Login(id: 'l$i', name: 'Site $i', username: 'user$i', password: randomSecret(24), addedAt: i)];
+      final many = [
+        for (var i = 0; i < 150; i++) Login(id: 'l$i', name: 'Site $i', username: 'user$i', password: randomSecret(24), addedAt: i),
+      ];
       final chunks = await exportVaultQr([], [], 'pw', items: QrItems(logins: many));
 
       expect(chunks.length, greaterThan(1));

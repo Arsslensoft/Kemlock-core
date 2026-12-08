@@ -329,7 +329,17 @@ Future<KdbxContent> _open4(
   final kdf = _kdfOf(_variantDictionary(parameters));
   final transformed = await runKdf(composite, kdf);
   final masterKey = Uint8List.fromList(hash.sha256.convert(concatBytes([seed, transformed])).bytes);
-  final hmacKey = Uint8List.fromList(hash.sha512.convert(concatBytes([seed, transformed, const [1]])).bytes);
+  final hmacKey = Uint8List.fromList(
+    hash.sha512
+        .convert(
+          concatBytes([
+            seed,
+            transformed,
+            const [1],
+          ]),
+        )
+        .bytes,
+  );
 
   final headerKey = _blockKey(hmacKey, Uint8List(8)..fillRange(0, 8, 0xff));
   if (!constantTimeEquals(hash.Hmac(hash.sha256, headerKey).convert(headerBytes).bytes, storedMac)) {
@@ -436,7 +446,9 @@ KdbxKdf _kdfOf(Map<String, Object> parameters) {
       if (salt is! Uint8List || lanes is! int || memory is! int || passes is! int || version is! int) {
         throw const KdbxException(KdbxProblem.corrupt);
       }
-      if (lanes < 0 || memory < 0 || passes < 0 || lanes > kdbxMaxArgon2Parallelism) throw const KdbxException(KdbxProblem.tooHeavy, 'parallelism');
+      if (lanes < 0 || memory < 0 || passes < 0 || lanes > kdbxMaxArgon2Parallelism) {
+        throw const KdbxException(KdbxProblem.tooHeavy, 'parallelism');
+      }
       if (lanes < 1 || passes < 1 || salt.length < 8 || memory < 8 * 1024 * lanes) throw const KdbxException(KdbxProblem.corrupt);
       final memoryKiB = memory ~/ 1024;
       if (memoryKiB > kdbxMaxArgon2MemoryKiB) throw const KdbxException(KdbxProblem.tooHeavy, 'memory');

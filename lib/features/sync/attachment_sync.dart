@@ -106,7 +106,11 @@ class AttachmentSync {
   /// open or isn't the one the entry names (it is not stored then).
   Future<Uint8List?> fetch(DavAccount dav, NoteAttachment file) async {
     if (file.size < 0 || file.size > attachmentSizeLimit) throw const AttachmentDamagedError('the entry names a size no file has');
-    final sealed = await webDav.readBytes(dav, syncedFileName(file.id), maxBytes: kma1Length(file.size > 0 ? file.size : attachmentSizeLimit));
+    final sealed = await webDav.readBytes(
+      dav,
+      syncedFileName(file.id),
+      maxBytes: kma1Length(file.size > 0 ? file.size : attachmentSizeLimit),
+    );
     if (sealed == null) return null;
     final plain = await kma1Decrypt(sealed, unb64(file.key));
     if (file.size > 0 && plain.length != file.size) throw const AttachmentDamagedError('not the size the entry says');

@@ -2,7 +2,6 @@ import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
 import 'trash.dart';
-import 'vault_entry.dart';
 
 /// The longest text a note may hold. It keeps the vault's note list small
 /// enough for preferences.

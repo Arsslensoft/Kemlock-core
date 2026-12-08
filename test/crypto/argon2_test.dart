@@ -41,9 +41,12 @@ void main() {
   test('Argon2id matches the cryptography package, with its settings', () async {
     final password = Uint8List.fromList(List.generate(32, (i) => i));
     final salt = Uint8List.fromList(List.generate(16, (i) => 255 - i));
-    final expected = await cd
-        .DartArgon2id(parallelism: 2, memory: 64, iterations: 2, hashLength: 32)
-        .deriveKey(secretKey: c.SecretKey(password), nonce: salt);
+    final expected = await cd.DartArgon2id(
+      parallelism: 2,
+      memory: 64,
+      iterations: 2,
+      hashLength: 32,
+    ).deriveKey(secretKey: c.SecretKey(password), nonce: salt);
     expect(argon2(Argon2Type.id, password, salt, iterations: 2, memoryKiB: 64, parallelism: 2), await expected.extractBytes());
   });
 

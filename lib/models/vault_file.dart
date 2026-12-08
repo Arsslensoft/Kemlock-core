@@ -2,7 +2,6 @@ import 'item_link.dart';
 import 'json.dart';
 import 'secure_note.dart' show NoteAttachment;
 import 'trash.dart';
-import 'vault_entry.dart';
 
 /// A File item (Kemlock Server kind `file`): one encrypted file and what names it. The file is stored apart from the
 /// vault as a `KMA1` file under its own key, which [file] holds, exactly as a note's attachment is

@@ -43,7 +43,13 @@ void main() {
           case '/account/passkeys':
             return jsonResponse({
               'passkeys': [
-                {'id': '77777777-7777-4777-8777-777777777777', 'name': 'Phone', 'prf': true, 'createdAt': '2026-12-01T08:00:00Z', 'lastUsedAt': null},
+                {
+                  'id': '77777777-7777-4777-8777-777777777777',
+                  'name': 'Phone',
+                  'prf': true,
+                  'createdAt': '2026-12-01T08:00:00Z',
+                  'lastUsedAt': null,
+                },
               ],
             });
           default:

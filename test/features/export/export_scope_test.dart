@@ -69,7 +69,14 @@ void main() {
     });
 
     test('leaves out the passkeys of a shared space too, and keeps the vault\'s own', () {
-      final scope = exportScope(Lists(passkeys: [_passkey('p'), _passkey('q', spaceId: 'family')]));
+      final scope = exportScope(
+        Lists(
+          passkeys: [
+            _passkey('p'),
+            _passkey('q', spaceId: 'family'),
+          ],
+        ),
+      );
 
       expect(scope.lists.passkeys.map((p) => p.id), ['p']);
       expect(scope.spaceItems, 1);

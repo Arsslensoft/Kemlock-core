@@ -75,7 +75,8 @@ Uint8List? _xmlKey(Uint8List file) {
   }
 }
 
-Uint8List _fromHex(String hex) => Uint8List.fromList([for (var i = 0; i < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)]);
+Uint8List _fromHex(String hex) =>
+    Uint8List.fromList([for (var i = 0; i < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)]);
 
 /// The composite key of [password] and [keyFile]: 32 bytes. An empty password counts as none. Throws [KdbxException]:
 /// [KdbxProblem.credentialsMissing] when there is neither a password nor a key file, [KdbxProblem.keyFile] for a key file that can't

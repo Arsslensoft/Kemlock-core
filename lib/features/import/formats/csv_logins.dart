@@ -171,7 +171,12 @@ List<String> _tags(String folder) {
 /// Bitwarden's `fields` cell: a line `name: value` each.
 List<CustomField> _customFields(String cell) => [
   for (final line in cell.split(RegExp(r'[\r\n]+')))
-    if (line.indexOf(': ') > 0) CustomField(name: line.substring(0, line.indexOf(': ')).trim(), value: line.substring(line.indexOf(': ') + 2), kind: CustomFieldKind.text),
+    if (line.indexOf(': ') > 0)
+      CustomField(
+        name: line.substring(0, line.indexOf(': ')).trim(),
+        value: line.substring(line.indexOf(': ') + 2),
+        kind: CustomFieldKind.text,
+      ),
 ].where((field) => field.name.isNotEmpty && field.value.isNotEmpty).toList();
 
 bool _truthy(String value) => const {'1', 'true', 'yes'}.contains(value.toLowerCase());

@@ -1,7 +1,6 @@
 import 'item_link.dart';
 import 'json.dart';
 import 'trash.dart';
-import 'vault_entry.dart';
 
 /// COSE's number for ES256, ECDSA with P-256 and SHA-256: the only kind of
 /// passkey Kemlock makes or keeps.

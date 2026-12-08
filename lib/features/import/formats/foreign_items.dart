@@ -81,7 +81,7 @@ String? isoDate(Object? value, {bool seconds = false}) {
   final text = textOf(value);
   if (text == null) return null;
   final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(text);
-  return match == null ? null : match.group(0);
+  return match?.group(0);
 }
 
 /// A custom field, or null when it has no name or nothing in it. A [hidden] one is shown masked.
@@ -89,7 +89,11 @@ CustomField? customField(String? name, Object? value, {bool hidden = false, bool
   final label = name?.trim() ?? '';
   final text = value is bool ? '$value' : textOf(value);
   if (label.isEmpty || text == null) return null;
-  return CustomField(name: label, value: text, kind: checkbox ? CustomFieldKind.boolean : (hidden ? CustomFieldKind.hidden : CustomFieldKind.text));
+  return CustomField(
+    name: label,
+    value: text,
+    kind: checkbox ? CustomFieldKind.boolean : (hidden ? CustomFieldKind.hidden : CustomFieldKind.text),
+  );
 }
 
 /// A month number from 1 to 12 in [value] (`"05"`, `5`), or null.
@@ -164,16 +168,22 @@ class ImportSink {
   void skip(String title, SkipReason reason, {String? detail}) => skips.add(ImportSkip(title, reason, detail: detail));
 
   /// An identity document, with an id of its own.
-  IdentityDocument document(IdentityDocumentType type, String number, {String? country, String? authority, String? issuedOn, String? expiresOn}) =>
-      IdentityDocument(
-        id: newId(),
-        type: type.wire,
-        number: number,
-        issuingCountry: textOf(country),
-        issuingAuthority: textOf(authority),
-        issuedOn: issuedOn,
-        expiresOn: expiresOn,
-      );
+  IdentityDocument document(
+    IdentityDocumentType type,
+    String number, {
+    String? country,
+    String? authority,
+    String? issuedOn,
+    String? expiresOn,
+  }) => IdentityDocument(
+    id: newId(),
+    type: type.wire,
+    number: number,
+    issuingCountry: textOf(country),
+    issuingAuthority: textOf(authority),
+    issuedOn: issuedOn,
+    expiresOn: expiresOn,
+  );
 
   /// Adds a login. A [totp] (an `otpauth://` link, a `steam://` link or a bare secret) becomes a code linked to it; one that can't be
   /// read is listed and the login is kept. A login with nothing in it is listed and left out.

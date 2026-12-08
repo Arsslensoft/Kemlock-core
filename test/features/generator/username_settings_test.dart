@@ -41,7 +41,10 @@ void main() {
       });
       expect(settings.type, UsernameType.forwarded);
       expect(settings.forwarder, ForwarderId.addy);
-      expect(settings.forwarderSettings(ForwarderId.addy), const ForwarderSettings(token: 'a', baseUrl: 'https://addy.me.dev', domain: 'me.dev'));
+      expect(
+        settings.forwarderSettings(ForwarderId.addy),
+        const ForwarderSettings(token: 'a', baseUrl: 'https://addy.me.dev', domain: 'me.dev'),
+      );
       expect(settings.forwarderSettings(ForwarderId.firefoxRelay).token, 'r');
       expect(settings.forwarders.keys, [ForwarderId.addy, ForwarderId.firefoxRelay]);
       final json = settings.toJson();

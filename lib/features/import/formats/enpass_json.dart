@@ -86,7 +86,11 @@ Future<ForeignImport> readEnpass(Map<String, Object?> json, {required String Fun
     final addedAt = epochMillis(item['createdAt'], seconds: true);
     final updatedAt = epochMillis(item['updated_at'], seconds: true);
     final fields = _fields(item['fields']);
-    CustomField? custom(_Field field) => customField(field.label.isEmpty ? field.type : field.label, field.text, hidden: field.sensitive || field.type == 'password' || field.type == 'pin' || field.type == 'totp');
+    CustomField? custom(_Field field) => customField(
+      field.label.isEmpty ? field.type : field.label,
+      field.text,
+      hidden: field.sensitive || field.type == 'password' || field.type == 'pin' || field.type == 'totp',
+    );
     _Field? firstOf(String type) => fields.where((field) => field.type == type && field.text != null).firstOrNull;
 
     switch (textOf(item['category'])) {
@@ -114,7 +118,9 @@ Future<ForeignImport> readEnpass(Map<String, Object?> json, {required String Fun
       case 'identity':
         final used = <_Field>{};
         String? take(List<String> words, [String? type]) {
-          final field = fields.where((field) => (words.contains(field.word) || (type != null && field.type == type)) && field.text != null).firstOrNull;
+          final field = fields
+              .where((field) => (words.contains(field.word) || (type != null && field.type == type)) && field.text != null)
+              .firstOrNull;
           if (field != null) used.add(field);
           return field?.text;
         }

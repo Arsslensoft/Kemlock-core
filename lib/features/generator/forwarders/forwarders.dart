@@ -103,12 +103,12 @@ class FirefoxRelayForwarder extends Forwarder {
     requireConfigured(settings);
     final host = request.host;
     final response = await send(
-      _json('POST', endpoint, {'Authorization': 'Token ${settings.token.trim()}'}, {
-        'enabled': true,
-        'description': request.description,
-        'generated_for': ?host,
-        'used_on': ?host,
-      }),
+      _json(
+        'POST',
+        endpoint,
+        {'Authorization': 'Token ${settings.token.trim()}'},
+        {'enabled': true, 'description': request.description, 'generated_for': ?host, 'used_on': ?host},
+      ),
       settings.token,
     );
     return requireAddress(jsonObject(response)['full_address'], response.statusCode);

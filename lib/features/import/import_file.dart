@@ -138,7 +138,9 @@ String? foreignArchiveText(Uint8List bytes) {
     }
   }
 
-  final data = files.where((file) => baseName(file) == 'export.data').firstOrNull ?? files.where((file) => baseName(file) == 'data.json').firstOrNull;
+  final data =
+      files.where((file) => baseName(file) == 'export.data').firstOrNull ??
+      files.where((file) => baseName(file) == 'data.json').firstOrNull;
   if (data != null) return read(data);
   final csv = files.where((file) => baseName(file).toLowerCase().endsWith('.csv')).toList();
   if (csv.isEmpty) return null;

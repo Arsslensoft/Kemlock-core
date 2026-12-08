@@ -33,7 +33,7 @@ abstract class _BlockStream {
 
 /// ChaCha20 as RFC 8439 has it, from block counter [counter].
 class ChaCha20 extends _BlockStream {
-  ChaCha20(List<int> key, List<int> nonce, {int counter = 0}) : _counter = counter {
+  ChaCha20(List<int> key, List<int> nonce, {this._counter = 0}) {
     if (key.length != 32) throw ArgumentError.value(key.length, 'key', 'must be 32 bytes');
     if (nonce.length != 12) throw ArgumentError.value(nonce.length, 'nonce', 'must be 12 bytes');
     final words = Uint8List.fromList([...key, ...nonce]).buffer.asByteData();

@@ -22,7 +22,13 @@ void main() {
     });
 
     test('round-trips a username with the service that made it', () {
-      const item = GeneratedPassword(password: 'a@mozmail.com', site: 'shop.com', at: 7, kind: GeneratedKind.username, via: 'Firefox Relay');
+      const item = GeneratedPassword(
+        password: 'a@mozmail.com',
+        site: 'shop.com',
+        at: 7,
+        kind: GeneratedKind.username,
+        via: 'Firefox Relay',
+      );
       expect(item.toJson(), {'password': 'a@mozmail.com', 'site': 'shop.com', 'at': 7, 'kind': 'username', 'via': 'Firefox Relay'});
       expect(GeneratedPassword.fromJson(item.toJson()), item);
       expect(item.keepDays, generatedUsernameDays);

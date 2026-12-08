@@ -1177,9 +1177,7 @@ class KmSpaceSync {
       if (key == null) {
         return noSpaceNames;
       }
-      return spaceNamesOf(
-        await openCommittedNames(chain: chain, served: served, spaceKey: key, spaceKeyVersion: keyring.spaceKeyVersion),
-      );
+      return spaceNamesOf(await openCommittedNames(chain: chain, served: served, spaceKey: key, spaceKeyVersion: keyring.spaceKeyVersion));
     } finally {
       keyring.dispose();
     }

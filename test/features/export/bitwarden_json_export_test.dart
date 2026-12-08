@@ -35,7 +35,10 @@ void main() {
     username: 'me',
     password: 'pw,"1"',
     websites: const ['mail.example.com'],
-    uris: const [WebsiteRule('https://mail.example.com/login', match: WebsiteMatch.exact), WebsiteRule('example.com')],
+    uris: const [
+      WebsiteRule('https://mail.example.com/login', match: WebsiteMatch.exact),
+      WebsiteRule('example.com'),
+    ],
     note: 'a note',
     tags: const ['Work / Mail'],
     pinned: true,
@@ -83,7 +86,10 @@ void main() {
     });
 
     test('keeps the Bitwarden header, which the other managers read', () {
-      expect(exportLoginsCsv([], []).split('\n').first, 'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp');
+      expect(
+        exportLoginsCsv([], []).split('\n').first,
+        'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp',
+      );
     });
   });
 
@@ -137,12 +143,21 @@ void main() {
     });
 
     test('reads back through the Bitwarden importer as what it was made from', () async {
-      final result = await exportBitwardenJson(logins: [login], accounts: [account], cards: const [card], identities: [identity], notes: [note]);
+      final result = await exportBitwardenJson(
+        logins: [login],
+        accounts: [account],
+        cards: const [card],
+        identities: [identity],
+        notes: [note],
+      );
 
       final back = await readPasswordManager(ImportSource.bitwarden, result.text, newId: _ids(), now: 1);
 
       final read = back.logins.single;
-      expect((read.name, read.username, read.password, read.note, read.tags, read.isPinned), (login.name, login.username, login.password, login.note, ['Work / Mail'], true));
+      expect(
+        (read.name, read.username, read.password, read.note, read.tags, read.isPinned),
+        (login.name, login.username, login.password, login.note, ['Work / Mail'], true),
+      );
       expect(read.rules.map((r) => (r.uri, r.match)), [('https://mail.example.com/login', WebsiteMatch.exact), ('example.com', null)]);
       expect(read.fields.map((f) => (f.name, f.value, f.kind)), [('Region', 'EU', 'text'), ('Answer', 'blue', 'hidden')]);
       expect(read.previousPasswords!.single.password, 'older');
@@ -155,9 +170,22 @@ void main() {
 
     test('exports an SSH key and counts the keys that have no Bitwarden item', () async {
       final parsed = await crypto.readPrivateKey(File('test/fixtures/keys/openssh/ed25519').readAsStringSync());
-      final ssh = vaultKeyOf(parsed.withKind(crypto.KeyKind.ssh), id: 'k9', name: 'Deploy', origin: KeyOrigin.imported).copyWith(addedAt: 1);
+      final ssh = vaultKeyOf(
+        parsed.withKind(crypto.KeyKind.ssh),
+        id: 'k9',
+        name: 'Deploy',
+        origin: KeyOrigin.imported,
+      ).copyWith(addedAt: 1);
       final pgp = ssh.copyWith(); // Same bytes, but not an SSH key below
-      final other = VaultKey(id: 'k8', name: 'Signer', kind: KeyKind.signing, algorithm: 'ed25519', privateKey: ssh.privateKey, origin: KeyOrigin.imported, addedAt: 1);
+      final other = VaultKey(
+        id: 'k8',
+        name: 'Signer',
+        kind: KeyKind.signing,
+        algorithm: 'ed25519',
+        privateKey: ssh.privateKey,
+        origin: KeyOrigin.imported,
+        addedAt: 1,
+      );
 
       final result = await exportBitwardenJson(keys: [ssh, other, pgp]);
 
@@ -173,10 +201,19 @@ void main() {
       final text = File('test/fixtures/import/managers/bitwarden.json').readAsStringSync();
       final first = await readPasswordManager(ImportSource.bitwarden, text, newId: _ids(), now: 1);
 
-      final exported = await exportBitwardenJson(logins: first.logins, accounts: first.accounts, cards: first.cards, identities: first.identities, notes: first.notes);
+      final exported = await exportBitwardenJson(
+        logins: first.logins,
+        accounts: first.accounts,
+        cards: first.cards,
+        identities: first.identities,
+        notes: first.notes,
+      );
       final again = await readImport(exported.text, detectImport(exported.text)!);
 
-      expect((again.logins.length, again.cards.length, again.identities.length, again.notes.length), (first.logins.length, first.cards.length, first.identities.length, first.notes.length));
+      expect(
+        (again.logins.length, again.cards.length, again.identities.length, again.notes.length),
+        (first.logins.length, first.cards.length, first.identities.length, first.notes.length),
+      );
     });
   });
 }

@@ -93,7 +93,10 @@ void main() {
 
   test('an invitation names the contact, the kind and the wait; the steps take no body', () async {
     final seen = <Seen>[];
-    final access = KmEmergencyAccess(connection: testConnection((request, body) async => jsonResponse(_grant('invited')), seen), account: grantorAccount());
+    final access = KmEmergencyAccess(
+      connection: testConnection((request, body) async => jsonResponse(_grant('invited')), seen),
+      account: grantorAccount(),
+    );
 
     await access.invite(' friend@example.com ', 'view', 7);
     await access.accept(_grantId);
@@ -103,13 +106,16 @@ void main() {
     await access.revoke(_grantId);
 
     expect(seen.first.body, {'email': 'friend@example.com', 'kind': 'view', 'waitDays': 7});
-    expect([for (final s in seen.skip(1)) '${s.method} ${s.path}'], [
-      'POST /emergency/grants/$_grantId/accept',
-      'POST /emergency/grants/$_grantId/initiate',
-      'POST /emergency/grants/$_grantId/approve',
-      'POST /emergency/grants/$_grantId/reject',
-      'DELETE /emergency/grants/$_grantId',
-    ]);
+    expect(
+      [for (final s in seen.skip(1)) '${s.method} ${s.path}'],
+      [
+        'POST /emergency/grants/$_grantId/accept',
+        'POST /emergency/grants/$_grantId/initiate',
+        'POST /emergency/grants/$_grantId/approve',
+        'POST /emergency/grants/$_grantId/reject',
+        'DELETE /emergency/grants/$_grantId',
+      ],
+    );
     expect(() => access.invite('a@b.co', 'both', 7), throwsArgumentError);
     expect(() => access.invite('a@b.co', 'view', 91), throwsArgumentError);
   });

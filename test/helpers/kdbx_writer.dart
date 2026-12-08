@@ -24,7 +24,8 @@ const _kdfUuids = {
   TestKdf.argon2id: '9e298b1956db4773b23dfc3ec6f0a1e6',
 };
 
-Uint8List fromHex(String hex) => Uint8List.fromList([for (var i = 0; i < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)]);
+Uint8List fromHex(String hex) =>
+    Uint8List.fromList([for (var i = 0; i < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)]);
 
 Uint8List _seed(int length, int salt) => Uint8List.fromList([for (var i = 0; i < length; i++) (i * 7 + salt) & 0xff]);
 
@@ -35,9 +36,8 @@ Uint8List u64(int value) => Uint8List(8)..buffer.asByteData().setUint64(0, value
 Uint8List _join(List<List<int>> parts) => Uint8List.fromList([for (final part in parts) ...part]);
 
 /// The composite key of a password and the 32 bytes of a key file's data, by the rule of KeePass.
-Uint8List testComposite({String? password, Uint8List? keyData}) => Uint8List.fromList(
-  hash.sha256.convert([if (password != null) ...hash.sha256.convert(utf8.encode(password)).bytes, ...?keyData]).bytes,
-);
+Uint8List testComposite({String? password, Uint8List? keyData}) =>
+    Uint8List.fromList(hash.sha256.convert([if (password != null) ...hash.sha256.convert(utf8.encode(password)).bytes, ...?keyData]).bytes);
 
 /// The settings of a KDBX file to write.
 class KdbxOptions {
@@ -82,9 +82,8 @@ Future<Uint8List> _innerKeyStream(int innerStream, Uint8List key, int length) as
   final zeros = Uint8List(length);
   if (innerStream == 3) {
     final digest = hash.sha512.convert(key).bytes;
-    final box = await c.Chacha20(
-      macAlgorithm: c.MacAlgorithm.empty,
-    ).encrypt(zeros, secretKey: c.SecretKey(digest.sublist(0, 32)), nonce: digest.sublist(32, 44));
+    final box = await c.Chacha20(macAlgorithm: c.MacAlgorithm.empty)
+        .encrypt(zeros, secretKey: c.SecretKey(digest.sublist(0, 32)), nonce: digest.sublist(32, 44));
     return Uint8List.fromList(box.cipherText);
   }
   final engine = pc.Salsa20Engine()
@@ -171,7 +170,12 @@ Uint8List _variant(List<(int, String, List<int>)> entries) => _join([
 
 /// The KDBX file that holds [xml] under [composite]. `<!--BINARIES-->` in [xml] becomes KDBX 3's list of [binaries] and `@@HEADERHASH@@`
 /// the header's hash; KDBX 4 keeps the binaries in the inner header.
-Future<Uint8List> writeKdbx(String xml, Uint8List composite, {KdbxOptions options = const KdbxOptions(), List<Uint8List> binaries = const []}) async {
+Future<Uint8List> writeKdbx(
+  String xml,
+  Uint8List composite, {
+  KdbxOptions options = const KdbxOptions(),
+  List<Uint8List> binaries = const [],
+}) async {
   final major = options.version;
   final masterSeed = _seed(32, 3);
   final kdfSeed = _seed(32, 5);
@@ -219,8 +223,7 @@ Future<Uint8List> writeKdbx(String xml, Uint8List composite, {KdbxOptions option
   var body = xml;
   if (major == 3) {
     final pool = [
-      for (var i = 0; i < binaries.length; i++)
-        '<Binary ID="$i" Compressed="True">${base64.encode(gzip.encode(binaries[i]))}</Binary>',
+      for (var i = 0; i < binaries.length; i++) '<Binary ID="$i" Compressed="True">${base64.encode(gzip.encode(binaries[i]))}</Binary>',
     ];
     body = body.replaceAll('<!--BINARIES-->', pool.isEmpty ? '' : '<Binaries>${pool.join()}</Binaries>');
     body = body.replaceAll('@@HEADERHASH@@', base64.encode(hash.sha256.convert(headerBytes).bytes));
@@ -269,7 +272,8 @@ Future<Uint8List> writeKdbx(String xml, Uint8List composite, {KdbxOptions option
 
   final hmacKey = hash.sha512.convert([...masterSeed, ...transformed, 1]).bytes;
   List<int> blockKey(List<int> index) => hash.sha512.convert([...index, ...hmacKey]).bytes;
-  List<int> mac(List<int> index, List<int> data) => hash.Hmac(hash.sha256, blockKey(index)).convert([...index, ...u32(data.length), ...data]).bytes;
+  List<int> mac(List<int> index, List<int> data) =>
+      hash.Hmac(hash.sha256, blockKey(index)).convert([...index, ...u32(data.length), ...data]).bytes;
   final headerMac = hash.Hmac(hash.sha256, blockKey(List.filled(8, 0xff))).convert(headerBytes).bytes;
   return _join([
     headerBytes,
