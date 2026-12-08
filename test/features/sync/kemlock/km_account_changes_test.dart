@@ -10,8 +10,10 @@ import 'package:http/testing.dart';
 import 'package:kemlock_core/crypto/account/argon2id.dart';
 import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/password_wrap.dart';
+import 'package:kemlock_core/crypto/account/secret_key.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_account_changes.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_secret_key_store.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_session.dart';
 import 'package:test/test.dart';
 
@@ -41,6 +43,8 @@ void main() {
   late List<KmSession> saved;
   late Uint8List record;
   late KmAccountChanges changes;
+  late MemoryKmSecretKeyStore pins;
+  var preloginSecretKeyVersion = 0;
 
   Future<http.Response> server(http.Request request, Object? body) async {
     final route = '${request.method} ${request.url.path.replaceFirst('/kem/v1', '')}';
@@ -49,7 +53,7 @@ void main() {
       case 'POST /auth/prelogin':
         return jsonResponse({
           'kdf': {'memoryKib': 65536, 'iterations': 3, 'parallelism': 4, 'salt': b64urlEncode(fakeSalt)},
-          'secretKeyVersion': 0,
+          'secretKeyVersion': preloginSecretKeyVersion,
           'authProtocolVersion': 1,
         });
       case 'POST /auth/opaque/start':
@@ -74,10 +78,13 @@ void main() {
   setUp(() async {
     seen = [];
     saved = [];
+    preloginSecretKeyVersion = 0;
+    pins = MemoryKmSecretKeyStore();
     record = FakeKmOpaque.record(await deriveMasterKey('old password 12', fakeSalt, runner: cheapArgon2));
     changes = KmAccountChanges(
       connection: testConnection(server, seen, saved: saved),
       opaque: FakeKmOpaque(),
+      pins: pins,
       argon2: cheapArgon2,
     );
   });
@@ -179,6 +186,87 @@ void main() {
       throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.unsupported)),
     );
     expect(seen.where((s) => s.method == 'PUT'), isEmpty);
+  });
+
+  test('a prelogin with a lower Secret Key version than the profile says stops before any password-derived value leaves (H1)', () async {
+    final held = KmHeldSecretKey(v1: KmSecretKey.generate());
+    preloginSecretKeyVersion = 0;
+
+    await expectLater(
+      changes.changePassword(
+        profile: _profile(secretKeyVersion: 1),
+        account: testAccount(),
+        current: 'old password 12',
+        next: 'new password 34',
+        secretKey: held,
+      ),
+      throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.downgrade)),
+    );
+    expect(seen.any((s) => s.path == '/auth/opaque/start'), isFalse);
+    expect(seen.any((s) => s.method == 'PUT'), isFalse);
+  });
+
+  test('a profile that says no Secret Key after this phone saw one is a downgrade, in the proof and in the new record (H1)', () async {
+    await pins.pinSecretKeyVersion(kmTestServer, 'me@example.com', 1);
+    final held = KmHeldSecretKey(v1: KmSecretKey.generate());
+
+    // The prelogin lies too: the pin refuses it before Argon2id
+    await expectLater(
+      changes.proveCurrent(_profile(), 'old password 12', secretKey: held),
+      throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.downgrade)),
+    );
+    expect(seen.any((s) => s.path == '/auth/opaque/start'), isFalse);
+
+    // A prelogin that is honest and a profile that lies: the new record is refused, nothing is registered
+    preloginSecretKeyVersion = 1;
+    await expectLater(
+      changes.newCredential(_profile(), testAccount(), 'new password 34', secretKey: held, provedSecretKeyVersion: 1),
+      throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.downgrade)),
+    );
+    expect(seen.any((s) => s.path == '/account/credentials/start'), isFalse);
+  });
+
+  test('a new record is made at the version the password was proved with, and a profile that says less is refused (H1)', () async {
+    final held = KmHeldSecretKey(v1: KmSecretKey.generate());
+    preloginSecretKeyVersion = 1;
+    record = FakeKmOpaque.record(
+      derive2skdAuthSecret(
+        passwordKey: await deriveMasterKey('old password 12', fakeSalt, runner: cheapArgon2),
+        secretKey: held.v1!.bytes,
+        salt: fakeSalt,
+      ),
+    );
+    final proof = await changes.proveCurrent(_profile(secretKeyVersion: 1), 'old password 12', secretKey: held);
+    expect(proof.secretKeyVersion, 1);
+
+    await expectLater(
+      changes.newCredential(_profile(), testAccount(), 'new password 34', secretKey: held, provedSecretKeyVersion: proof.secretKeyVersion),
+      throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.downgrade)),
+    );
+
+    final credential = await changes.newCredential(
+      _profile(secretKeyVersion: 1),
+      testAccount(),
+      'new password 34',
+      secretKey: held,
+      provedSecretKeyVersion: proof.secretKeyVersion,
+    );
+    expect(credential['secretKeyVersion'], 1);
+    expect(await pins.minSecretKeyVersion(kmTestServer, 'me@example.com'), 1, reason: 'a verified proof is pinned, as a sign-in pins');
+  });
+
+  test('an auth protocol lower than the phone pinned is a downgrade (H1)', () async {
+    await pins.pinAuthProtocolVersion(kmTestServer, 'me@example.com', 2);
+
+    await expectLater(
+      changes.proveCurrent(_profile(), 'old password 12'),
+      throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.downgrade)),
+    );
+    await expectLater(
+      changes.newCredential(_profile(), testAccount(), 'new password 34'),
+      throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.downgrade)),
+    );
+    expect(seen, isEmpty);
   });
 
   test('a new address registers the record under it and waits for its link', () async {

@@ -33,6 +33,7 @@ import '../../../models/json.dart';
 import 'km_account.dart';
 import 'km_api.dart';
 import 'km_auth_api.dart';
+import 'km_secret_key_store.dart';
 import 'km_session.dart';
 import 'km_signin.dart' show KmOpaque, KmOpaque2, Opaque2KmOpaque2, checkArgon2Bounds;
 
@@ -55,6 +56,11 @@ enum KmAccountIssue {
   /// A step the server needs a fresh proof for was given none.
   proofNeeded,
 }
+
+/// A password proof ([body], the last two messages of a fresh OPAQUE login as `{loginState, finalization}`) and the Secret Key
+/// version it was made with: a new record must be made at no lower one (`newCredential`), or a server that answers the profile
+/// with a lower version than the proof used would strip the Secret Key off the account.
+typedef KmPasswordProof = ({Map<String, Object?> body, int secretKeyVersion});
 
 /// An account change that stopped.
 class KmAccountError implements Exception {
@@ -179,6 +185,7 @@ class KmAccountChanges {
     required this.opaque,
     this.opaque2 = const Opaque2KmOpaque2(),
     this.pinnedOpaque2ServerKey,
+    this.pins,
     this.argon2 = isolateArgon2id,
     this.clock = DateTime.now,
   });
@@ -193,6 +200,11 @@ class KmAccountChanges {
   /// the server's config advertises is trusted, as a sign-in with no pin does; with it, a server that advertises another
   /// key is refused as a [KmAccountIssue.downgrade].
   final Uint8List? pinnedOpaque2ServerKey;
+
+  /// The downgrade pins this phone keeps for the account (the highest `secretKeyVersion` and `authProtocolVersion` it saw
+  /// verified, by server and address). With them, a proof or a new record at a lower version than a pin is refused as a
+  /// [KmAccountIssue.downgrade], whatever the server says; without them only the profile and the prelogin are compared.
+  final KmSecretKeyStore? pins;
   final Argon2idRunner argon2;
   final DateTime Function() clock;
 
@@ -224,13 +236,31 @@ class KmAccountChanges {
 
   // ─── Proving the password, and making the next record ──────────────────
 
-  /// The last two messages of a fresh OPAQUE login for [profile]'s account, as `{loginState, finalization}`.
-  Future<Map<String, Object?>> proveCurrent(
+  /// The lowest `secretKeyVersion` a proof or a record may use for [profile]'s account: the profile's own and this phone's pin.
+  Future<int> _minSecretKeyVersion(KmProfile profile) async {
+    final pinned = await pins?.minSecretKeyVersion(_server, profile.email) ?? 0;
+    return pinned > profile.secretKeyVersion ? pinned : profile.secretKeyVersion;
+  }
+
+  /// The account's protocol ([_protocolOf]), refused as a downgrade when it is lower than this phone's pin for the address.
+  Future<int> _checkedProtocol(KmProfile profile) async {
+    final protocol = _protocolOf(profile);
+    final pinned = await pins?.minAuthProtocolVersion(_server, profile.email) ?? 1;
+    if (protocol < pinned) {
+      throw KmAccountError(KmAccountIssue.downgrade, detail: 'the profile says authProtocolVersion $protocol, this phone saw $pinned');
+    }
+    return protocol;
+  }
+
+  /// The last two messages of a fresh OPAQUE login for [profile]'s account, as `{loginState, finalization}` ([KmPasswordProof.body]),
+  /// with the Secret Key version they were made with.
+  Future<KmPasswordProof> proveCurrent(
     KmProfile profile,
     String password, {
     KmHeldSecretKey secretKey = const KmHeldSecretKey(),
   }) async {
-    final protocol = _protocolOf(profile);
+    final protocol = await _checkedProtocol(profile);
+    final minSecretKey = await _minSecretKeyVersion(profile);
     final auth = KmAuthApi(_api, clock: clock);
     final prelogin = await auth.prelogin(_server, profile.email);
     // Said before Argon2id runs: a server that answers with another protocol than the account's is not the one it was made on
@@ -238,6 +268,14 @@ class KmAccountChanges {
       throw KmAccountError(
         KmAccountIssue.downgrade,
         detail: 'prelogin says authProtocolVersion ${prelogin.authProtocolVersion}, the profile $protocol',
+      );
+    }
+    // A lower Secret Key version than the profile or a pin says would make the proof without the key: nothing derived from the
+    // password goes to a server that asks for that
+    if (prelogin.secretKeyVersion < minSecretKey) {
+      throw KmAccountError(
+        KmAccountIssue.downgrade,
+        detail: 'prelogin says secretKeyVersion ${prelogin.secretKeyVersion}, expected at least $minSecretKey',
       );
     }
     final serverKey = protocol == 2 ? await _verifiedServerKey(prelogin) : null;
@@ -254,7 +292,11 @@ class KmAccountChanges {
         2 => derive2skdAuthSecretV3(passwordKey: masterKey, secretKey: sk!, salt: salt),
         _ => masterKey,
       };
-      if (serverKey != null) return await _proveOpaque2(auth, profile, authSecret, serverKey);
+      if (serverKey != null) {
+        final body = await _proveOpaque2(auth, profile, authSecret, serverKey);
+        await _remember(profile, prelogin.secretKeyVersion, protocol);
+        return (body: body, secretKeyVersion: prelogin.secretKeyVersion);
+      }
       final started = opaque.start(authSecret);
       try {
         final first = await auth.opaqueStart(_server, profile.email, started.request);
@@ -266,7 +308,11 @@ class KmAccountChanges {
           throw KmAccountError(KmAccountIssue.unsupported, detail: e.message);
         }
         wipe(finished.exportKey);
-        return {'loginState': first.loginState, 'finalization': b64urlEncode(finished.finalization)};
+        await _remember(profile, prelogin.secretKeyVersion, protocol);
+        return (
+          body: {'loginState': first.loginState, 'finalization': b64urlEncode(finished.finalization)},
+          secretKeyVersion: prelogin.secretKeyVersion,
+        );
       } finally {
         final state = started.state;
         if (state is OpaqueLoginState) state.dispose();
@@ -275,6 +321,14 @@ class KmAccountChanges {
       if (authSecret != null && !identical(authSecret, masterKey)) wipe(authSecret);
       wipe(masterKey);
     }
+  }
+
+  /// Pins what a verified proof used, as a sign-in does: the server proved the password record (its OPAQUE answer verified).
+  Future<void> _remember(KmProfile profile, int secretKeyVersion, int protocol) async {
+    final store = pins;
+    if (store == null) return;
+    await store.pinSecretKeyVersion(_server, profile.email, secretKeyVersion);
+    await store.pinAuthProtocolVersion(_server, profile.email, protocol);
   }
 
   /// The account's protocol, or an [KmAccountIssue.unsupported] error for one this version doesn't know.
@@ -384,11 +438,21 @@ class KmAccountChanges {
     String password, {
     String? email,
     KmHeldSecretKey secretKey = const KmHeldSecretKey(),
+    int provedSecretKeyVersion = 0,
   }) async {
-    final protocol = _protocolOf(profile);
+    final protocol = await _checkedProtocol(profile);
     const settings = Argon2idSettings();
+    // The new record keeps the Secret Key the password was just proved with, and no lower one than the phone pinned: a profile
+    // that says less than either is a server taking the Secret Key off the account
+    final pinned = await pins?.minSecretKeyVersion(_server, profile.email) ?? 0;
+    final version = [provedSecretKeyVersion, pinned, profile.secretKeyVersion].reduce((a, b) => a > b ? a : b);
+    if (profile.secretKeyVersion < version) {
+      throw KmAccountError(
+        KmAccountIssue.downgrade,
+        detail: 'the profile says secretKeyVersion ${profile.secretKeyVersion}, the proof used $provedSecretKeyVersion and this phone saw $pinned',
+      );
+    }
     final salt = randomBytes(Argon2idSettings.saltLength);
-    final version = profile.secretKeyVersion;
     final sk = secretKey.bytesFor(version);
     // Asked before Argon2id: a server whose key doesn't verify gets nothing derived from the password
     final serverKey = protocol == 2 ? await _activeServerKey() : null;
@@ -503,13 +567,19 @@ class KmAccountChanges {
   }) async {
     _needsProof(profile, proof);
     final reauth = await proveCurrent(profile, current, secretKey: secretKey);
-    final credential = await newCredential(profile, account, next, secretKey: secretKey);
+    final credential = await newCredential(
+      profile,
+      account,
+      next,
+      secretKey: secretKey,
+      provedSecretKeyVersion: reauth.secretKeyVersion,
+    );
     final Map<String, Object?> answer;
     try {
       answer = await _call(
         'PUT',
         '/account/password',
-        body: {...reauth, ...credential, 'signOutOthers': signOutOthers, 'proof': ?_proofOf(proof)},
+        body: {...reauth.body, ...credential, 'signOutOthers': signOutOthers, 'proof': ?_proofOf(proof)},
       );
     } on KmError catch (e) {
       throw _wrongPassword(e) ?? e;
@@ -534,10 +604,17 @@ class KmAccountChanges {
     _needsProof(profile, proof);
     final email = newEmail.trim().toLowerCase();
     final reauth = await proveCurrent(profile, current, secretKey: secretKey);
-    final credential = await newCredential(profile, account, current, email: email, secretKey: secretKey);
+    final credential = await newCredential(
+      profile,
+      account,
+      current,
+      email: email,
+      secretKey: secretKey,
+      provedSecretKeyVersion: reauth.secretKeyVersion,
+    );
     final Map<String, Object?> answer;
     try {
-      answer = await _call('POST', '/account/email', body: {...reauth, ...credential, 'email': email, 'proof': ?_proofOf(proof)});
+      answer = await _call('POST', '/account/email', body: {...reauth.body, ...credential, 'email': email, 'proof': ?_proofOf(proof)});
     } on KmError catch (e) {
       throw _wrongPassword(e) ?? e;
     }
@@ -570,7 +647,7 @@ class KmAccountChanges {
     _needsProof(profile, proof);
     final reauth = await proveCurrent(profile, password, secretKey: secretKey);
     try {
-      await _call('DELETE', '/account', body: {...reauth, 'proof': ?_proofOf(proof)});
+      await _call('DELETE', '/account', body: {...reauth.body, 'proof': ?_proofOf(proof)});
     } on KmError catch (e) {
       throw _wrongPassword(e) ?? e;
     }
