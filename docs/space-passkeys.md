@@ -43,8 +43,8 @@ setting a person sees is "Members can use shared passkeys", which is **on by def
 defaults to false, like every other flag (`defaultPolicies`).
 
 A record written before the flag existed leaves it out. `readPolicies` accepts that (the flag is in `optionalPolicyFlags`) and
-reads it as off, so every signed chain stays valid, and a record that spells out `false` reads the same as one that leaves it out.
-Writers (the web vault, the server's chain codec) therefore write the member only while it is on: a chain whose Owner never turns the
+reads it as off, so every signed chain stays valid. A record that spells out `false` is refused as malformed (as the server's codec
+does): a record has one canonical spelling. Writers (the web vault, the server's chain codec) therefore write the member only while it is on: a chain whose Owner never turns the
 setting on stays readable by clients from before this change, and only a record that holds `true` is malformed to them, as any
 member a client doesn't know is.
 
