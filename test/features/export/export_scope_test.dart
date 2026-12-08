@@ -8,6 +8,7 @@ import 'package:kemlock_core/features/sync/sync_merge.dart' show Lists;
 import 'package:kemlock_core/models/backup_service.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
+import 'package:kemlock_core/models/passkey.dart';
 import 'package:kemlock_core/models/secure_note.dart';
 import 'package:test/test.dart';
 
@@ -18,6 +19,17 @@ Login _login(String id, {String? spaceId}) =>
     Login(id: id, name: 'Login $id', username: 'me', password: 'pw', spaceId: spaceId, addedAt: 1);
 
 SecureNote _note(String id, {String? spaceId}) => SecureNote(id: id, title: 'Note $id', spaceId: spaceId, addedAt: 1);
+
+Passkey _passkey(String id, {String? spaceId}) => Passkey(
+  id: id,
+  credentialId: 'cred-$id',
+  rpId: 'example.com',
+  userHandle: 'aA',
+  userName: 'me',
+  privateKey: 'KEY',
+  spaceId: spaceId,
+  addedAt: 1,
+);
 
 BackupService _service(String id, {String? spaceId}) =>
     BackupService(id: id, serviceName: 'Service $id', codes: const [], spaceId: spaceId, addedAt: 1);
@@ -54,6 +66,20 @@ void main() {
       // An empty space id is no space
       expect(scope.lists.logins.map((l) => l.id), ['l', 'j']);
       expect(scope.spaceItems, 4);
+    });
+
+    test('leaves out the passkeys of a shared space too, and keeps the vault\'s own', () {
+      final scope = exportScope(
+        Lists(
+          passkeys: [
+            _passkey('p'),
+            _passkey('q', spaceId: 'family'),
+          ],
+        ),
+      );
+
+      expect(scope.lists.passkeys.map((p) => p.id), ['p']);
+      expect(scope.spaceItems, 1);
     });
 
     test('for the QR codes keeps only codes and backup services, and counts nothing else', () {

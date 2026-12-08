@@ -52,13 +52,28 @@ void main() {
       expect(Passkey.fromJson(const {'id': 'p2', 'credentialId': 'AA', 'rpId': 'x.com'}).algorithm, coseEs256);
     });
 
-    test('never belongs to a space', () {
+    test('belongs to the vault, or to the space it was moved into', () {
+      final own = Passkey.fromJson(_json);
+      expect(own.spaceId, isNull);
+      expect(own.toJson().containsKey('spaceId'), isFalse);
+
+      final shared = own.inSpace('space-2');
+      expect(shared.spaceId, 'space-2');
+      expect(shared.toJson()['spaceId'], 'space-2');
+      expect(shared.extra, own.extra);
+      expect(Passkey.fromJson(jsonDecode(jsonEncode(shared.toJson())) as Map<String, Object?>), shared);
+      // Moved back out, or into the vault with an empty id
+      expect(shared.inSpace(null).spaceId, isNull);
+      expect(shared.inSpace('').toJson().containsKey('spaceId'), isFalse);
+    });
+
+    test('reads the space it was written in, and keeps its key through a move', () {
       final passkey = Passkey.fromJson({..._json, 'spaceId': 'space-1'});
 
-      expect(passkey.spaceId, isNull);
-      expect(passkey.inSpace('space-2'), same(passkey));
-      // A spaceId written by something else is kept as it was, not acted on
-      expect(passkey.toJson()['spaceId'], 'space-1');
+      expect(passkey.spaceId, 'space-1');
+      expect(passkey.extra, {'counterSeen': 0});
+      final moved = passkey.inSpace('space-2');
+      expect((moved.privateKey, moved.credentialId, moved.userHandle), (passkey.privateKey, passkey.credentialId, passkey.userHandle));
     });
 
     test('keeps its key and its ids through copyWith, and stamps a change', () {

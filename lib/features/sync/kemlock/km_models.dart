@@ -138,6 +138,7 @@ class KemlockTarget {
 
   /// A copy with the given members changed.
   KemlockTarget copyWith({
+    String? email,
     List<KemlockServer>? servers,
     String? deviceId,
     int? homeEpoch,
@@ -146,7 +147,7 @@ class KemlockTarget {
     Map<String, int>? matchingSeen,
   }) => KemlockTarget(
     accountId: accountId,
-    email: email,
+    email: email ?? this.email,
     servers: servers ?? this.servers,
     deviceId: deviceId ?? this.deviceId,
     homeEpoch: homeEpoch ?? this.homeEpoch,

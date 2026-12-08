@@ -23,6 +23,7 @@ import '../../crypto/keys/keys.dart' as crypto;
 import '../../models/backup_service.dart';
 import '../../models/contact.dart';
 import '../../models/identity.dart';
+import '../../models/item_history.dart';
 import '../../models/json.dart';
 import '../../models/key_account.dart';
 import '../../models/login.dart';
@@ -31,11 +32,14 @@ import '../../models/passkey.dart';
 import '../../models/payment_card.dart';
 import '../../models/report_settings.dart';
 import '../../models/secure_note.dart';
+import '../../models/trash.dart';
 import '../../models/vault_entry.dart';
 import '../../models/vault_file.dart';
 import '../../models/vault_key.dart';
 import '../keys/key_bridge.dart' show grownPgpKey, keyIdentity;
 import '../spaces/space_head_store.dart' show SpaceAnchors;
+
+const _dayMs = 24 * 60 * 60 * 1000;
 
 /// How long a deletion is remembered for devices that haven't synced since: 180 days, in ms.
 const tombstoneTtlMs = 180 * 24 * 60 * 60 * 1000;
@@ -70,8 +74,8 @@ class Tombstone {
 
 /// A vault's entries, or one scope's: accounts, backup services, keys,
 /// notes and passkeys, the accounts kept on a security key, contacts, and
-/// logins, cards, identities and files, and the account's report settings. Passkeys, on-key accounts, contacts and the
-/// report settings are only ever in the vault's own scope; logins, cards, identities and files follow accounts into spaces.
+/// logins, cards, identities and files, and the account's report settings. On-key accounts, contacts and the report settings are
+/// only ever in the vault's own scope; passkeys, logins, cards, identities and files follow accounts into spaces.
 class Lists {
   const Lists({
     this.accounts = const [],
@@ -292,7 +296,17 @@ Object? _sortKeys(Object? value) => switch (value) {
 List<T> stampChanged<T extends VaultEntry<T>>(List<T> next, List<T> previous, {int? now}) {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final before = {for (final entry in previous) entry.id: _withoutStamp(entry)};
-  return [for (final entry in next) before[entry.id] == _withoutStamp(entry) ? entry : entry.stamped(at)];
+  final was = {for (final entry in previous) entry.id: entry};
+  return [
+    for (final entry in next)
+      if (before[entry.id] == _withoutStamp(entry))
+        entry
+      else if (was[entry.id] case final old?)
+        // A change to an item that was there: what it held goes among its earlier versions (lib/models/item_history.dart)
+        keepingChange(entry.stamped(at), old, at: at)
+      else
+        entry.stamped(at),
+  ];
 }
 
 /// The entries of one scope: the vault's own (null) or one shared space's.
@@ -301,14 +315,14 @@ List<T> inScope<T extends VaultEntry<T>>(List<T> list, String? scope) => [
     if (entry.spaceId == scope) entry,
 ];
 
-/// The entries of one scope. Passkeys, on-key accounts and contacts belong
-/// to the vault's own scope only; logins go with their space, as accounts do.
+/// The entries of one scope. On-key accounts and contacts belong
+/// to the vault's own scope only; passkeys and logins go with their space, as accounts do.
 Lists scopeLists(Lists lists, String? scope) => Lists(
   accounts: inScope(lists.accounts, scope),
   backupServices: inScope(lists.backupServices, scope),
   keys: inScope(lists.keys, scope),
   notes: inScope(lists.notes, scope),
-  passkeys: scope == null ? lists.passkeys : const [],
+  passkeys: inScope(lists.passkeys, scope),
   keyAccounts: scope == null ? lists.keyAccounts : const [],
   contacts: scope == null ? lists.contacts : const [],
   logins: inScope(lists.logins, scope),
@@ -413,12 +427,25 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
 /// Returns the document to write back and to take locally, and the ids it
 /// holds. The document keeps the keys of [remote] this version doesn't know.
 ///
+/// [deletedAt] says when to date the deletion of an id that is in [known] and gone from [local], where the caller knows better than
+/// now: an item deleted from the Trash (delete forever, empty, purge) is dated when it was trashed (`TrashChange.removedAt`), so an
+/// item another device restored or edited since outlives the deletion. Without a date there, the deletion of an item whose copy in
+/// [remote] is in the Trash is dated at that copy's last change (its trash time), and any other at [now]. A date is never later than
+/// [now] and never so old that the cleaning of old deletions would drop it before the entry is gone.
+///
 /// [anchors] is this device's anchors of the account's server spaces in their
 /// stored form (`SpaceAnchors.toJson`), for the vault's own scope only. The
 /// document's `extra` then holds the union of them and [remote]'s
 /// ([syncAnchorsKey]); every other key of `extra` is [remote]'s as before, and
 /// without [anchors] so is this one.
-({SyncDoc doc, List<String> known}) mergeScope(Lists local, List<String> known, SyncDoc? remote, {int? now, Object? anchors}) {
+({SyncDoc doc, List<String> known}) mergeScope(
+  Lists local,
+  List<String> known,
+  SyncDoc? remote, {
+  int? now,
+  Object? anchors,
+  Map<String, int>? deletedAt,
+}) {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final remoteTombs = remote?.deleted ?? const <Tombstone>[];
   // The report settings item is never deleted (docs/security-reports.md, section 7): a device that doesn't carry it in its lists
@@ -434,11 +461,19 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
   }
 
   final here = {...local.ids};
+  // An item deleted from the Trash here (delete forever, empty, purge) is dated when it was trashed, as the server's copy still
+  // holds it: an item another device restored (or edited) since has a later change and outlives the deletion, where a deletion
+  // dated now would delete the restore everywhere (docs/trash.md)
+  final trashedThere = _trashedChanges(remote);
   for (final id in known) {
-    if (!here.contains(id) && !settingsIds.contains(id)) tombs[id] = max(at, tombs[id] ?? 0);
+    if (here.contains(id) || settingsIds.contains(id)) continue;
+    final trashedAt = deletedAt?[id] ?? trashedThere[id];
+    // Never so old that the cleaning below drops it before it deletes the server's copy: that copy would come back
+    final dated = trashedAt == null ? at : min(at, max(trashedAt, at - tombstoneTtlMs + _dayMs));
+    tombs[id] = max(dated, tombs[id] ?? 0);
   }
 
-  tombs.removeWhere((_, deletedAt) => deletedAt < at - tombstoneTtlMs);
+  tombs.removeWhere((_, when) => when < at - tombstoneTtlMs);
 
   final accounts = _dropDuplicateAccounts(
     _mergeEntries(local.accounts, remote?.accounts ?? const <OtpAccount>[], tombs, combine: _keepCounter),
@@ -486,6 +521,30 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
     extra: _withAnchors(remote?.extra ?? const {}, anchors),
   );
   return (doc: doc, known: doc.ids.toList());
+}
+
+/// When each item of [doc] that is in the Trash last changed, which is when it was trashed, by id.
+Map<String, int> _trashedChanges(Lists? doc) {
+  final out = <String, int>{};
+  if (doc == null) return out;
+  void note<T extends Trashable<T>>(List<T> items) {
+    for (final item in items) {
+      if (item.isTrashed) out[item.id] = item.changedAt;
+    }
+  }
+
+  note(doc.accounts);
+  note(doc.backupServices);
+  note(doc.keys);
+  note(doc.notes);
+  note(doc.passkeys);
+  note(doc.keyAccounts);
+  note(doc.contacts);
+  note(doc.logins);
+  note(doc.cards);
+  note(doc.identities);
+  note(doc.files);
+  return out;
 }
 
 /// The key of a sync file's `extra` that carries the anchors of the account's server spaces between its devices
@@ -559,7 +618,7 @@ bool sameDoc(SyncDoc a, SyncDoc b) {
 }
 
 /// This device's lists with one scope replaced by its synced document. A
-/// space's document never brings passkeys, on-key accounts or contacts:
+/// space's document never brings on-key accounts or contacts:
 /// they belong to the vault alone.
 ///
 /// An entry this device holds in another scope moves into [scope] only when
@@ -573,7 +632,7 @@ Lists applyScope(Lists all, String? scope, Lists doc) => Lists(
   backupServices: _placeScope(all.backupServices, scope, doc.backupServices),
   keys: _placeScope(all.keys, scope, doc.keys),
   notes: _placeScope(all.notes, scope, doc.notes),
-  passkeys: scope == null ? _placeScope(all.passkeys, scope, doc.passkeys) : all.passkeys,
+  passkeys: _placeScope(all.passkeys, scope, doc.passkeys),
   keyAccounts: scope == null ? _placeScope(all.keyAccounts, scope, doc.keyAccounts) : all.keyAccounts,
   contacts: scope == null ? _placeScope(all.contacts, scope, doc.contacts) : all.contacts,
   logins: _placeScope(all.logins, scope, doc.logins),
@@ -601,8 +660,9 @@ Set<String> heldElsewhere(Lists all, String? scope, Lists doc) => {
   ..._keptOut(all.cards, scope, doc.cards),
   ..._keptOut(all.identities, scope, doc.identities),
   ..._keptOut(all.files, scope, doc.files),
+  // And passkeys, which a space may hold since 2026-12-07
+  ..._keptOut(all.passkeys, scope, doc.passkeys),
   if (scope == null) ...[
-    ..._keptOut(all.passkeys, scope, doc.passkeys),
     ..._keptOut(all.keyAccounts, scope, doc.keyAccounts),
     ..._keptOut(all.contacts, scope, doc.contacts),
     ..._keptOut(all.settings, scope, doc.settings),
@@ -619,8 +679,22 @@ bool sameLists(Lists a, Lists b) => canonical(a.toJson()) == canonical(b.toJson(
 /// are kept. The winner keeps its own change time, so the next merge of the
 /// two picks it again and adds nothing.
 Login _keepLosingPassword(Login winner, Login other) {
+  var merged = winner;
+  final theirs = other.previousPasswords ?? const <PreviousPassword>[];
+  if (winner.changedAt == other.changedAt && theirs.isNotEmpty) {
+    // Copies changed at the same time: the previous passwords of both, so the result doesn't depend on which copy is local
+    final all = [...?winner.previousPasswords];
+    for (final previous in theirs) {
+      if (previous.password != winner.password && !all.any((kept) => kept.password == previous.password)) all.add(previous);
+    }
+    all.sort((a, b) {
+      final byTime = b.until.compareTo(a.until);
+      return byTime != 0 ? byTime : a.password.compareTo(b.password);
+    });
+    merged = winner.copyWith(previousPasswords: all.take(previousPasswordsKept).toList());
+  }
   final lost = other.password;
-  return lost == null ? winner : winner.keepingPrevious(lost, other.changedAt);
+  return lost == null ? merged : merged.keepingPrevious(lost, other.changedAt);
 }
 
 /// The two copies of the account's settings, field by field: a setting changed on one phone isn't lost to another setting changed on
@@ -649,10 +723,21 @@ List<T> _mergeEntries<T extends VaultEntry<T>>(
     final theirs = merged[entry.id];
     if (theirs == null) {
       merged[entry.id] = entry;
-    } else if (entry.changedAt >= theirs.changedAt) {
-      merged[entry.id] = pick(entry, theirs);
     } else {
-      merged[entry.id] = pick(theirs, entry);
+      var (winner, loser) = entry.changedAt >= theirs.changedAt ? (entry, theirs) : (theirs, entry);
+      final tied = winner.changedAt == loser.changedAt && historyKindOf(winner) != null;
+      if (tied && _tieOrder(loser).compareTo(_tieOrder(winner)) > 0) {
+        // Copies changed at the same time: which is the winner can't depend on which one is this device's, or two devices
+        // would each keep their own and put the other's among the versions, for ever
+        (winner, loser) = (loser, winner);
+      }
+      // What the merge discards, when it said something else, is kept among the winner's versions as a conflict
+      var settled = keepingConflict(pick(winner, loser), loser);
+      if (tied || jsonEquals(contentOf(winner.toJson()), contentOf(loser.toJson()))) {
+        // The earlier versions of both copies, so the result is the same whichever device merges
+        settled = unitingHistory(settled, loser);
+      }
+      merged[entry.id] = settled;
     }
   }
   final out = <T>[];
@@ -665,6 +750,13 @@ List<T> _mergeEntries<T extends VaultEntry<T>>(
   }
   return _sortById(out);
 }
+
+/// What orders two copies changed at the same time: the body without the keys a merge combines on its own.
+String _tieOrder<T extends VaultEntry<T>>(T entry) => canonical(
+  entry.toJson()
+    ..remove(historyKey)
+    ..remove('previousPasswords'),
+);
 
 /// The fingerprint of the key [contact] holds, upper-case hexadecimal; null
 /// when it can't be read.

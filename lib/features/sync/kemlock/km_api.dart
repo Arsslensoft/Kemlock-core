@@ -725,7 +725,8 @@ class KmApi {
     if (query != null) url = url.replace(queryParameters: query);
     final res = await _send(method, url, token: token, json: body, proof: proof, maxBytes: maxBytes, headers: headers);
     if (absentIsNull && res.statusCode == 404) return null;
-    if (res.statusCode == 204) return const {};
+    // 202 Accepted with no body (a mail sent later, such as a new confirmation link) carries nothing to read either
+    if (res.statusCode == 204 || (res.statusCode == 202 && res.bodyBytes.isEmpty)) return const {};
     return _expect(res);
   }
 
@@ -1197,6 +1198,15 @@ KmError _failure(http.Response res, Map<String, Object?>? json) {
   };
 }
 
+/// Whether a request [body] carries a one-time OPAQUE login state (`loginState`, at the top or in a `proof.password`): such a request
+/// is not run again after a 401 (`KmConnection.call`'s `replay`).
+bool kmCarriesLoginState(Object? body) {
+  if (body is! Map<String, Object?>) return false;
+  if (body.containsKey('loginState')) return true;
+  final proof = body['proof'];
+  return proof is Map<String, Object?> && kmCarriesLoginState(proof['password']);
+}
+
 /// Calls the API with a live access token: renews it when it is about to end, or when the server
 /// refuses it, and keeps each new session before the request that uses it, so a crash never leaves
 /// the phone holding a refresh token the server has already used (which ends the session).
@@ -1221,13 +1231,17 @@ class KmConnection {
   static const _margin = Duration(seconds: 30);
 
   /// Runs [request] with the access token. A token that ended, or that the server refuses, is renewed
-  /// once; a session the server ended throws its `sessionEnded` [KmError].
-  Future<T> call<T>(Future<T> Function(String token) request) async {
+  /// once and the request is run again; a session the server ended throws its `sessionEnded` [KmError].
+  ///
+  /// [replay] false is for a request that carries a one-time login state (the proof of the password again: see
+  /// [kmCarriesLoginState]): a 401 for it is the server refusing the password, not a token that ended, and running it again
+  /// would spend a second guess on a state the server already used. The 401 is thrown as it is.
+  Future<T> call<T>(Future<T> Function(String token) request, {bool replay = true}) async {
     if (clock().millisecondsSinceEpoch + _margin.inMilliseconds >= _session.tokens.accessExpiresAt) await _renew(_session.tokens.refresh);
     try {
       return await request(_session.tokens.access);
     } on KmError catch (e) {
-      if (e.problem != KmProblem.auth || e.status != 401) rethrow;
+      if (!replay || e.problem != KmProblem.auth || e.status != 401) rethrow;
       await _renew(_session.tokens.refresh);
       return request(_session.tokens.access);
     }

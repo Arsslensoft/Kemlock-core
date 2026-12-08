@@ -8,6 +8,7 @@ import '../crypto/bytes.dart';
 import '../crypto/kdf.dart';
 import '../crypto/ml_kem.dart';
 import '../crypto/p256.dart';
+import '../features/generator/username_settings.dart';
 import '../models/backup_service.dart';
 import '../models/contact.dart';
 import '../models/generated_password.dart';
@@ -56,6 +57,10 @@ const _keyFileData = 'backmycodes_file_data';
 /// The passwords AutoFill generated that no saved login holds, kept the same
 /// way for 30 days; never synced or exported.
 const _keyGeneratedData = 'backmycodes_generated_data';
+
+/// What the username generator remembers: its kind, the person's address and domain, and each forwarding service's API token. Kept
+/// the same way, once something is chosen; it stays on the device and is in no export, sync file or QR transfer.
+const _keyUsernameGenerator = 'backmycodes_username_generator';
 
 /// What the vault remembers of the accounts on a security key: names, never
 /// secrets (openspec: add-security-key-codes, decision 3). Kept the same
@@ -1528,6 +1533,16 @@ class VaultStore {
 
   Future<void> saveGenerated(List<GeneratedPassword> generated, VaultSession session) =>
       saveEncryptedValue(_keyGeneratedData, [for (final item in generated) item.toJson()], session);
+
+  /// The username generator's settings (kind, addresses, forwarding services and their tokens) of the active vault, the defaults
+  /// when none were saved.
+  Future<UsernameSettings> loadUsernameSettings(VaultSession session) async {
+    final stored = await loadEncryptedValue(_keyUsernameGenerator, session);
+    return stored is Map<String, Object?> ? UsernameSettings.fromJson(stored) : const UsernameSettings();
+  }
+
+  Future<void> saveUsernameSettings(UsernameSettings settings, VaultSession session) =>
+      saveEncryptedValue(_keyUsernameGenerator, settings.toJson(), session);
 
   /// The active vault's contacts, other people's public keys; an empty list
   /// when none were ever saved.

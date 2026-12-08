@@ -11,17 +11,26 @@
 // - **Who may sign what** is the spec's table, taken against the state before and the state after: Manage, Assign,
 //   MayGrant and GroupAdmin, and four rules for every kind: Owners change Owners, nobody widens themselves, access
 //   changes need MayGrant, a confirmed Owner remains.
-// - **Anchor, fork and rollback.** A device keeps, for each space, the epoch and the link of every record it accepted.
-//   A chain that ends before its anchor is a rollback; one with another record at a `seq` it accepted is a fork,
-//   unless that record is a verifying `fence` of a higher epoch, which drops the device's own records from there
-//   (the Owner moved the home, and the old home's later records never become part of the chain). Both refusals leave
-//   the device its anchor and its last state, and seal nothing new.
+// - **Anchor, fork and rollback.** A device keeps, for each space, the epoch and the link of every record it accepted,
+//   and the confirmed Owners of the state it accepted with the hash of their bundles. A chain that ends before its
+//   anchor is a rollback; one with another record at a `seq` it accepted is a fork, unless that record is a `fence` of
+//   a higher epoch that the device vouches for, which drops the device's own records from there (the Owner moved the
+//   home, and the old home's later records never become part of the chain). A device vouches for a fence when it holds
+//   the promotion record the fence names, or when the fence's signer is one of the Owners its anchor keeps and the
+//   chain served records the bundle the anchor kept for them just before the fence: an Owner the device's own records
+//   removed, or an old key of an Owner who rekeyed since, vouches for nothing, and an anchor kept without Owners
+//   vouches for no fence. Both refusals leave the device its anchor and its last state, and seal nothing new.
+// - **The end of a chain** is kept for Owners: from `seq` 64,512, or past 60 MiB of record bytes, anyone else may sign
+//   only a `remove` or a `keys` that replaces keys already marked, and from `seq` 65,408, or past 64 MiB less 512 KiB,
+//   only an Owner signs ([endOfChainAllows], a rule of authority).
 //
 // Pure Dart, no Flutter.
 
 library;
 
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as hash;
 
 import '../../crypto/account/bundle.dart';
 import '../../crypto/account/encoding.dart';
@@ -33,12 +42,29 @@ import 'space_state.dart';
 /// The most bytes of links an anchor holds: 65,536 links of 32 bytes.
 const maxAnchorBytes = 2 * 1024 * 1024;
 
+/// A federation promotion record a device holds and verified: the new home's server id and `SHA-256` of the record's
+/// envelope, the pair a `fence` names as its `home` and `promotion`.
+typedef AnchorPromotion = ({String home, Uint8List promotion});
+
 /// What a device keeps of the chain of a space it accepted, its **anchor**: the epoch of the last record it accepted
-/// and the link of every record it accepted, from `seq` 0 to that one (32 bytes each). It never goes back, except by
-/// a fence. A device that lost its anchor can't rebuild it from the server: it starts again from "First contact".
+/// and the link of every record it accepted, from `seq` 0 to that one (32 bytes each), and the confirmed [owners] of the
+/// state it accepted there. It never goes back, except by a fence. A device that lost its anchor can't rebuild it from
+/// the server: it starts again from "First contact".
 final class ChainAnchor {
-  ChainAnchor({required this.epoch, required List<Uint8List> links})
-    : links = List.unmodifiable([for (final link in links) copyBytes(requireLength(link, 32, 'a chain link'))]) {
+  ChainAnchor({
+    required this.epoch,
+    required List<Uint8List> links,
+    Map<String, Uint8List>? owners,
+    List<AnchorPromotion> promotions = const [],
+  }) : links = List.unmodifiable([for (final link in links) copyBytes(requireLength(link, 32, 'a chain link'))]),
+       owners = owners == null
+           ? null
+           : Map.unmodifiable({
+               for (final MapEntry(:key, :value) in owners.entries) key: copyBytes(requireLength(value, 32, 'a bundle hash')),
+             }),
+       promotions = List.unmodifiable([
+         for (final held in promotions) (home: held.home, promotion: copyBytes(requireLength(held.promotion, 32, 'a promotion hash'))),
+       ]) {
     if (epoch < 1 || epoch > 0xffffffff) {
       throw MalformedException('an epoch is from 1 to 2^32 - 1: $epoch');
     }
@@ -47,9 +73,26 @@ final class ChainAnchor {
     }
   }
 
-  /// The anchor of the chain [state] derives from [accepted], null for an empty chain.
-  static ChainAnchor? of(SpaceState state, List<SignedChainEntry> accepted) =>
-      accepted.isEmpty ? null : ChainAnchor(epoch: state.epoch, links: [for (final signed in accepted) signed.entry.hashed]);
+  /// The anchor of the chain [state] derives from [accepted], null for an empty chain. It keeps the confirmed Owners of
+  /// [state] ([ownersOf]).
+  static ChainAnchor? of(SpaceState state, List<SignedChainEntry> accepted) => accepted.isEmpty
+      ? null
+      : ChainAnchor(epoch: state.epoch, links: [for (final signed in accepted) signed.entry.hashed], owners: ownersOf(state));
+
+  /// The confirmed Owners of [state], each with `SHA-256` of the bundle the chain records for them: what a device keeps
+  /// with its anchor, so that a `fence` is vouched for by an Owner's key and not only their id (a leaked old key of an
+  /// Owner who has rekeyed since vouches for nothing).
+  static Map<String, Uint8List> ownersOf(SpaceState state) => {
+    for (final member in state.confirmedMembers)
+      if (member.role == SpaceRole.owner && member.bundle != null) member.id: bundleHash(member.bundle!),
+  };
+
+  /// `SHA-256` of [bundle]'s bytes, as an anchor keeps an Owner's.
+  static Uint8List bundleHash(KeyBundle bundle) => Uint8List.fromList(hash.sha256.convert(bundle.bytes).bytes);
+
+  /// This anchor with [owners] (null for none) and no other change: what is read back from where an anchor's Owners are
+  /// stored beside it (`SpaceAnchors`).
+  ChainAnchor withOwners(Map<String, Uint8List>? owners) => ChainAnchor(epoch: epoch, links: links, owners: owners, promotions: promotions);
 
   /// Reads `{"epoch": n, "links": <base64url of the links, 32 bytes each>}`.
   factory ChainAnchor.fromJson(Object? json) {
@@ -70,6 +113,44 @@ final class ChainAnchor {
 
   /// The link of the record at each `seq`, from 0.
   final List<Uint8List> links;
+
+  /// The confirmed Owners of the state this device accepted at [seq], by account id, each with `SHA-256` of their bundle
+  /// ([ownersOf]); null for an anchor kept without them (one written before they were kept). A `fence` that parts a served
+  /// chain from this anchor is taken only when its signer is one of them, with the bundle kept, or when the device holds
+  /// the promotion the fence names ([promotions]): an anchor with no [owners] vouches for no fence. They are not part of
+  /// what equality compares, which is the chain the anchor stands for.
+  final Map<String, Uint8List>? owners;
+
+  /// The promotion records this device holds and verified, as it was told them: never stored with the anchor, since the
+  /// anchor can't know them; a caller that holds them passes them in.
+  final List<AnchorPromotion> promotions;
+
+  /// Whether this device lets [fence], a record of the served chain whose link differs from this anchor's at its `seq`,
+  /// part the chain from the anchor. [before] is the state of the served chain just before the fence.
+  ///
+  /// True when the device holds the promotion the fence names (its `home` and `promotion` are a pair in [promotions]), or
+  /// when the fence's signer is an Owner in [owners], with a bundle the served chain records for them in [before] whose
+  /// `SHA-256` is the kept one, and is confirmed and an Owner in [before]. An Owner the device's own records removed or
+  /// demoted, an old key of an Owner who has since rekeyed, and an anchor kept without [owners] vouch for nothing.
+  bool vouchesFor(SpaceChainEntry fence, SpaceState before) {
+    final body = readFence(fence.body);
+    for (final held in promotions) {
+      if (held.home == body.home && constantTimeEquals(held.promotion, body.promotion)) {
+        return true;
+      }
+    }
+    final kept = owners?[fence.by];
+    if (kept == null) {
+      return false;
+    }
+    final signer = before.member(fence.by);
+    final bundle = signer?.bundle;
+    return signer != null &&
+        signer.isConfirmed &&
+        signer.role == SpaceRole.owner &&
+        bundle != null &&
+        constantTimeEquals(bundleHash(bundle), kept);
+  }
 
   /// The `seq` of the last record accepted.
   int get seq => links.length - 1;
@@ -141,8 +222,9 @@ typedef FenceCheck = bool Function(int epoch, String home, Uint8List promotion);
 /// the kind's rules against the state, then the authority the chain gave its signer.
 ///
 /// [anchor] is what this device accepted before. A record whose link differs from the anchor's at its `seq` is a
-/// **divergence**, allowed only at a `fence` (then the device's own records from there are dropped, and the anchor's
-/// epoch must be below the fence's) and otherwise [ChainProblem.forked]; a chain that ends before the anchor's last
+/// **divergence**, allowed only at a `fence` the anchor vouches for ([ChainAnchor.vouchesFor]; then the device's own
+/// records from there are dropped, and the anchor's epoch must be below the fence's) and otherwise [ChainProblem.forked]; a
+/// chain that ends before the anchor's last
 /// record, with no divergence, is [ChainProblem.rolledBack]. [fenceCheck] holds a fence to its promotion record. [crypto]
 /// checks the signatures; production code uses the default.
 ///
@@ -177,8 +259,17 @@ Future<ChainResult> verifyChain({
       // Step 1: the anchor
       final held = anchor != null && entry.seq <= anchor.seq ? anchor.links[entry.seq] : null;
       if (divergence == null && held != null && !constantTimeEquals(held, entry.hashed)) {
+        // A divergence is allowed only at a `fence` the device vouches for ("Epochs"); at any other kind, or at a fence
+        // it doesn't vouch for, the chain is forked
         if (entry.kind != ChainKind.fence) {
           throw ChainRefusal(ChainProblem.forked, 'the server has another entry ${entry.seq} than the one this device accepted');
+        }
+        if (!anchor!.vouchesFor(entry, state)) {
+          throw ChainRefusal(
+            ChainProblem.forked,
+            'the fence at ${entry.seq} is not one this device vouches for: its signer is no Owner this device kept with its anchor, '
+            'with that bundle, and it holds no promotion the fence names',
+          );
         }
         divergence = entry.seq;
         divergenceEpoch = entry.epoch;
@@ -319,6 +410,9 @@ Future<void> _checkSignatures(SignedChainEntry signed, KeyBundle signer, ChainCr
 /// 3. **Access changes need MayGrant** of each collection that exists in both and where any member's access differs;
 ///    the member a `remove` removes is left out, Manage covers them.
 /// 4. **A confirmed Owner remains**, which `SpaceState.apply` checks.
+///
+/// Before them all, **the end of the chain** is kept for Owners ([endOfChainAllows]), judged by [SpaceState.chainBytes] of
+/// [after].
 String? chainAuthorityProblem(SpaceState before, SpaceState after, SpaceChainEntry entry) {
   if (entry.kind == ChainKind.create) {
     return null;
@@ -327,6 +421,14 @@ String? chainAuthorityProblem(SpaceState before, SpaceState after, SpaceChainEnt
   if (actor == null || !actor.isConfirmed) {
     return '${entry.by} is not a confirmed member';
   }
+
+  // The end of the chain is kept for Owners: a member can't fill the chain to its cap and leave no room for a `remove` or
+  // a `keys` record
+  final keysMarked = entry.kind == ChainKind.keys && readKeys(entry.body).rotate.every((commitment) => before.isMarked(commitment.key));
+  if (!endOfChainAllows(seq: entry.seq, bytes: after.chainBytes, role: actor.role, kind: entry.kind, keysMarked: keysMarked)) {
+    return 'the end of the chain is kept for owners: a ${actor.role.wire} may not sign a ${entry.kind.wire} at ${entry.seq}';
+  }
+
   final changes = before.accessChangesTo(after);
   final removed = entry.kind == ChainKind.remove ? readRemove(entry.body).member : null;
 
@@ -485,6 +587,43 @@ String? _kindProblem(SpaceState before, SpaceState after, SpaceMember actor, Spa
     case ChainKind.fence:
       return isOwner ? null : 'only an owner signs a fence';
   }
+}
+
+/// The record count from which a chain takes, from anyone but an Owner, only a `remove` or a `keys` that replaces keys
+/// already marked: the last 1,024 records of the chain.
+const chainOpenRecords = maxChainRecords - 1024;
+
+/// The record count from which a chain takes only an Owner's records: the last 128.
+const chainOwnerOnlyRecords = maxChainRecords - 128;
+
+/// The record bytes past which a chain takes the same narrowed set as past [chainOpenRecords]: the last 4 MiB.
+const chainOpenBytes = maxChainBytes - 4 * 1024 * 1024;
+
+/// The record bytes past which a chain takes only an Owner's records: the last 512 KiB.
+const chainOwnerOnlyBytes = maxChainBytes - 512 * 1024;
+
+/// Whether the end of a chain takes a record (the spec's "Limits", "The end of a chain"): [seq] is the record's, [bytes]
+/// the chain's record bytes with it ([SpaceState.chainBytes] of the state it gives), [role] the signer's, [kind] the
+/// record's, and [keysMarked], for a `keys` record, whether every key it replaces is marked now.
+///
+/// An Owner's records are always taken. From the last 1,024 records, or the last 4 MiB, anyone else may sign only a
+/// `remove`, or a `keys` that replaces keys already marked (an Owner's `remove` marked them; one member rotating their own
+/// collection must not use up the room). From the last 128 records, or the last 512 KiB, only an Owner signs.
+bool endOfChainAllows({required int seq, required int bytes, required SpaceRole role, required ChainKind kind, required bool keysMarked}) {
+  if (role == SpaceRole.owner) {
+    return true;
+  }
+  if (seq >= chainOwnerOnlyRecords || bytes > chainOwnerOnlyBytes) {
+    return false;
+  }
+  if (seq >= chainOpenRecords || bytes > chainOpenBytes) {
+    return switch (kind) {
+      ChainKind.remove => true,
+      ChainKind.keys => keysMarked,
+      _ => false,
+    };
+  }
+  return true;
 }
 
 /// Whether [actor] may manage [target]: confirm or change them. An Owner may manage anyone, an Admin anyone but an Owner,

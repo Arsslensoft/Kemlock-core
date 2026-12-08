@@ -1,0 +1,3 @@
+type,account_name,account_holder,cc_number,code,expiration_month,expiration_year,bank
+payment_card,Everyday Visa,Alex Doe,4111111111111111,123,3,2029,Example Bank
+bank,Savings,Alex Doe,,,,,Example Bank

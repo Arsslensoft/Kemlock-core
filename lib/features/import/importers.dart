@@ -48,6 +48,25 @@ enum ImportSource {
   /// A CSV file of logins, as other password managers export them (`formats/csv_logins.dart`). Added in Kemlock-core: the app's own
   /// copy of this file has no such source yet.
   csv,
+
+  // The password managers `password_managers.dart` reads, each a source of its own so the sheet names it.
+  /// 1Password: a 1PUX archive or its CSV.
+  onePassword,
+
+  /// LastPass's CSV.
+  lastPass,
+
+  /// Dashlane's CSV files, in a zip or alone.
+  dashlane,
+
+  /// Proton Pass's unencrypted export.
+  protonPass,
+
+  /// Enpass's JSON.
+  enpass,
+
+  /// A CSV whose columns the person maps (`formats/generic_csv.dart`).
+  genericCsv,
 }
 
 /// What another app's export held.
@@ -160,8 +179,11 @@ enum ImportErrorCode {
   /// The password doesn't open the file, or the encrypted part is damaged.
   badPassword,
 
-  /// Bitwarden's encrypted exports can't be read.
+  /// An export Bitwarden encrypted with the account's key, which only Bitwarden's apps can open (a password-protected one is read).
   bitwardenEncrypted,
+
+  /// Proton Pass's export encrypted with a passphrase, which isn't read: the unencrypted export is.
+  protonEncrypted,
 }
 
 /// Why another app's export couldn't be read; [code] picks the message to show.
@@ -179,7 +201,9 @@ class ImportError implements Exception {
         ImportErrorCode.empty => 'The export has no 2FA accounts',
         ImportErrorCode.passwordRequired => 'The export is encrypted and needs its password',
         ImportErrorCode.badPassword => 'Wrong password',
-        ImportErrorCode.bitwardenEncrypted => 'Encrypted Bitwarden exports can’t be read',
+        ImportErrorCode.bitwardenEncrypted =>
+          'This Bitwarden export is encrypted with the account’s key and can’t be read: export it again as a password-protected JSON file',
+        ImportErrorCode.protonEncrypted => 'This Proton Pass export is encrypted: export it again without encryption',
       };
 
   @override
@@ -823,6 +847,10 @@ ForeignImport _parseBitwarden(_Json json) {
     passkeys: readable,
   );
 }
+
+/// A passkey of a Bitwarden login's `fido2Credentials` as [parseForeignExport] reads it: its `id` is '', for the caller to set. Null
+/// for one Kemlock can't use.
+Passkey? bitwardenPasskey(Map<String, Object?> credential) => _bitwardenPasskey(credential);
 
 final _guid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
 

@@ -17,6 +17,7 @@ import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/kx1.dart';
 import 'package:kemlock_core/crypto/account/sig1.dart';
 import 'package:kemlock_core/crypto/bytes.dart' show constantTimeEquals;
+import 'package:kemlock_core/features/spaces/chain_body.dart' show optionalPolicyFlags;
 import 'package:kemlock_core/features/spaces/space_chain.dart';
 import 'package:kemlock_core/features/spaces/space_keys.dart';
 import 'package:kemlock_core/features/spaces/space_seals.dart';
@@ -274,12 +275,12 @@ class ChainBuilder {
     );
   }
 
-  SignedChainEntry create(Person maker, {String? collection, int nameSeed = 7, Uint8List? spaceNameHash}) {
+  SignedChainEntry create(Person maker, {String? collection, int nameSeed = 7, Uint8List? spaceNameHash, Uint8List? collectionNameHash}) {
     final first = collection ?? uuid(0xe0);
     return add(maker, ChainKind.create, {
       'bundle': b64urlEncode(maker.bundle.bytes),
       'bundleSignature': b64urlEncode(maker.bundleSignature),
-      'collection': {'id': first, 'nameHash': hash64(nameSeed + 1)},
+      'collection': {'id': first, 'nameHash': collectionNameHash == null ? hash64(nameSeed + 1) : b64urlEncode(collectionNameHash)},
       'member': maker.id,
       'nameHash': spaceNameHash == null ? hash64(nameSeed) : b64urlEncode(spaceNameHash),
       'seals': [
@@ -385,7 +386,8 @@ class ChainBuilder {
 
   SignedChainEntry collectionDelete(Person by, String collection) => add(by, ChainKind.collectionDelete, {'collection': collection});
 
-  SignedChainEntry group(Person by, String id) => add(by, ChainKind.group, {'group': id, 'nameHash': hash64(11)});
+  SignedChainEntry group(Person by, String id, {Uint8List? nameHash}) =>
+      add(by, ChainKind.group, {'group': id, 'nameHash': nameHash == null ? hash64(11) : b64urlEncode(nameHash)});
 
   SignedChainEntry groupMembers(
     Person by,
@@ -430,7 +432,8 @@ class ChainBuilder {
 
   /// A `policies` record: the defaults with [changes] over the top-level members.
   SignedChainEntry policies(Person by, Map<String, Object?> changes) => add(by, ChainKind.policies, {
-    'policies': {...state.policies, ...changes},
+    // `noPasskeyUse` is written only while it is on
+    'policies': {...state.policies, ...changes}..removeWhere((key, value) => optionalPolicyFlags.contains(key) && value == false),
   });
 
   SignedChainEntry recoveryKey(Person by) => add(by, ChainKind.recoveryKey, {'key': b64urlEncode(_fill(Kx1.publicKeyLength, 99))});

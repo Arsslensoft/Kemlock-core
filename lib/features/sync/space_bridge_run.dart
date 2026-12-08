@@ -168,7 +168,10 @@ Future<BridgedRun> runBridged({
   final afterServer = applyScope(local, scope, served.doc);
   final PersonalRun file;
   try {
-    file = await fileStep(afterServer, ScopeState(known: state.known, lastSyncAt: state.lastSyncAt, extra: taken.state));
+    file = await fileStep(
+      afterServer,
+      ScopeState(known: state.known, lastSyncAt: state.lastSyncAt, extra: taken.state, deletedAt: state.deletedAt),
+    );
   } catch (e) {
     return (
       doc: served.doc,
@@ -196,7 +199,10 @@ Future<BridgedRun> runBridged({
   }
   SpaceCopyClosed? closedNow;
   try {
-    final again = await server(afterFile, ScopeState(known: served.known, lastSyncAt: state.lastSyncAt, extra: file.state));
+    final again = await server(
+      afterFile,
+      ScopeState(known: served.known, lastSyncAt: state.lastSyncAt, extra: file.state, deletedAt: state.deletedAt),
+    );
     final next = takeBridgeSignal(again.state);
     if (next.signal != BridgeSignal.gone) {
       return (
@@ -233,7 +239,7 @@ Future<BridgedRun> runBridged({
 Future<PersonalRun> readWebDavOnce(WebDav webDav, SyncTarget target, Lists local, ScopeState state, int now) async {
   final remote = await webDav.readFile(target.dav, target.file);
   final remoteDoc = remote == null ? null : await decryptSyncFile(remote.text, unb64(target.key));
-  final merged = mergeScope(await combineKeyCopies(local, remoteDoc), state.known, remoteDoc, now: now);
+  final merged = mergeScope(await combineKeyCopies(local, remoteDoc), state.known, remoteDoc, now: now, deletedAt: state.deletedAt);
   return (doc: merged.doc, known: merged.known, state: state.extra, missing: const <NoteAttachment>[]);
 }
 
