@@ -192,6 +192,7 @@ class KmAccountChanges {
     required this.opaque,
     this.opaque2 = const Opaque2KmOpaque2(),
     this.pinnedOpaque2ServerKey,
+    this.loadPinnedOpaque2ServerKey,
     this.pins,
     this.argon2 = isolateArgon2id,
     this.clock = DateTime.now,
@@ -207,6 +208,10 @@ class KmAccountChanges {
   /// the server's config advertises is trusted, as a sign-in with no pin does; with it, a server that advertises another
   /// key is refused as a [KmAccountIssue.downgrade].
   final Uint8List? pinnedOpaque2ServerKey;
+
+  /// Reads that pin for a server when [pinnedOpaque2ServerKey] is not given, for a caller that keeps it in an async store (the
+  /// pin the first verified sign-in leaves). It is asked once, when the first `opaque2` key is checked.
+  final Future<Uint8List?> Function(Uri server)? loadPinnedOpaque2ServerKey;
 
   /// The downgrade pins this phone keeps for the account (the highest `secretKeyVersion` and `authProtocolVersion` it saw
   /// verified, by server and address). With them, a proof or a new record at a lower version than a pin is refused as a
@@ -367,7 +372,7 @@ class KmAccountChanges {
       _configRead = true;
     }
     final advertised = _advertised;
-    final pinned = pinnedOpaque2ServerKey;
+    final pinned = pinnedOpaque2ServerKey ?? await loadPinnedOpaque2ServerKey?.call(_server);
     if (pinned != null && advertised != null && !constantTimeEquals(pinned, advertised)) {
       throw refuse('opaque2 server identity key changed');
     }
