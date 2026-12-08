@@ -1,0 +1,101 @@
+# Item version history and sync conflict copies
+
+This is the shared format of an item's earlier versions. It is read and written by kemlock-core (Dart), the
+Kemlock app and the browser extension (both on core). The Kemlock Server web vault (TypeScript) only has to
+keep the key when it saves an item (see section 6).
+
+Nothing here changes the item envelope or the server: the history is one more key of the item's own encrypted
+body, the way `previousPasswords` is, so it is as protected as the item and every device that can open the item
+sees it.
+
+## 1. The `history` key
+
+An item of a kind that keeps history may hold:
+
+    "history": [
+      { "at": "2026-12-05T09:12:44.000Z", "data": { ...content... } },
+      { "at": "2026-12-01T18:03:10.000Z", "data": { ...content... }, "conflict": true }
+    ]
+
+- Newest first (by `at`), at most **5** entries, and at most **64 KiB** (UTF-8 JSON) for the whole list: when it
+  is larger the oldest entries are dropped until it fits. A single version larger than that is not kept.
+- `at` is an ISO 8601 UTC time: when that version was last saved, which is the item's own change time at the
+  moment it was replaced (`updatedAt`, else `addedAt`). A reader also accepts epoch milliseconds.
+- `data` is the **content** the item had (section 2).
+- `conflict: true` marks a version that lost a sync (section 4). Absent means false.
+- A reader keeps keys of an entry it does not know and writes them back.
+- The key is left out when there are no versions.
+
+Kinds that keep history: `login`, `note`, `card`, `identity`, `contact` and `file`. One-time codes, backup
+codes, keys (SSH, PGP, certificates), passkeys, accounts on a security key and the report settings keep none:
+their secrets are not meant to be rolled back, and a one-time code's counter changes on every use.
+
+## 2. What a version holds
+
+`data` is the item's body without the keys that are about the item rather than its content. Never in `data`:
+
+`id`, `spaceId`, `addedAt`, `updatedAt`, `history`, `previousPasswords`, `trashedAt`, `pinned`, `favorite`, `tags`,
+`links`, `passwordChangedAt`, `healthIgnore`, `codeWarning`, `source`.
+
+Files are never in a version: a note's `attachments` list is left out whole, and a File item's `file` keeps only
+its `name`, `size` and `type` (never its id or key), so the person can tell which file it was. Old file blobs are
+never kept.
+
+Everything else is content, unknown keys included, and is written as the item had it: `name`, `username`,
+`password`, `websites`/`uris`/`urls`, `note`, `title`, `text`, card and identity fields, `fields` (custom
+fields), and so on.
+
+## 3. When a version is recorded
+
+A version is recorded when a change the person saves alters the **content**: the content before the save goes to
+the front of `history`.
+
+Not recorded: a change to pin, favorite, tags, links, spaces, the report-dismissal keys or any other key of
+section 2's list (a pin or tag alone is no version); a save that leaves the content as it was; a save whose
+content before is what the newest version holds already; an item's first save; a save that sets `history`
+itself (a restore).
+
+In kemlock-core this is done by `stampChanged`, which every change of the app and the extension already goes
+through, using `keepingChange` in `lib/models/item_history.dart`.
+
+A login's password history (`previousPasswords`) is unchanged and independent: it keeps the passwords alone,
+and the version history keeps the whole item.
+
+## 4. Sync conflicts
+
+A merge (`mergeScope`, used by WebDAV, Kemlock Server sync, and the sibling merge that follows a 409) keeps the
+copy changed last, as before. When the copy it discards says something else, its content goes into the winner's
+`history` as `{ "at": <the loser's change time>, "data": <its content>, "conflict": true }`, so nothing is
+silently lost.
+
+The merge adds nothing when:
+
+- the two contents are the same (a change to a pin or a tag only);
+- the loser's content is already one of the winner's versions. That is the normal case of one device editing
+  after the other (the editing device's history holds the version it started from), and the case of a merge run
+  again.
+
+A device that edits an item with a client that records no history looks like a conflict to the others; that
+costs one conflict version, never data. A client shows a conflict version as "Changed on two devices at once".
+
+## 5. Restoring
+
+Restoring version _n_ makes its content the item's content, stamps the item as changed now, puts the content it
+replaces at the front of `history` and removes version _n_ from it (so the list stays at most 5). What is
+outside the content (section 2: links, tags, pin, favorite, files, space) stays as it is. For a login the password
+is changed the usual way: the password it replaces goes among `previousPasswords` and `passwordChangedAt` is now.
+
+## 6. Other readers and writers
+
+- **Web vault** (`web/src/features/vault/vault.ts`): `sealedData` saves `{...existing.data, ...fields}`, so it keeps
+  `history` as it is. It does not record a version of its own edits and does not show the history.
+  Until it does, a web edit leaves `history` stale (older versions only), never wrong.
+- **Spaces**: an item in a shared space carries its history to every member, and a member who can read the item
+  can read its old secrets. Copies that leave the vault or go to another owner (a Send, an export to another app)
+  should call `withoutHistory`.
+- **Size**: the history counts against the item's size on the server (1 MiB ciphertext); the 64 KiB cap keeps
+  items small.
+- **Exports**: a Kemlock export holds the item as it is, `history` included. Exports in other formats (CSV,
+  Credential Exchange) hold known fields only.
+- **Old clients**: a client that doesn't know `history` keeps it among its unknown keys and writes it back, as it
+  does any key it doesn't know.
