@@ -11,8 +11,13 @@
 //   credential each) and an SSH key are;
 // - tags become collections, a tag written "Parent / Child" a collection inside
 //   another, and every item is linked from the collection of each of its tags;
+// - an item's custom fields are a `custom-fields` credential of the same item;
 // - what CXF has no type for, or can't carry, is left out and listed, each
-//   with its reason, never silently.
+//   with its reason, never silently: kinds, a login's password history, the links
+//   between items, the website rules that name no URL, and the custom fields
+//   the format has no field type for or the importer didn't ask for;
+// - an item's version history (the `history` of its body) is never written: the writer builds each item from the
+//   fields it names, so the earlier versions, which hold the secrets it had before, don't leave with it.
 //
 // Pure Dart with no Flutter, like the reader, and nothing here writes to disk
 // or logs: the JSON is a string in memory, and the caller hands it to the
@@ -22,7 +27,9 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart' as hash;
 
 import '../../../crypto/bytes.dart';
+import '../../../models/custom_field.dart';
 import '../../../models/identity.dart';
+import '../../../models/item_link.dart';
 import '../../../models/login.dart';
 import '../../../models/otp_account.dart';
 import '../../../models/passkey.dart';
@@ -67,6 +74,20 @@ enum CxfLeftOutReason {
 
   /// A key or a passkey whose algorithm CXF can't name.
   algorithm,
+
+  /// An item's custom fields that don't go: one of a kind CXF has no field type for (a linked field), or all of them
+  /// because the importer didn't ask for `custom-fields`. Counted once for each item.
+  customFields,
+
+  /// A login's earlier passwords: CXF's `basic-auth` holds only the current one.
+  passwordHistory,
+
+  /// An item's links to other items, which Kemlock doesn't write as CXF's item references.
+  itemLinks,
+
+  /// A website rule no URL can say: a regular expression, "never fill here", or a rule of a later version. Written as a URL
+  /// it would fill where the person said it must not, or nowhere.
+  websiteRules,
 }
 
 /// One thing the export leaves out, by its name and why.
@@ -134,6 +155,17 @@ CxfWritten writeCxf(
   Set<String>? asked,
 }) => _Writer(items, now, exporterDisplayName, accountId, asked).write();
 
+/// What [writeCxf] would make of [items] for an importer that [asked] for those types, found without making the JSON: how
+/// many items it would hold and what it would leave out. It is the writer itself run to the end without encoding, so every
+/// rule (an item left with nothing, a code folded into its login, a credential nobody asked for) is the writer's own and
+/// the export sheet's counts can't drift from what goes. It builds the payload's members in memory, which are the vault's
+/// own strings, and no JSON text of them. No secret is decoded or re-encoded (a private key stays the vault's own base64), so
+/// a value the vault holds badly can't throw here: only [writeCxf] reads them.
+({int items, List<CxfLeftOut> leftOut}) cxfPlan(CxfExportItems items, {Set<String>? asked}) {
+  final writer = _Writer(items, 0, 'Kemlock', cxfDefaultAccountId, asked, planOnly: true)..build();
+  return (items: writer.itemCount, leftOut: List.unmodifiable(writer.leftOut));
+}
+
 const _sshKeyTypes = {'ed25519': 'ssh-ed25519', 'ecdsa-p256': 'ecdsa-sha2-nistp256', 'ecdsa-p384': 'ecdsa-sha2-nistp384', 'rsa': 'ssh-rsa'};
 
 /// Why [code] can't be written, or null when it can: only time-based codes have a type.
@@ -162,19 +194,12 @@ CxfLeftOutReason? cxfKeyLeftOut(VaultKey key) {
   return null;
 }
 
-/// What [writeCxf] leaves out of [items], found without writing anything: it looks at no secret, only at
-/// each item's kind and settings, so the export sheet can list it before the person has shown it is them.
-List<CxfLeftOut> cxfLeftOut(CxfExportItems items) => [
-  for (final code in items.codes)
-    if (cxfCodeLeftOut(code) case final reason?) CxfLeftOut(code.issuer.isNotEmpty ? code.issuer : code.label, reason),
-  for (final passkey in items.passkeys)
-    if (cxfPasskeyLeftOut(passkey) case final reason?) CxfLeftOut(passkey.displayName, reason),
-  for (final key in items.keys)
-    if (cxfKeyLeftOut(key) case final reason?) CxfLeftOut(key.name, reason),
-];
+/// What [writeCxf] leaves out of [items] for an importer that [asked] for those types (null: any), found without
+/// writing the JSON ([cxfPlan]), so the export sheet can list it before the person has shown it is them.
+List<CxfLeftOut> cxfLeftOut(CxfExportItems items, {Set<String>? asked}) => cxfPlan(items, asked: asked).leftOut;
 
 class _Writer {
-  _Writer(this.source, this.now, this.exporterDisplayName, this.accountId, this.asked);
+  _Writer(this.source, this.now, this.exporterDisplayName, this.accountId, this.asked, {this.planOnly = false});
 
   final CxfExportItems source;
   final int now;
@@ -186,13 +211,27 @@ class _Writer {
   /// The credential types the importer asked for; null for any.
   final Set<String>? asked;
 
+  /// Whether this run only finds the counts and what is left out ([cxfPlan]): the same rules, but no key is decoded.
+  final bool planOnly;
+
   final _items = <Map<String, Object?>>[];
   final _leftOut = <CxfLeftOut>[];
+
+  /// The members of the account's items, made by [build].
+  int get itemCount => _items.length;
+
+  List<CxfLeftOut> get leftOut => _leftOut;
 
   /// The tags of each item, by its id, in the order the items were written.
   final _tagsOf = <String, List<String>>{};
 
   CxfWritten write() {
+    final document = build();
+    return CxfWritten(json: jsonEncode(document), items: _items.length, leftOut: _leftOut);
+  }
+
+  /// The payload as a map, which [write] encodes; [cxfPlan] stops here.
+  Map<String, Object?> build() {
     final linked = <String>{};
     final codesById = {for (final code in source.codes) code.id: code};
     for (final login in source.logins) {
@@ -214,7 +253,7 @@ class _Writer {
     source.identities.forEach(_identity);
     source.keys.forEach(_key);
 
-    final document = <String, Object?>{
+    return <String, Object?>{
       'version': {'major': 1, 'minor': 0},
       'exporterRpId': cxfExporterRpId,
       'exporterDisplayName': exporterDisplayName,
@@ -223,13 +262,13 @@ class _Writer {
         {'id': cxfId(accountId), 'username': '', 'email': '', 'collections': _collections(), 'items': _items},
       ],
     };
-    return CxfWritten(json: jsonEncode(document), items: _items.length, leftOut: _leftOut);
   }
 
   // -- items --------------------------------------------------------------------------------------------------
 
   /// Adds an item. [tags] become the collections that link it, never an `tags` member, so that
-  /// reading the payload back gives each tag once.
+  /// reading the payload back gives each tag once. What [aside] holds is written as the item's `custom-fields` or listed
+  /// as left out, once the item is known to be written.
   void _add(
     String id,
     String title,
@@ -239,11 +278,14 @@ class _Writer {
     List<String>? tags,
     bool? pinned,
     List<String>? urls,
+    List<Map<String, Object?>>? androidApps,
     String? subtitle,
+    _Aside aside = const _Aside(),
   }) {
+    final fields = _customFields(aside.fields);
     // Only what the importer asked for goes, whatever it is attached to
     final wanted = [
-      for (final credential in credentials)
+      for (final credential in [...credentials, ?fields.credential])
         if (asked == null || asked!.contains(credential['type'])) credential,
     ];
     if (wanted.isEmpty) {
@@ -256,22 +298,58 @@ class _Writer {
       'title': title,
       'subtitle': ?subtitle,
       if (pinned ?? false) 'favorite': true,
-      if (urls != null && urls.isNotEmpty) 'scope': {'urls': urls, 'androidApps': <String>[]},
+      if ((urls != null && urls.isNotEmpty) || (androidApps != null && androidApps.isNotEmpty))
+        'scope': {'urls': urls ?? const <String>[], 'androidApps': androidApps ?? const <Map<String, Object?>>[]},
       'credentials': wanted,
     });
     if (tags != null && tags.isNotEmpty) {
       _tagsOf[id] = tags;
     }
+    // Written, so what stays behind is listed: never silently
+    // Whatever custom-fields credential was made for the item (its own fields, an identity's overflow, a key's expiry)
+    final fieldsAsked = asked == null || asked!.contains('custom-fields');
+    final fieldsHeldBack =
+        !fieldsAsked && (fields.credential != null || credentials.any((credential) => credential['type'] == 'custom-fields'));
+    if (fields.dropped || fieldsHeldBack) {
+      _leftOut.add(CxfLeftOut(title, CxfLeftOutReason.customFields));
+    }
+    if (aside.history) {
+      _leftOut.add(CxfLeftOut(title, CxfLeftOutReason.passwordHistory));
+    }
+    if (aside.links.isNotEmpty) {
+      _leftOut.add(CxfLeftOut(title, CxfLeftOutReason.itemLinks));
+    }
+    if (aside.rulesLeftOut) {
+      _leftOut.add(CxfLeftOut(title, CxfLeftOutReason.websiteRules));
+    }
   }
+
+  /// Kemlock's base64 of a key as CXF's base64url; nothing in a plan, which never reads a secret.
+  String _bytes(String base64) => planOnly ? '' : b64url(unb64(base64));
 
   int? _seconds(int? ms) => ms == null || ms <= 0 ? null : ms ~/ 1000;
 
   void _login(Login login, OtpAccount? code) {
-    final urls = <String>[
-      for (final rule in login.uris ?? const <WebsiteRule>[]) rule.uri,
-      if (login.uris == null)
-        for (final host in login.websites ?? const <String>[]) 'https://$host',
-    ];
+    final urls = <String>[];
+    final apps = <Map<String, Object?>>[];
+    var rulesLeftOut = false;
+    final rules = login.uris;
+    if (rules != null) {
+      for (final rule in rules) {
+        if (!rule.fillsOnHost) {
+          // A regular expression, "never", or a rule of a later version: no URL says it
+          rulesLeftOut = true;
+        } else if (_androidApp(rule.uri) case final package?) {
+          apps.add({'bundleId': package});
+        } else {
+          urls.add(rule.uri);
+        }
+      }
+    } else {
+      for (final host in login.websites ?? const <String>[]) {
+        urls.add('https://$host');
+      }
+    }
     _add(
       login.id,
       login.name,
@@ -286,7 +364,21 @@ class _Writer {
       tags: login.tags,
       pinned: login.pinned,
       urls: urls,
+      androidApps: apps,
+      // The linked code is part of this item, so its fields and links are too
+      aside: _Aside(
+        fields: [...login.fields, ...?code?.fields],
+        links: [...login.links, ...?code?.links],
+        history: login.previousPasswords?.isNotEmpty ?? false,
+        rulesLeftOut: rulesLeftOut,
+      ),
     );
+  }
+
+  /// The package of an `androidapp://package` website, which is how an app's login is kept; null for anything else.
+  String? _androidApp(String uri) {
+    final match = _androidAppUri.firstMatch(uri.trim());
+    return match?.group(1);
   }
 
   void _code(OtpAccount code) {
@@ -302,6 +394,7 @@ class _Writer {
       changedAt: code.updatedAt,
       tags: code.tags,
       pinned: code.pinned,
+      aside: _Aside(fields: code.fields, links: code.links),
     );
   }
 
@@ -334,7 +427,7 @@ class _Writer {
           'userDisplayName': passkey.userDisplayName ?? '',
           'userHandle': passkey.userHandle,
           // Kemlock keeps the key in base64; CXF carries byte strings as base64url
-          'key': b64url(unb64(passkey.privateKey)),
+          'key': _bytes(passkey.privateKey),
         },
         ..._noteCredential(passkey.note),
       ],
@@ -342,6 +435,7 @@ class _Writer {
       changedAt: passkey.updatedAt,
       tags: passkey.tags,
       urls: ['https://${passkey.rpId}'],
+      aside: _Aside(links: passkey.links),
     );
   }
 
@@ -354,6 +448,7 @@ class _Writer {
       changedAt: note.updatedAt,
       tags: note.tags,
       pinned: note.pinned,
+      aside: _Aside(fields: note.fields, links: note.links),
     );
   }
 
@@ -378,6 +473,7 @@ class _Writer {
       changedAt: card.updatedAt,
       tags: card.tags,
       pinned: card.pinned,
+      aside: _Aside(fields: card.fields, links: card.links),
     );
   }
 
@@ -388,10 +484,22 @@ class _Writer {
   void _identity(Identity identity) {
     final address = identity.address;
     final documents = identity.documents ?? const <IdentityDocument>[];
+    // What no CXF field type can hold goes as a custom field of the identity, so that no value is lost
     final other = <Map<String, Object?>>[
       for (final (label, value) in [('Email', identity.email), ('Company', identity.company), ('Username', identity.username)])
         if (value != null && value.isNotEmpty) {'fieldType': value == identity.email ? 'email' : 'string', 'value': value, 'label': label},
     ];
+    final country = _country(address?.country, 'Country', other);
+    final addressCredential = <String, Object?>{
+      'type': 'address',
+      'streetAddress': ?_field(address?.lines?.join('\n'), 'string'),
+      'postalCode': ?_field(address?.postalCode, 'string'),
+      'city': ?_field(address?.city, 'string'),
+      'territory': ?_field(address?.region, 'string'),
+      'country': ?country,
+      'tel': ?_field(identity.phone, 'string'),
+    };
+    final documentCredentials = [for (final (i, document) in documents.indexed) _document(document, i == 0 ? identity.birthDate : null, other)];
     _add(
       identity.id,
       identity.name,
@@ -404,17 +512,9 @@ class _Writer {
             'given2': ?_field(identity.middleName, 'string'),
             'surname': ?_field(identity.familyName, 'string'),
           },
-        if ((address != null && !address.isEmpty) || (identity.phone?.isNotEmpty ?? false))
-          {
-            'type': 'address',
-            'streetAddress': ?_field(address?.lines?.join('\n'), 'string'),
-            'postalCode': ?_field(address?.postalCode, 'string'),
-            'city': ?_field(address?.city, 'string'),
-            'territory': ?_field(address?.region, 'string'),
-            'country': ?_field(address?.country, 'country-code'),
-            'tel': ?_field(identity.phone, 'string'),
-          },
-        for (final (i, document) in documents.indexed) _document(document, i == 0 ? identity.birthDate : null),
+        // Only the type and nothing else is no address
+        if (addressCredential.length > 1) addressCredential,
+        ...documentCredentials,
         if (documents.isEmpty && (identity.birthDate?.isNotEmpty ?? false))
           {
             'type': 'custom-fields',
@@ -429,13 +529,32 @@ class _Writer {
       changedAt: identity.updatedAt,
       tags: identity.tags,
       pinned: identity.pinned,
+      aside: _Aside(fields: identity.fields, links: identity.links),
     );
   }
 
   bool _any(List<String?> values) => values.any((value) => value != null && value.isNotEmpty);
 
-  Map<String, Object?> _document(IdentityDocument document, String? birthDate) {
+  /// A `country-code` field for [value] when it is an ISO 3166-1 alpha-2 code (any case), as CXF's field type is.
+  /// Kemlock keeps a country as the code when it was picked from the list and as typed otherwise, and "France" is
+  /// no code: it goes into [overflow] as a custom field labelled [label], so nothing typed is lost and no importer
+  /// reads a name as a code. Null when there is nothing to write.
+  Map<String, Object?>? _country(String? value, String label, List<Map<String, Object?>> overflow) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) {
+      return null;
+    }
+    final code = text.toUpperCase();
+    if (_iso3166Alpha2.contains(code)) {
+      return {'fieldType': 'country-code', 'value': code};
+    }
+    overflow.add({'fieldType': 'string', 'value': text, 'label': label});
+    return null;
+  }
+
+  Map<String, Object?> _document(IdentityDocument document, String? birthDate, List<Map<String, Object?>> overflow) {
     final type = IdentityDocumentType.fromWire(document.type);
+    final country = _country(document.issuingCountry, 'Issuing country', overflow);
     final dates = {
       'issueDate': ?_field(document.issuedOn, 'date'),
       'expiryDate': ?_field(document.expiresOn, 'date'),
@@ -446,19 +565,19 @@ class _Writer {
       IdentityDocumentType.passport => {
         'type': 'passport',
         'passportNumber': ?_field(document.number, 'string'),
-        'issuingCountry': ?_field(document.issuingCountry, 'country-code'),
+        'issuingCountry': ?country,
         ...dates,
       },
       IdentityDocumentType.driversLicence => {
         'type': 'drivers-license',
         'licenseNumber': ?_field(document.number, 'string'),
-        'country': ?_field(document.issuingCountry, 'country-code'),
+        'country': ?country,
         ...dates,
       },
       _ => {
         'type': 'identity-document',
         'documentNumber': ?_field(document.number, 'string'),
-        'issuingCountry': ?_field(document.issuingCountry, 'country-code'),
+        'issuingCountry': ?country,
         ...dates,
       },
     };
@@ -474,7 +593,8 @@ class _Writer {
       key.id,
       key.name,
       [
-        {'type': 'ssh-key', 'keyType': keyType, 'privateKey': b64url(unb64(key.privateKey))},
+        {'type': 'ssh-key', 'keyType': keyType, 'privateKey': _bytes(key.privateKey)},
+        // The format's ssh-key has no expiry, so the date goes beside it under the name the reader looks for
         if (key.expiresOn != null && key.expiresOn!.isNotEmpty)
           {
             'type': 'custom-fields',
@@ -488,10 +608,41 @@ class _Writer {
       changedAt: key.updatedAt,
       tags: key.tags,
       pinned: key.pinned,
+      aside: _Aside(fields: key.fields, links: key.links),
     );
   }
 
   // -- parts --------------------------------------------------------------------------------------------------
+
+  /// The `custom-fields` credential for an item's [fields], and whether any of them can't be written: a field that is
+  /// linked to another (it holds no value of its own) or has a value and no name. A hidden field is a
+  /// `concealed-string`, a checkbox a `boolean` whose value is the text `true` or `false`, a date a `date`, an address
+  /// an `email`, and any other kind of text a `string`. A text field with no value holds nothing to carry and is skipped.
+  ({Map<String, Object?>? credential, bool dropped}) _customFields(List<CustomField> fields) {
+    final made = <Map<String, Object?>>[];
+    var dropped = false;
+    for (final field in fields) {
+      final name = field.name.trim();
+      if (field.kind == CustomFieldKind.linked || (name.isEmpty && field.value.isNotEmpty)) {
+        dropped = true;
+        continue;
+      }
+      if (name.isEmpty || (field.value.isEmpty && field.kind != CustomFieldKind.boolean)) {
+        continue;
+      }
+      made.add({'fieldType': _fieldType(field), 'value': field.kind == CustomFieldKind.boolean ? '${field.isChecked}' : field.value, 'label': name});
+    }
+    return (credential: made.isEmpty ? null : {'type': 'custom-fields', 'fields': made}, dropped: dropped);
+  }
+
+  /// The `EditableField` type a custom field is written as.
+  String _fieldType(CustomField field) => switch (field.kind) {
+    CustomFieldKind.hidden => 'concealed-string',
+    CustomFieldKind.boolean => 'boolean',
+    'date' when _isoDate.hasMatch(field.value) => 'date',
+    'email' => 'email',
+    _ => 'string',
+  };
 
   /// An `EditableField`; null for a missing or empty value, which the member is then left out for.
   Map<String, Object?>? _field(String? value, String type) => value == null || value.isEmpty ? null : {'fieldType': type, 'value': value};
@@ -543,3 +694,34 @@ class _Node {
   final children = <String, _Node>{};
   final itemIds = <String>[];
 }
+
+/// What an item holds beside its credentials, which is written as its `custom-fields` or listed as left out.
+class _Aside {
+  const _Aside({this.fields = const [], this.links = const [], this.history = false, this.rulesLeftOut = false});
+
+  final List<CustomField> fields;
+  final List<ItemLink> links;
+
+  /// Whether a login has earlier passwords, which CXF has no place for.
+  final bool history;
+
+  /// Whether a login has a website rule no URL can say.
+  final bool rulesLeftOut;
+}
+
+/// `androidapp://com.example.app`, how an Android app's login is kept.
+final _androidAppUri = RegExp(r'^androidapp://([A-Za-z0-9_.]+)$', caseSensitive: false);
+
+final _isoDate = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+/// The ISO 3166-1 alpha-2 codes, which CXF's `country-code` field holds.
+final _iso3166Alpha2 = <String>{
+  ...'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ '
+          'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR '
+          'GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP '
+          'KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT '
+          'MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW '
+          'SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ '
+          'UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'
+      .split(' '),
+};
