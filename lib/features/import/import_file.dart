@@ -96,7 +96,7 @@ OpenedImport openImportFile(Uint8List bytes) {
   ExportArchive? archive;
   if (isExportArchive(bytes)) {
     // Another manager's archive (1Password's `.1pux`, Proton Pass's, Dashlane's) hands over the text of what it holds
-    final foreign = _foreignArchiveText(bytes);
+    final foreign = foreignArchiveText(bytes);
     if (foreign != null) return OpenedImport(text: foreign, archive: null);
     try {
       archive = readExportArchive(bytes);
@@ -115,7 +115,8 @@ const _foreignEntryLimit = archiveJsonLimit;
 /// The text of the data file of an archive another password manager wrote, or null when it is no such archive (a Kemlock export, or
 /// damaged: the caller reads it as Kemlock's, which says why it can't). A 1PUX's `export.data` and the `data.json` of Proton Pass's
 /// (and Bitwarden's zip export) are read as they are; Dashlane's CSV files (each `.csv` of the archive) as one bundle.
-String? _foreignArchiveText(Uint8List bytes) {
+/// Throws [ImportReadError] when an entry of the archive is damaged or over the limit.
+String? foreignArchiveText(Uint8List bytes) {
   final Archive archive;
   try {
     archive = ZipDecoder().decodeBytes(bytes);

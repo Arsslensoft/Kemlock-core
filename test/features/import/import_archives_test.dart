@@ -76,6 +76,15 @@ void main() {
     });
   });
 
+  group('foreignArchiveText', () {
+    test("hands over another manager's data, and nothing for a Kemlock archive, a zip it does not know or a file that is no zip", () {
+      expect(foreignArchiveText(_zip({'export.data': '{"accounts":[]}', 'files/a.png': 'x'})), '{"accounts":[]}');
+      expect(foreignArchiveText(File('test/fixtures/vault-items/export-archive.zip').readAsBytesSync()), isNull);
+      expect(foreignArchiveText(_zip({'readme.txt': 'hello'})), isNull);
+      expect(foreignArchiveText(Uint8List.fromList(utf8.encode('name,url\n'))), isNull);
+    });
+  });
+
   group('readImport of the new sources', () {
     test('counts and keeps ids, codes linked to their logins', () async {
       var next = 0;
