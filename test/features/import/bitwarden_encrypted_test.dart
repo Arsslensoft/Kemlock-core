@@ -85,6 +85,18 @@ void main() {
       expect((preview.logins.length, preview.cards.length, preview.identities.length, preview.notes.length), (2, 1, 1, 1));
     });
 
+    // The file was written by a separate script (PBKDF2-SHA256 at 5000 rounds, AES-256-CBC, HMAC-SHA256), not by this package's code
+    test('opens a file written elsewhere, with its known password', () async {
+      final text = File('test/fixtures/import/managers/bitwarden-encrypted.json').readAsStringSync();
+
+      final preview = await readImport(text, detectImport(text)!, password: _password);
+
+      expect(preview.logins.single.name, 'Sealed Harbor');
+      expect(preview.logins.single.password, 'anchor-chain-42');
+      expect(preview.notes.single.title, 'Harbour master');
+      await expectLater(readImport(text, detectImport(text)!, password: 'wrong'), throwsA(isA<ImportReadError>()));
+    });
+
     test('refuses a wrong password, and asks for one when none is given', () async {
       final text = jsonEncode(await _export());
 
