@@ -160,6 +160,9 @@ jobs:
           deny-licenses: >-
             GPL-2.0-only, GPL-2.0, SSPL-1.0, BUSL-1.1, Elastic-2.0, CC-BY-NC-4.0, CC-BY-NC-SA-4.0,
             CC-BY-ND-4.0, BSD-4-Clause, Apache-1.1
+          # Their licence on pub.dev is not an SPDX id (unorm_dart's reads "mit"), so the review
+          # cannot tell it; the Licences job reads the package's own LICENSE file instead
+          allow-dependencies-licenses: pkg:pub/unorm_dart
 
   # Each of the pull request's commits signed off by its author, the Developer Certificate of Origin
   # (CONTRIBUTING.md). A merge group's commits were its pull requests'
