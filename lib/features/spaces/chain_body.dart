@@ -296,9 +296,9 @@ Map<String, Object?> readPolicies(Map<String, Object?> body) {
     throw MalformedException('a session timeout action is none, lock or log-out: $action');
   }
   return {
-    // A flag a record may leave out reads as off, so a record written before the flag existed stays valid, and an owner's app
-    // that doesn't write it leaves it off
-    for (final flag in policyFlags) flag: optionalPolicyFlags.contains(flag) && !p.has(flag) ? false : p.boolean(flag),
+    // A flag a record may leave out reads as off, so a record written before the flag existed stays valid. It is written only while
+    // on: one spelled out as false is refused, as the server's codec does, so a record has one canonical spelling
+    for (final flag in policyFlags) flag: optionalPolicyFlags.contains(flag) ? _optionalFlag(p, flag) : p.boolean(flag),
     'masterPassword': {
       'enforceOnLogin': master.boolean('enforceOnLogin'),
       'minComplexity': master.integer('minComplexity', max: 4),
@@ -310,6 +310,12 @@ Map<String, Object?> readPolicies(Map<String, Object?> body) {
     },
     'sessionTimeout': {'action': action, 'minutes': timeout.integer('minutes', max: 525600)},
   };
+}
+
+bool _optionalFlag(_Fields p, String flag) {
+  if (!p.has(flag)) return false;
+  if (!p.boolean(flag)) throw MalformedException('$flag is written only when it is true');
+  return true;
 }
 
 /// The boolean policies, in the order of the server's `SpacePolicies`.
