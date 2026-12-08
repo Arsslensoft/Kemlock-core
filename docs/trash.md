@@ -50,7 +50,7 @@ part of the item. No `kind`, route or file name is new.
   trashed (not now). An item another device restored (or edited) since has a later change, so it outlives the deletion; a deletion
   dated now would delete the restore everywhere. A deletion of an item that is not in the Trash there is dated now, as before. The
   date is never so old that the 180-day cleaning of deletions would drop it before the file's copy is gone. `TrashChange.removedAt`
-  carries the same time (each removed item's last change) for a caller that records deletions itself.
+  carries the same time (each removed item's last change); a caller passes it to `mergeScope(deletedAt:)` (`ScopeState.deletedAt` for the sync engines, which is never stored) and it takes the place of the date found in the file's copy.
 
 A trash and a restore are ordinary edits of the item, so the merge rule is the one that already holds: the copy changed last wins
 (`updatedAt`). A restore beats the trash it undoes because it is stamped later. Two devices that purge the same item both delete it.

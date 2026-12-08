@@ -320,7 +320,13 @@ class KmScopeSync {
               ...joined.tombstones,
             ],
     );
-    final merged = mergeScope(await combineKeyCopies(local, remote), keepAll ? const [] : state.known, remote, now: now);
+    final merged = mergeScope(
+      await combineKeyCopies(local, remote),
+      keepAll ? const [] : state.known,
+      remote,
+      now: now,
+      deletedAt: state.deletedAt,
+    );
     // An item new here names no file of another owner's item
     final mergedDoc = kmWithoutForeignFiles(merged.doc, isNew: (id) => _isNew(work, kmItemId(id, owner)));
 

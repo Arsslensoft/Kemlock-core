@@ -541,6 +541,27 @@ void main() {
       expect(again.doc.deleted, isEmpty);
     });
 
+    test('at the date the caller gives, when it has one', () {
+      final merged = mergeScope(
+        const Lists(),
+        const ['l1'],
+        SyncDoc(logins: [_l1.stamped(5)]),
+        now: _now,
+        deletedAt: {'l1': _now - 40 * _day},
+      );
+
+      expect(merged.doc.deleted.single.at, _now - 40 * _day);
+      // A later change than the given date outlives the deletion
+      final edited = mergeScope(
+        const Lists(),
+        const ['l1'],
+        SyncDoc(logins: [_l1.stamped(_now - 5 * _day)]),
+        now: _now,
+        deletedAt: {'l1': _now - 40 * _day},
+      );
+      expect(edited.doc.logins, hasLength(1));
+    });
+
     test('a deletion of an item that is not in the Trash there is dated now, as before', () {
       final merged = mergeScope(const Lists(), const ['l1'], SyncDoc(logins: [_l1.stamped(5)]), now: _now);
 

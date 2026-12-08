@@ -427,12 +427,25 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
 /// Returns the document to write back and to take locally, and the ids it
 /// holds. The document keeps the keys of [remote] this version doesn't know.
 ///
+/// [deletedAt] says when to date the deletion of an id that is in [known] and gone from [local], where the caller knows better than
+/// now: an item deleted from the Trash (delete forever, empty, purge) is dated when it was trashed (`TrashChange.removedAt`), so an
+/// item another device restored or edited since outlives the deletion. Without a date there, the deletion of an item whose copy in
+/// [remote] is in the Trash is dated at that copy's last change (its trash time), and any other at [now]. A date is never later than
+/// [now] and never so old that the cleaning of old deletions would drop it before the entry is gone.
+///
 /// [anchors] is this device's anchors of the account's server spaces in their
 /// stored form (`SpaceAnchors.toJson`), for the vault's own scope only. The
 /// document's `extra` then holds the union of them and [remote]'s
 /// ([syncAnchorsKey]); every other key of `extra` is [remote]'s as before, and
 /// without [anchors] so is this one.
-({SyncDoc doc, List<String> known}) mergeScope(Lists local, List<String> known, SyncDoc? remote, {int? now, Object? anchors}) {
+({SyncDoc doc, List<String> known}) mergeScope(
+  Lists local,
+  List<String> known,
+  SyncDoc? remote, {
+  int? now,
+  Object? anchors,
+  Map<String, int>? deletedAt,
+}) {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final remoteTombs = remote?.deleted ?? const <Tombstone>[];
   // The report settings item is never deleted (docs/security-reports.md, section 7): a device that doesn't carry it in its lists
@@ -454,13 +467,13 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
   final trashedThere = _trashedChanges(remote);
   for (final id in known) {
     if (here.contains(id) || settingsIds.contains(id)) continue;
-    final trashedAt = trashedThere[id];
+    final trashedAt = deletedAt?[id] ?? trashedThere[id];
     // Never so old that the cleaning below drops it before it deletes the server's copy: that copy would come back
     final dated = trashedAt == null ? at : min(at, max(trashedAt, at - tombstoneTtlMs + _dayMs));
     tombs[id] = max(dated, tombs[id] ?? 0);
   }
 
-  tombs.removeWhere((_, deletedAt) => deletedAt < at - tombstoneTtlMs);
+  tombs.removeWhere((_, when) => when < at - tombstoneTtlMs);
 
   final accounts = _dropDuplicateAccounts(
     _mergeEntries(local.accounts, remote?.accounts ?? const <OtpAccount>[], tombs, combine: _keepCounter),

@@ -33,13 +33,31 @@ Future<PersonalRun> runWebDavScope({
   // The count of the newest file seen, so an older one handed back is refused
   final seen = seenSeq(state.extra);
   if (files == null) {
-    final result = await syncScope(webDav, target, local, state.known, now: now, seen: seen, anchors: anchors);
+    final result = await syncScope(
+      webDav,
+      target,
+      local,
+      state.known,
+      now: now,
+      seen: seen,
+      anchors: anchors,
+      deletedAt: state.deletedAt,
+    );
     return (doc: result.doc, known: result.known, state: withSeenSeq(state.extra, result.seq), missing: const <NoteAttachment>[]);
   }
   final removed = removedFiles(state.extra, local);
   // Before the document, so it never names a file the folder lacks
   await files.upload(target.dav, local);
-  final result = await syncScope(webDav, target, local, state.known, now: now, seen: seen, anchors: anchors);
+  final result = await syncScope(
+    webDav,
+    target,
+    local,
+    state.known,
+    now: now,
+    seen: seen,
+    anchors: anchors,
+    deletedAt: state.deletedAt,
+  );
   final failed = removed.isEmpty ? const <String>[] : await files.deleteRemoved(target.dav, removed, result.doc);
   final wanted = await files.missing(result.doc);
   if (wanted.isNotEmpty) fetchFiles?.call(target.dav, wanted);
