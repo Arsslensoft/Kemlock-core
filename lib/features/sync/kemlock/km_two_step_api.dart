@@ -1,0 +1,216 @@
+/// The account's own second steps, as a signed-in device sets them up (`crates/kemlock-api-kem/src/routes/two_step.rs`
+/// and `passkeys.rs`): the authenticator app (a secret and an `otpauth` link, turned on by a code from it), the code
+/// mailed to an address, the account's security keys (listed and removed here), and the recovery code.
+///
+/// A session alone may turn on the first step. Beside a step that is on, every change carries a fresh `proof`: a code of
+/// a step that is on (an authenticator code, the mailed code that [KmTwoStepApi.mailProof] sends, or the recovery code
+/// where the route takes it). A code works once. The server supports no YubiKey OTP and no Duo (a YubiKey is a security
+/// key, FIDO2), so those names, which an old account may still list, are only ever reported, never handled.
+///
+/// Pure Dart, no Flutter.
+library;
+
+import '../../../models/json.dart';
+import 'km_api.dart';
+
+const _factor = '/account/two-factor';
+
+/// One second step an account has set up, and whether it is on.
+class KmTwoStepMethod {
+  const KmTwoStepMethod({required this.method, required this.enabled});
+
+  /// `totp`, `webauthn`, `email`; or a leftover `yubikey` or `duo`, which the server never asks for.
+  final String method;
+  final bool enabled;
+
+  /// Whether this phone can set the method up and turn it off.
+  bool get managed => method == 'totp' || method == 'webauthn' || method == 'email';
+}
+
+/// `GET /account/two-step` and `/account/two-step/setup`.
+class KmTwoStep {
+  const KmTwoStep({required this.methods, required this.recoveryCodes, this.email, this.emailOffered = false});
+
+  final List<KmTwoStepMethod> methods;
+
+  /// The account holds a recovery code.
+  final bool recoveryCodes;
+
+  /// The address codes are mailed to, when the email step is on.
+  final String? email;
+
+  /// The server can mail a code.
+  final bool emailOffered;
+
+  bool enabled(String method) => methods.any((entry) => entry.method == method && entry.enabled);
+
+  /// Whether any step is on, so a change takes a fresh proof.
+  bool get anyOn => methods.any((entry) => entry.enabled);
+
+  /// Whether a step other than [method] is on.
+  bool otherOn(String method) => methods.any((entry) => entry.enabled && entry.method != method);
+}
+
+/// The authenticator app's enrolment: the secret to type, and the `otpauth://` link a QR code carries.
+class KmTotpEnrolment {
+  const KmTotpEnrolment({required this.secret, required this.uri});
+
+  final String secret;
+  final String uri;
+}
+
+/// One security key: its slot (1 to 5) and the name it was given.
+class KmSecurityKey {
+  const KmSecurityKey({required this.slot, required this.name});
+
+  final int slot;
+  final String name;
+}
+
+/// An account passkey, from `GET /account/passkeys`.
+class KmPasskeyRow {
+  const KmPasskeyRow({required this.id, required this.name, required this.prf, this.createdAt, this.lastUsedAt});
+
+  factory KmPasskeyRow.fromJson(Map<String, Object?> json) => KmPasskeyRow(
+    id: asString(json['id']),
+    name: asString(json['name']),
+    prf: json['prf'] == true,
+    createdAt: DateTime.tryParse(asString(json['createdAt'])),
+    lastUsedAt: DateTime.tryParse(asString(json['lastUsedAt'])),
+  );
+
+  final String id;
+  final String name;
+
+  /// The passkey holds a PRF copy of the root key, so it opens the account too.
+  final bool prf;
+  final DateTime? createdAt;
+  final DateTime? lastUsedAt;
+}
+
+/// The second-step and passkey routes, over a [KmConnection].
+class KmTwoStepApi {
+  KmTwoStepApi(this.connection);
+
+  final KmConnection connection;
+
+  Future<Map<String, Object?>?> _call(String method, String route, {Object? body, bool absentIsNull = false}) => connection.call(
+    (token) => connection.api.call(method, connection.server, route, token: token, body: body, absentIsNull: absentIsNull),
+  );
+
+  Map<String, Object?> _object(Map<String, Object?>? json, String what) =>
+      json ?? (throw KmError(KmProblem.server, message: 'an answer with no $what'));
+
+  /// The methods the account has, and what the email method set up.
+  Future<KmTwoStep> list() async {
+    final list = _object(await _call('GET', '/account/two-step'), 'list');
+    final setup = await _call('GET', '/account/two-step/setup', absentIsNull: true);
+    final methods = list['methods'];
+    return KmTwoStep(
+      methods: [
+        if (methods is List<Object?>)
+          for (final method in methods.whereType<Map<String, Object?>>())
+            KmTwoStepMethod(method: asString(method['method']), enabled: method['enabled'] == true),
+      ],
+      recoveryCodes: list['recoveryCodes'] == true,
+      email: asOptionalString(setup?['email']),
+      emailOffered: setup?['emailOffered'] == true,
+    );
+  }
+
+  Map<String, Object?> _withProof(Map<String, Object?> body, String? proof) {
+    final text = proof?.trim();
+    return {...body, if (text != null && text.isNotEmpty) 'proof': text};
+  }
+
+  /// Mails the one-time code that proves the owner, which every turning off takes as its proof.
+  Future<void> mailProof() async {
+    await _call('POST', '$_factor/proof');
+  }
+
+  // ─── The authenticator app ─────────────────────────────────────────────
+
+  /// Starts the authenticator app's enrolment.
+  Future<KmTotpEnrolment> totpBegin() async {
+    final json = _object(await _call('POST', '$_factor/totp'), 'enrolment');
+    final secret = json['secret'];
+    final uri = json['uri'];
+    if (secret is! String || uri is! String) throw const KmError(KmProblem.server, message: 'an enrolment answer');
+    return KmTotpEnrolment(secret: secret, uri: uri);
+  }
+
+  /// Turns the authenticator app on with a code from it. Beside another step that is on, [proof] is the fresh proof.
+  Future<void> totpConfirm(String code, {String? proof}) async {
+    await _call('POST', '$_factor/totp/confirm', body: _withProof({'code': code.trim()}, proof));
+  }
+
+  /// Turns the authenticator app off. [proof] is a fresh proof (a mailed code, or the recovery code).
+  Future<void> totpOff(String proof) async {
+    await _call('DELETE', '$_factor/totp', body: {'proof': proof.trim()});
+  }
+
+  // ─── The code mailed to an address ─────────────────────────────────────
+
+  /// Mails a code to [address], to confirm it is the account's.
+  Future<void> emailBegin(String address) async {
+    await _call('POST', '$_factor/email', body: {'address': address.trim()});
+  }
+
+  Future<void> emailConfirm(String address, String code, {String? proof}) async {
+    await _call('POST', '$_factor/email/confirm', body: _withProof({'address': address.trim(), 'code': code.trim()}, proof));
+  }
+
+  Future<void> emailOff(String proof) async {
+    await _call('DELETE', '$_factor/email', body: {'proof': proof.trim()});
+  }
+
+  // ─── Security keys ─────────────────────────────────────────────────────
+
+  /// The account's security keys (WebAuthn second step), at most five.
+  Future<({bool enabled, List<KmSecurityKey> keys})> securityKeys() async {
+    final json = _object(await _call('GET', '$_factor/webauthn'), 'keys');
+    final keys = json['keys'];
+    return (
+      enabled: json['enabled'] == true,
+      keys: [
+        if (keys is List<Object?>)
+          for (final key in keys.whereType<Map<String, Object?>>()) KmSecurityKey(slot: asInt(key['id']) ?? 0, name: asString(key['name'])),
+      ],
+    );
+  }
+
+  /// Removes the security key in [slot]; [proof] is a fresh proof.
+  Future<void> securityKeyRemove(int slot, String proof) async {
+    await _call('DELETE', '$_factor/webauthn/$slot', body: {'proof': proof.trim()});
+  }
+
+  // ─── The recovery code ─────────────────────────────────────────────────
+
+  /// The account's recovery code, or null when it has none or spent it. [proof] is a fresh proof that is not the recovery
+  /// code itself (the server wants none while the account has no second step). The server makes the code first when the
+  /// account has none.
+  Future<String?> recoveryCode({String? proof}) async {
+    final json = _object(await _call('POST', '$_factor/recovery-code', body: _withProof(const {}, proof)), 'code');
+    return asOptionalString(json['code']);
+  }
+
+  // ─── Account passkeys ──────────────────────────────────────────────────
+
+  /// The account's passkeys, at most five.
+  Future<List<KmPasskeyRow>> passkeys() async {
+    final json = _object(await _call('GET', '/account/passkeys'), 'passkeys');
+    final list = json['passkeys'];
+    return [
+      if (list is List<Object?>)
+        for (final passkey in list.whereType<Map<String, Object?>>()) KmPasskeyRow.fromJson(passkey),
+    ];
+  }
+
+  Future<void> renamePasskey(String id, String name) async {
+    await _call('PATCH', '/account/passkeys/${kmPathSegment(id, label: 'passkeyId')}', body: {'name': name.trim()});
+  }
+
+  Future<void> removePasskey(String id) async {
+    await _call('DELETE', '/account/passkeys/${kmPathSegment(id, label: 'passkeyId')}');
+  }
+}

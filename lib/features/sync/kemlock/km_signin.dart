@@ -12,7 +12,7 @@
 ///    - [KmSignIn.continueWith], for the answer of a passkey or of SSO.
 /// 3. [KmSignIn.secondStep] when the server owes one: an authenticator code, an email code ([KmSignIn.sendEmailCode]
 ///    mails it), a security key ([KmSignIn.securityKeyOptions] and [KmSignIn.securityKeyStep]) or the account's
-///    recovery code, which every account has and which is always offered. Duo and a YubiKey OTP go to the web vault.
+///    recovery code, which every account has and which is always offered. Duo and a YubiKey OTP are not supported by the server.
 /// 4. The account opens by the password, by [KmSignIn.openWithTrust], by a
 ///    passkey's PRF output ([KmSignIn.openWithPrf]) or by an approval's root
 ///    key ([KmSignIn.openWithRoot]). An account that single sign-on made, and
@@ -58,8 +58,8 @@ enum KmSignInIssue {
   /// The server's key-derivation cost is outside the bounds Kemlock holds it to. Stopped before any work.
   kdfBounds,
 
-  /// The second step asked for is one the phone can't answer (Duo, a YubiKey OTP): sign in from the web vault, or
-  /// with the account's recovery code, which the phone always offers.
+  /// The second step asked for is one the phone can't answer (an old account's Duo or YubiKey OTP, which the server no
+  /// longer supports): use another method or the account's recovery code, which the phone always offers.
   webVaultOnly,
 
   /// The phone has no way in the account offers: no password, no passkey, no SSO.
