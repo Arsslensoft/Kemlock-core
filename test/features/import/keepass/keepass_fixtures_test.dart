@@ -42,4 +42,22 @@ void main() {
       throwsA(isA<KdbxException>().having((e) => e.problem, 'problem', KdbxProblem.wrongCredentials)),
     );
   });
+
+  test('opens a KDBX 4.1 database KeePassXC 2.7 wrote, with its attachment and Recycle Bin', () async {
+    // keepassxc-cli db-create, mkdir, add, edit, attachment-import, then an entry deleted to the Recycle Bin; the password is
+    // "fixture-pass" (tool/fixtures/keepassxc_fixture.sh; keepassxc-cli has no choice of KDF, so AES-KDF)
+    final import = await readKeePass(_fixture('keepassxc-2.7-kdbx41-aeskdf.kdbx'), password: 'fixture-pass');
+    final login = import.logins.single;
+    expect((login.name, login.username, login.password, login.note), ('Example', 'alice', 'S3cret!pw', 'line one'));
+    expect(login.websites, ['example.com']);
+    expect(login.tags, ['Work']);
+    expect(import.recycled, 1);
+    final file = import.files.single;
+    expect(file.name, 'att.txt');
+    expect(String.fromCharCodes(import.fileBytes[file.id]!), 'hello attachment\n');
+    await expectLater(
+      readKeePass(_fixture('keepassxc-2.7-kdbx41-aeskdf.kdbx'), password: 'wrong'),
+      throwsA(isA<KdbxException>().having((e) => e.problem, 'problem', KdbxProblem.wrongCredentials)),
+    );
+  });
 }
