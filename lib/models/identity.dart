@@ -1,7 +1,7 @@
 import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
-import 'vault_entry.dart';
+import 'trash.dart';
 
 /// The most address lines an identity keeps.
 const identityAddressLines = 3;
@@ -168,7 +168,7 @@ class IdentityDocument {
 /// A person's details kept in the vault: name parts, contact details, one
 /// postal address and the identity documents they hold. Keys it doesn't know
 /// are kept in [extra] and written back, as on every model.
-class Identity implements VaultEntry<Identity> {
+class Identity implements Trashable<Identity> {
   const Identity({
     required this.id,
     required this.name,
@@ -190,6 +190,7 @@ class Identity implements VaultEntry<Identity> {
     this.source,
     required this.addedAt,
     this.updatedAt,
+    this.trashedAt,
     this.links = const [],
     this.fields = const [],
     this.extra = const {},
@@ -225,6 +226,7 @@ class Identity implements VaultEntry<Identity> {
     source: asOptionalString(json['source']),
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
+    trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
     links: readLinks(json['links']),
     fields: readFields(json['fields']),
     extra: extraKeysOfBody(json, _keys),
@@ -251,6 +253,7 @@ class Identity implements VaultEntry<Identity> {
     'source',
     'addedAt',
     'updatedAt',
+    'trashedAt',
   };
 
   @override
@@ -289,6 +292,10 @@ class Identity implements VaultEntry<Identity> {
 
   /// Epoch ms of the last change, so sync can tell which copy is newer.
   final int? updatedAt;
+
+  /// Epoch ms the item was moved to the Trash, written as an ISO 8601 time (`trashedAt`, docs/trash.md); null while it is live.
+  @override
+  final int? trashedAt;
 
   /// The items linked to this one, as a body holds them (see [ItemLink]); none when it holds no `links`.
   @override
@@ -341,6 +348,7 @@ class Identity implements VaultEntry<Identity> {
     'source': ?source,
     'addedAt': addedAt,
     'updatedAt': ?updatedAt,
+    'trashedAt': ?writeTrashedAt(trashedAt),
     'links': ?writeLinks(links),
     'fields': ?writeFields(fields),
     ...extra,
@@ -369,6 +377,7 @@ class Identity implements VaultEntry<Identity> {
     Object? source = keep,
     int? addedAt,
     Object? updatedAt = keep,
+    Object? trashedAt = keep,
     List<ItemLink>? links,
     List<CustomField>? fields,
     Map<String, Object?>? extra,
@@ -393,6 +402,7 @@ class Identity implements VaultEntry<Identity> {
     source: pick(source, this.source),
     addedAt: addedAt ?? this.addedAt,
     updatedAt: pick(updatedAt, this.updatedAt),
+    trashedAt: pick(trashedAt, this.trashedAt),
     links: links ?? this.links,
     fields: fields ?? this.fields,
     extra: extraSetting(extra ?? this.extra, links: links != null, fields: fields != null),
@@ -415,6 +425,9 @@ class Identity implements VaultEntry<Identity> {
 
   @override
   Identity stamped(int at) => copyWith(updatedAt: at);
+
+  @override
+  Identity withTrashedAt(int? at) => copyWith(trashedAt: at ?? unset);
 
   @override
   Identity inSpace(String? scope) => copyWith(spaceId: scope != null && scope.isNotEmpty ? scope : unset);

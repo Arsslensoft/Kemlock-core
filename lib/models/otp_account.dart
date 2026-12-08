@@ -1,7 +1,7 @@
 import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
-import 'vault_entry.dart';
+import 'trash.dart';
 import 'website_rule.dart';
 
 /// totp: RFC 6238 time-based codes. hotp: RFC 4226 counter-based codes.
@@ -21,7 +21,7 @@ enum OtpType {
 
 /// One account the app makes codes for, in the JSON the vault holds
 /// (`types.ts`). Keys it doesn't know are kept in [extra] and written back.
-class OtpAccount implements VaultEntry<OtpAccount> {
+class OtpAccount implements Trashable<OtpAccount> {
   const OtpAccount({
     required this.id,
     this.type,
@@ -41,6 +41,7 @@ class OtpAccount implements VaultEntry<OtpAccount> {
     this.spaceId,
     required this.addedAt,
     this.updatedAt,
+    this.trashedAt,
     this.breachesDismissed,
     this.websites,
     this.uris,
@@ -69,6 +70,7 @@ class OtpAccount implements VaultEntry<OtpAccount> {
     spaceId: asOptionalString(json['spaceId']),
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
+    trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
     breachesDismissed: asStrings(json['breachesDismissed']),
     websites: readWebsites(json).websites,
     uris: readWebsites(json).uris,
@@ -97,6 +99,7 @@ class OtpAccount implements VaultEntry<OtpAccount> {
     'spaceId',
     'addedAt',
     'updatedAt',
+    'trashedAt',
     'breachesDismissed',
     'websites',
     'uris',
@@ -148,6 +151,10 @@ class OtpAccount implements VaultEntry<OtpAccount> {
 
   /// Epoch ms of the last change, so sync can tell which copy is newer; addedAt if never changed.
   final int? updatedAt;
+
+  /// Epoch ms the item was moved to the Trash, written as an ISO 8601 time (`trashedAt`, docs/trash.md); null while it is live.
+  @override
+  final int? trashedAt;
 
   /// The breaches of this account's service that were marked dealt with, by Have I Been
   /// Pwned's name for each (openspec: breach-alerts). Absent when there are none.
@@ -206,6 +213,7 @@ class OtpAccount implements VaultEntry<OtpAccount> {
     'spaceId': ?spaceId,
     'addedAt': addedAt,
     'updatedAt': ?updatedAt,
+    'trashedAt': ?writeTrashedAt(trashedAt),
     if (breachesDismissed?.isNotEmpty ?? false) 'breachesDismissed': breachesDismissed,
     ...writeWebsites(websites, uris),
     'linkedLoginId': ?linkedLoginId,
@@ -234,6 +242,7 @@ class OtpAccount implements VaultEntry<OtpAccount> {
     Object? spaceId = keep,
     int? addedAt,
     Object? updatedAt = keep,
+    Object? trashedAt = keep,
     Object? breachesDismissed = keep,
     Object? websites = keep,
     Object? uris = keep,
@@ -259,6 +268,7 @@ class OtpAccount implements VaultEntry<OtpAccount> {
     spaceId: pick(spaceId, this.spaceId),
     addedAt: addedAt ?? this.addedAt,
     updatedAt: pick(updatedAt, this.updatedAt),
+    trashedAt: pick(trashedAt, this.trashedAt),
     breachesDismissed: pick(breachesDismissed, this.breachesDismissed),
     websites: _changed(websites, uris).websites,
     uris: _changed(websites, uris).uris,
@@ -289,6 +299,9 @@ class OtpAccount implements VaultEntry<OtpAccount> {
 
   @override
   OtpAccount stamped(int at) => copyWith(updatedAt: at);
+
+  @override
+  OtpAccount withTrashedAt(int? at) => copyWith(trashedAt: at ?? unset);
 
   /// As in the TypeScript, an empty scope counts as none.
   @override

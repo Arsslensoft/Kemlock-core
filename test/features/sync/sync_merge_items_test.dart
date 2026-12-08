@@ -9,6 +9,7 @@ import 'package:kemlock_core/crypto/keys/keys.dart' show unionPublicKeys;
 import 'package:kemlock_core/crypto/keys/openpgp/key_info.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/contact.dart';
+import 'package:kemlock_core/models/item_history.dart';
 import 'package:kemlock_core/models/key_account.dart';
 import 'package:kemlock_core/models/passkey.dart';
 import 'package:kemlock_core/models/secure_note.dart';
@@ -339,7 +340,7 @@ void main() {
   });
 
   group('scopes', () {
-    test('keys and notes go to their space, passkeys stay with the vault', () {
+    test('keys, notes and passkeys go to their space', () {
       final all = Lists(
         keys: [
           _key('k1'),
@@ -349,18 +350,17 @@ void main() {
           _note('n1', spaceId: 'family'),
           _note('n2'),
         ],
-        passkeys: [_passkey('p1')],
+        passkeys: [_passkey('p1'), _passkey('p2').inSpace('family')],
       );
 
       final family = scopeLists(all, 'family');
       final own = scopeLists(all, null);
 
-      expect((family.keys.single.id, family.notes.single.id), ('k2', 'n1'));
-      expect(family.passkeys, isEmpty);
+      expect((family.keys.single.id, family.notes.single.id, family.passkeys.single.id), ('k2', 'n1', 'p2'));
       expect((own.keys.single.id, own.notes.single.id, own.passkeys.single.id), ('k1', 'n2', 'p1'));
     });
 
-    test("a space's document puts its keys and notes in the space, and never brings passkeys", () {
+    test("a space's document puts its keys, notes and passkeys in the space", () {
       final all = Lists(keys: [_key('k1')], passkeys: [_passkey('p1')]);
       final spaceDoc = Lists(keys: [_key('k9')], notes: [_note('n9')], passkeys: [_passkey('p9')]);
 
@@ -368,7 +368,31 @@ void main() {
 
       expect({for (final key in next.keys) key.id: key.spaceId}, {'k1': null, 'k9': 'family'});
       expect(next.notes.single.spaceId, 'family');
-      expect([for (final passkey in next.passkeys) passkey.id], ['p1']);
+      expect({for (final passkey in next.passkeys) passkey.id: passkey.spaceId}, {'p1': null, 'p9': 'family'});
+    });
+
+    test('a passkey moved into a space on another device moves here, and one that is only the same id stays', () {
+      final held = _passkey('p1', updatedAt: 100);
+      final all = Lists(passkeys: [held]);
+
+      final moved = applyScope(all, 'family', Lists(passkeys: [held.inSpace('family').stamped(200)]));
+      expect(moved.passkeys.single.spaceId, 'family');
+
+      // Another passkey under the same id, not that one moved: it stays out, and is named as held elsewhere
+      final other = Passkey(
+        id: 'p1',
+        credentialId: 'other',
+        rpId: 'other.example',
+        userHandle: 'h',
+        userName: 'x',
+        privateKey: 'k',
+        addedAt: 1,
+        updatedAt: 300,
+      ).inSpace('family');
+      final stayed = applyScope(all, 'family', Lists(passkeys: [other]));
+      expect(stayed.passkeys.single.spaceId, isNull);
+      expect(stayed.passkeys.single.credentialId, held.credentialId);
+      expect(heldElsewhere(all, 'family', Lists(passkeys: [other])), {'p1'});
     });
 
     // openspec: add-security-key-codes, task 8.4
@@ -501,7 +525,7 @@ void main() {
         now: now,
       );
 
-      expect(result.doc.contacts.single, all);
+      expect(withoutHistory(result.doc.contacts.single), all);
     });
 
     test('two different keys under one id: the later change wins whole', () {
@@ -515,7 +539,7 @@ void main() {
         now: now,
       ).doc.contacts.single;
 
-      expect(merged, there);
+      expect(withoutHistory(merged), there);
     });
 
     test('the same key under two ids becomes one, the checked one, with a tombstone for the other', () {

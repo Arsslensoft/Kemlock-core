@@ -7,6 +7,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
+
 import '../../core/ids.dart';
 import '../../crypto/aes_gcm.dart';
 import '../../vault/export_archive.dart';
@@ -14,8 +16,10 @@ import '../../vault/qr_transfer.dart';
 import '../../vault/vault_export.dart';
 import '../../vault/vault_store.dart' show DeriveKey, deriveVaultKey;
 import 'formats/cxf.dart';
+import 'formats/dashlane_csv.dart' show bundleText;
 import 'import_merge.dart';
 import 'importers.dart';
+import 'password_managers.dart';
 
 /// Why a file or a QR code couldn't be opened.
 enum ImportProblem {
@@ -28,8 +32,11 @@ enum ImportProblem {
   /// The password doesn't open it (or none was given), or the encrypted part is damaged.
   badPassword,
 
-  /// Bitwarden's encrypted export, which Kemlock can't read.
+  /// Bitwarden's export encrypted with the account's key, which only Bitwarden's apps can open: the password-protected JSON export is read.
   bitwardenEncrypted,
+
+  /// Proton Pass's export encrypted with a passphrase, which Kemlock doesn't read: the unencrypted export is.
+  protonEncrypted,
 
   /// A Credential Exchange file over the size Kemlock reads.
   cxfTooLarge,
@@ -88,6 +95,9 @@ class OpenedImport {
 OpenedImport openImportFile(Uint8List bytes) {
   ExportArchive? archive;
   if (isExportArchive(bytes)) {
+    // Another manager's archive (1Password's `.1pux`, Proton Pass's, Dashlane's) hands over the text of what it holds
+    final foreign = foreignArchiveText(bytes);
+    if (foreign != null) return OpenedImport(text: foreign, archive: null);
     try {
       archive = readExportArchive(bytes);
     } on ExportArchiveError {
@@ -97,6 +107,54 @@ OpenedImport openImportFile(Uint8List bytes) {
   var text = archive?.exportJson ?? utf8.decode(bytes, allowMalformed: true);
   if (text.startsWith('\u{FEFF}')) text = text.substring(1);
   return OpenedImport(text: text, archive: archive);
+}
+
+/// The largest file read from inside another manager's archive.
+const _foreignEntryLimit = archiveJsonLimit;
+
+/// The most CSV files read from inside Dashlane's archive.
+const _foreignCsvLimit = 8;
+
+/// The text of the data file of an archive another password manager wrote, or null when it is no such archive (a Kemlock export, or
+/// damaged: the caller reads it as Kemlock's, which says why it can't). A 1PUX's `export.data` and the `data.json` of Proton Pass's
+/// (and Bitwarden's zip export) are read as they are; Dashlane's CSV files (each `.csv` of the archive) as one bundle.
+/// Throws [ImportReadError] when an entry of the archive is damaged or over the limit.
+String? foreignArchiveText(Uint8List bytes) {
+  final Archive archive;
+  try {
+    archive = ZipDecoder().decodeBytes(bytes);
+  } catch (_) {
+    return null;
+  }
+  if (archive.isEmpty || archive.length > archiveEntryLimit) return null;
+  String baseName(ArchiveFile file) => file.name.split('/').last;
+  final files = [
+    for (final file in archive)
+      if (file.isFile) file,
+  ];
+  if (files.any((file) => file.name == exportArchiveJson)) return null;
+  String read(ArchiveFile file) {
+    try {
+      return utf8.decode(readArchiveEntry(file, _foreignEntryLimit), allowMalformed: true);
+    } on ExportArchiveError {
+      throw const ImportReadError(ImportProblem.archive);
+    }
+  }
+
+  final data =
+      files.where((file) => baseName(file) == 'export.data').firstOrNull ??
+      files.where((file) => baseName(file) == 'data.json').firstOrNull;
+  if (data != null) return read(data);
+  final csv = files.where((file) => baseName(file).toLowerCase().endsWith('.csv')).toList();
+  if (csv.isEmpty) return null;
+  // Dashlane's archive has a handful of CSV files: more is not one, and the files read must fit the total an archive may hold
+  if (csv.length > _foreignCsvLimit) throw const ImportReadError(ImportProblem.archive);
+  var declared = 0;
+  for (final file in csv) {
+    declared += file.size < 0 ? archiveTotalLimit + 1 : file.size;
+    if (declared > archiveTotalLimit) throw const ImportReadError(ImportProblem.archive);
+  }
+  return bundleText('dashlane', {for (final file in csv) baseName(file): read(file)});
 }
 
 /// What [text] is, without decrypting it: a Kemlock export (encrypted or plain) or something the importers read; null when it is
@@ -112,10 +170,29 @@ DetectedImport? detectImport(String text, {bool archive = false}) {
     final other = detectFormat(text);
     if (other != null) {
       final exporter = other.source == ImportSource.cxf ? _exporterOf(text) : null;
-      found = DetectedImport(other.source, encrypted: other.encrypted, exporter: exporter);
+      // A CSV of logins may be LastPass's, 1Password's or Dashlane's, which the header tells
+      final source = other.source == ImportSource.csv ? refineCsvSource(text) : other.source;
+      // A Bitwarden export the account's key encrypted has no password to ask for: reading it says why it can't be opened
+      final encrypted = other.encrypted && !(other.source == ImportSource.bitwarden && _isAccountEncrypted(text));
+      found = DetectedImport(source, encrypted: encrypted, exporter: exporter);
+    } else if (detectPasswordManager(text) case final manager?) {
+      found = DetectedImport(manager, encrypted: false);
     }
   }
   return archive && (found?.foreign ?? false) ? null : found;
+}
+
+/// Whether [text] is a Bitwarden export encrypted with the account's key (`encrypted` without `passwordProtected`), which only
+/// Bitwarden's own apps can open.
+bool _isAccountEncrypted(String text) {
+  try {
+    return switch (jsonDecode(text)) {
+      final Map<String, Object?> json => json['encrypted'] == true && json['passwordProtected'] != true,
+      _ => false,
+    };
+  } on FormatException {
+    return false;
+  }
 }
 
 /// The exporter named in the header of a Credential Exchange file.
@@ -140,6 +217,7 @@ Future<ImportPreview> readImport(
   DeriveKey deriveKey = deriveVaultKey,
   String Function()? newId,
   int? now,
+  Map<String, int>? csvMapping,
 }) async {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final makeId = newId ?? newUuid;
@@ -150,6 +228,11 @@ Future<ImportPreview> readImport(
       return ImportPreview.of(payload);
     }
     final typed = password == null || password.isEmpty ? null : password;
+    if (_readsAsManager.contains(detected.source)) {
+      // Another password manager's export: every item comes with its id, and the codes of its logins with theirs
+      final managed = await readPasswordManager(detected.source!, text, password: typed, mapping: csvMapping, newId: newId, now: at);
+      return ImportPreview.ofForeign(managed);
+    }
     final result = await parseForeignExport(text, password: typed, newId: newId, now: at);
     if (result.source == ImportSource.cxf || result.source == ImportSource.csv) return ImportPreview.ofForeign(result);
     return ImportPreview(
@@ -175,6 +258,7 @@ Future<ImportPreview> readImport(
       ImportErrorCode.empty => ImportProblem.empty,
       ImportErrorCode.passwordRequired || ImportErrorCode.badPassword => ImportProblem.badPassword,
       ImportErrorCode.bitwardenEncrypted => ImportProblem.bitwardenEncrypted,
+      ImportErrorCode.protonEncrypted => ImportProblem.protonEncrypted,
     });
   } on AesGcmAuthError {
     throw const ImportReadError(ImportProblem.badPassword);
@@ -185,6 +269,17 @@ Future<ImportPreview> readImport(
     throw ImportReadError('$error'.toLowerCase().contains('decrypt') ? ImportProblem.badPassword : ImportProblem.corrupt);
   }
 }
+
+/// The sources `readPasswordManager` reads here; `csv` and the authenticators keep their earlier readers.
+const _readsAsManager = {
+  ImportSource.bitwarden,
+  ImportSource.onePassword,
+  ImportSource.lastPass,
+  ImportSource.dashlane,
+  ImportSource.protonPass,
+  ImportSource.enpass,
+  ImportSource.genericCsv,
+};
 
 /// What the QR codes [texts] hold, by kind.
 enum QrKind {

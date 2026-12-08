@@ -26,6 +26,7 @@ import '../../core/public_suffix_list.dart';
 import '../../crypto/bytes.dart';
 import '../../crypto/p256.dart';
 import '../../models/passkey.dart';
+import '../../models/trash.dart' show TrashableItem;
 import 'passkey_bytes.dart';
 
 /// What a request that Kemlock cannot answer is, in the DOM's own words: the extension answers the page with
@@ -214,12 +215,14 @@ class AssertionRequest {
 }
 
 /// The passkeys of [all] for exactly [rpId], never a subdomain or a parent of it, that [allowed] takes when it names any,
-/// each credential once.
+/// each credential once. A passkey in the Trash is never one of them: it can't sign in, and a site that excludes its credential can
+/// register a new one.
 List<Passkey> matchingPasskeys(String rpId, List<Uint8List> allowed, Iterable<Passkey> all) {
   final rp = _comparableRp(rpId);
   final seen = <String>{};
   final out = <Passkey>[];
   for (final passkey in all) {
+    if (passkey.isTrashed) continue;
     final Uint8List id;
     try {
       id = unb64url(passkey.credentialId);

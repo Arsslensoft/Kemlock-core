@@ -37,6 +37,9 @@ enum SkipReason {
 
   /// An item with nothing in it.
   nothingKept,
+
+  /// An item in the exporter's trash, or archived, which an import leaves out.
+  trashed,
 }
 
 /// A credential or item left out, with the item's title.

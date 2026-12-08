@@ -1,0 +1,46 @@
+url,username,password,totp,extra,name,grouping,fav
+https://mail.larkspur.example,me@larkspur.example,pw-one,JBSWY3DPEHPK3PXP,recovery in the safe,Larkspur Mail,Work\Mail,1
+https://plain.example,plain,pw-two,,,Plain site,,0
+http://sn,,,,"NoteType:Credit Card
+Language:en-US
+Name on Card:Alex Doe
+Type:Visa
+Number:4111111111111111
+Security Code:123
+Start Date:January,2020
+Expiration Date:March,2029
+Notes:chip and pin
+second line",Everyday Visa,Finance,0
+http://sn,,,,"NoteType:Address
+Language:en-US
+Title:Dr
+First Name:Alex
+Middle Name:Q
+Last Name:Doe
+Username:adoe
+Birthday:May,17,1990
+Company:Example Corp
+Address 1:1 Example Road
+Address 2:Flat 2
+City / Town:Springfield
+State:ST
+Zip / Postal Code:12345
+Country:US
+Email Address:alex@example.com
+Phone:+1 555 0100
+Notes:",Home address,,0
+http://sn,,,,"NoteType:Passport
+Language:en-US
+Name:Alex Doe
+Country:US
+Number:X1234567
+Date of Birth:May,17,1990
+Issued Date:June,1,2020
+Expiration Date:June,1,2030",My passport,,0
+http://sn,,,,"NoteType:Server
+Language:en-US
+Hostname:db.example.com
+Username:root
+Password:swordfish
+Notes:primary",Database server,,0
+http://sn,,,,"just a plain note",Plain note,,0

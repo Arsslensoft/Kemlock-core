@@ -20,10 +20,20 @@
 ///    downloads, outside the run.
 ///
 /// A File item's file travels as a note's attachment does, by its id.
+///
+/// A file never leaves the folder while something names it: [removedFiles] only counts an attachment removed when no note and no
+/// File item of the scope names it any more, so an item that is kept (in a trash, say) keeps its file, and the file goes once the
+/// item is gone for good. The layout is written down in `docs/item-files.md`.
+///
+/// A file is fetched by [AttachmentSync.fetch], either for the files of step 5 as they are known, or one at a time when the person
+/// opens it (a browser keeps no file it has not been asked for). A file that an upload cut short, which the folder holds smaller than
+/// it is, is written again in step 2.
 library;
 
 import 'dart:typed_data';
 
+import '../../crypto/attachment_core.dart';
+import '../../crypto/bytes.dart';
 import '../../models/secure_note.dart';
 import '../../vault/attachment_store_interface.dart';
 import 'sync_merge.dart';
@@ -55,22 +65,59 @@ class AttachmentSync {
   final String vaultId;
 
   /// Steps 1 and 2: lists the folder and uploads each of [local]'s files
-  /// this phone has and the folder lacks. Throws, before the document is
-  /// written, when an upload fails. Returns the names the folder holds now.
+  /// this phone has and the folder lacks, or holds cut short. Throws, before
+  /// the document is written, when an upload fails. Returns the names the
+  /// folder holds now.
   Future<Set<String>> upload(DavAccount dav, Lists local) async {
     final files = attachmentsOf(local).toList();
     if (files.isEmpty) return const {};
-    final names = {for (final entry in await webDav.listFolder(dav)) entry.name};
+    final listed = {for (final entry in await webDav.listFolder(dav)) entry.name: entry.size};
+    final names = {...listed.keys};
     for (final file in files) {
       final name = syncedFileName(file.id);
-      if (names.contains(name)) continue;
+      if (names.contains(name) && !await _cutShort(file, listed[name])) continue;
       final Uint8List? sealed = await store.readSealed(vaultId, file.id);
       // Not on this phone either: another phone has it to upload
       if (sealed == null) continue;
-      await webDav.writeBytesIfAbsent(dav, name, sealed);
+      if (names.contains(name)) {
+        await webDav.replaceBytes(dav, name, sealed);
+      } else {
+        await webDav.writeBytesIfAbsent(dav, name, sealed);
+      }
       names.add(name);
     }
     return names;
+  }
+
+  /// Whether the folder's copy of [file], [size] bytes long as the listing says, is shorter than the file is: an upload that was
+  /// cut short (a server that keeps the part it got), which would never be written again. Only a copy of this phone that is
+  /// the size the entry says counts as the truth, so an entry that names a wrong size never makes the file go up on every run.
+  Future<bool> _cutShort(NoteAttachment file, int? size) async {
+    if (size == null || file.size < 0 || file.size > attachmentSizeLimit) return false;
+    final whole = kma1Length(file.size);
+    if (size >= whole) return false;
+    final sealed = await store.readSealed(vaultId, file.id);
+    return sealed != null && sealed.length == whole;
+  }
+
+  /// Fetches [file] from the folder, for the phone that lacks it: it is kept only once it opens with the file's key and, when the
+  /// entry holds the file's SHA-256, is the file that was attached. Returns the `KMA1` file as it was stored, or null when the folder
+  /// doesn't have it. Throws a [DavError] when the folder can't be read, and an [AttachmentDamagedError] for a file that doesn't
+  /// open or isn't the one the entry names (it is not stored then).
+  Future<Uint8List?> fetch(DavAccount dav, NoteAttachment file) async {
+    if (file.size < 0 || file.size > attachmentSizeLimit) throw const AttachmentDamagedError('the entry names a size no file has');
+    final sealed = await webDav.readBytes(
+      dav,
+      syncedFileName(file.id),
+      maxBytes: kma1Length(file.size > 0 ? file.size : attachmentSizeLimit),
+    );
+    if (sealed == null) return null;
+    final plain = await kma1Decrypt(sealed, unb64(file.key));
+    if (file.size > 0 && plain.length != file.size) throw const AttachmentDamagedError('not the size the entry says');
+    final hash = file.sha256;
+    if (hash != null && attachmentSha256(plain) != hash) throw const AttachmentDamagedError('not the file that was attached');
+    await store.writeSealed(vaultId, file.id, sealed);
+    return sealed;
   }
 
   /// Step 4: deletes from the folder each of [removed] that [doc] doesn't

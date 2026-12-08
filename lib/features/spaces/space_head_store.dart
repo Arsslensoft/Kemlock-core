@@ -14,6 +14,15 @@
 // `(seq, hash)` of the last record, which holds no links to compare against a fork, so it can't be upgraded: a
 // version-1 value is read as no anchors, and each space goes through first contact again.
 //
+// The confirmed Owners of the state an anchor was accepted at, each with the hash of their bundle, are what lets a device
+// take a `fence` that parts the chain from its anchor (`ChainAnchor.owners`, the space chain section of docs/crypto.md,
+// "Epochs"): an anchor without them vouches for no fence. They are kept in the top-level member
+// `"anchorOwners": {<uuid>: {"seq", "link", "owners": {<account uuid>: <base64url SHA-256 of the bundle>}}}` and not in each space's
+// entry, for the reason the export policies are (a build from before them refuses an entry with a field it doesn't know, and
+// keeps a top-level member as it was). Each carries the `seq` and the link of the anchor's last record it was taken at, and is
+// read back only for an anchor still at that record, so a build that moved the anchor on without them can't leave older
+// Owners vouching for a fence. An anchor written before they were kept gets them again from the next chain verified.
+//
 // An anchor can't be made again: a device that lost it could be handed a rolled-back chain. So a value that can't be
 // opened throws, and is never read as empty and saved over.
 //
@@ -47,6 +56,8 @@
 // is refused, never read as empty.
 
 library;
+
+import 'dart:typed_data';
 
 import '../../crypto/account/encoding.dart';
 import '../../crypto/bytes.dart' show constantTimeEquals;
@@ -176,9 +187,57 @@ final class SpaceAnchors {
         read[key] = ChainAnchor.fromJson(value);
       }
     }
-    final extra = extraKeys(json, const {'v', 'anchors', _exportPoliciesKey});
-    return SpaceAnchors(read, extra, compared, _readPolicies(json[_exportPoliciesKey]));
+    final extra = extraKeys(json, const {'v', 'anchors', _exportPoliciesKey, _anchorOwnersKey});
+    return SpaceAnchors(_withOwners(read, json[_anchorOwnersKey]), extra, compared, _readPolicies(json[_exportPoliciesKey]));
   }
+
+  /// [anchors] with the Owners of the `anchorOwners` member, each only for an anchor still at the record they were taken at.
+  /// What can't be read, or was taken at another record, is none: that anchor vouches for no fence, and nothing is refused.
+  static Map<String, ChainAnchor> _withOwners(Map<String, ChainAnchor> anchors, Object? json) {
+    if (json is! Map<String, Object?>) {
+      return anchors;
+    }
+    final result = {...anchors};
+    for (final MapEntry(:key, :value) in json.entries) {
+      final anchor = anchors[key];
+      if (anchor == null || value is! Map<String, Object?>) {
+        continue;
+      }
+      try {
+        final seq = value['seq'];
+        final link = value['link'];
+        final owners = value['owners'];
+        if (seq != anchor.seq || link is! String || owners is! Map<String, Object?>) {
+          continue;
+        }
+        if (!constantTimeEquals(b64urlDecode(link), anchor.head)) {
+          continue;
+        }
+        final kept = <String, Uint8List>{};
+        for (final MapEntry(key: id, value: hash) in owners.entries) {
+          if (!isUuidText(id) || hash is! String) {
+            throw const MalformedException('an owner of an anchor is an account id and the hash of a bundle');
+          }
+          kept[id] = b64urlDecode(hash);
+        }
+        result[key] = anchor.withOwners(kept);
+      } on MalformedException {
+        continue;
+      }
+    }
+    return result;
+  }
+
+  /// The `anchorOwners` member: the Owners each anchor keeps, with the `seq` and the link they were taken at.
+  static Map<String, Object?> _ownersJson(Map<String, ChainAnchor> anchors) => {
+    for (final MapEntry(:key, :value) in anchors.entries)
+      if (value.owners != null)
+        key: {
+          'seq': value.seq,
+          'link': b64urlEncode(value.head),
+          'owners': {for (final MapEntry(key: id, value: hash) in value.owners!.entries) id: b64urlEncode(hash)},
+        },
+  };
 
   /// Reads the `exportPolicies` member: each record that can be read, and none for a member that isn't an object. A record that
   /// can't be read is none, so the space's items then stay out of an export, and the anchors it rides in are never refused.
@@ -202,6 +261,9 @@ final class SpaceAnchors {
   /// it refuses an entry with a field it doesn't know (`ChainAnchor.fromJson` is strict) and would stop syncing the anchors,
   /// while it keeps a top-level member it doesn't know as it was ([extra]).
   static const _exportPoliciesKey = 'exportPolicies';
+
+  /// The top-level member that carries the Owners of each anchor, for the same reason.
+  static const _anchorOwnersKey = 'anchorOwners';
 
   final Map<String, ChainAnchor> _anchors;
   final Set<String> _compared;
@@ -307,7 +369,10 @@ final class SpaceAnchors {
         agree = constantTimeEquals(mine.links[i], theirs.links[i]);
       }
       if (agree) {
-        merged[space] = theirs.links.length > mine.links.length ? theirs : mine;
+        // At one record the same chain: the copy that keeps the Owners is the one to take
+        final sameRecord = theirs.links.length == mine.links.length;
+        final takeTheirs = theirs.links.length > mine.links.length || (sameRecord && mine.owners == null && theirs.owners != null);
+        merged[space] = takeTheirs ? theirs : mine;
         if (minesCompared || theirsCompared) {
           compared.add(space);
         }
@@ -352,6 +417,7 @@ final class SpaceAnchors {
       for (final MapEntry(:key, :value) in _anchors.entries) key: {...value.toJson(), if (_compared.contains(key)) _comparedKey: true},
     },
     ...extra,
+    if (_ownersJson(_anchors).isNotEmpty) _anchorOwnersKey: _ownersJson(_anchors),
     if (_exportPolicies.isNotEmpty) _exportPoliciesKey: {for (final MapEntry(:key, :value) in _exportPolicies.entries) key: value.toJson()},
   };
 }

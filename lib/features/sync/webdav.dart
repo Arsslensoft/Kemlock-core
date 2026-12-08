@@ -185,6 +185,16 @@ class WebDav {
     return true;
   }
 
+  /// Writes [bytes] as the file, replacing whatever the folder holds under that name. For a file whose earlier upload was cut
+  /// short (the folder's copy is smaller than the file), which [writeBytesIfAbsent] would leave as it is.
+  Future<void> replaceBytes(DavAccount account, String name, Uint8List bytes) async {
+    final res = await _request('PUT', fileUrl(account, name), {
+      'Authorization': _basicAuth(account),
+      'Content-Type': 'application/octet-stream',
+    }, body: bytes);
+    if (res.statusCode < 200 || res.statusCode >= 300) throw _failure(res.statusCode);
+  }
+
   /// Deletes the file; one the folder doesn't have counts as deleted.
   Future<void> deleteFile(DavAccount account, String name) async {
     final res = await _request('DELETE', fileUrl(account, name), {'Authorization': _basicAuth(account)});

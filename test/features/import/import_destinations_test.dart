@@ -5,6 +5,7 @@ import 'package:kemlock_core/features/import/formats/cxf.dart';
 import 'package:kemlock_core/features/import/formats/cxf_map.dart';
 import 'package:kemlock_core/features/import/import_destinations.dart';
 import 'package:kemlock_core/features/import/import_merge.dart';
+import 'package:kemlock_core/models/passkey.dart';
 import 'package:test/test.dart';
 
 typedef Json = Map<String, Object?>;
@@ -126,5 +127,24 @@ void main() {
     expect(placed[1].preview.skipped, 0);
     expect(placed[1].preview.skips, isEmpty);
     expect(placed[1].preview.cuts, isNull);
+  });
+
+  test('a passkey goes where its place does, into a space as any other item', () async {
+    final base = await _preview();
+    Passkey passkey(String id) =>
+        Passkey(id: id, credentialId: 'c-$id', rpId: 'example.com', userHandle: 'aA', userName: 'ada', privateKey: 'KEY', addedAt: 1);
+    final preview = ImportPreview(
+      accounts: const [],
+      backupServices: const [],
+      passkeys: [passkey('pk-own'), passkey('pk-shared')],
+      units: base.units,
+      unitOf: {'pk-own': 'account:0', 'pk-shared': 'account:1/collection:0'},
+    );
+
+    final placed = placeImport(preview, defaultDestinations(preview.units));
+
+    expect([for (final part in placed) part.destination], [const ImportDestination.vault(), const ImportDestination.newSpace('Household')]);
+    expect(placed[0].preview.passkeys.map((p) => p.id), ['pk-own']);
+    expect(placed[1].preview.passkeys.map((p) => p.id), ['pk-shared']);
   });
 }

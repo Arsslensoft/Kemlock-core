@@ -10,8 +10,15 @@ import 'package:kemlock_core/crypto/keys/keys.dart' as crypto;
 import 'package:kemlock_core/features/keys/key_bridge.dart' show vaultKeyOf;
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/backup_service.dart';
+import 'package:kemlock_core/models/contact.dart';
+import 'package:kemlock_core/models/identity.dart';
+import 'package:kemlock_core/models/item_link.dart';
 import 'package:kemlock_core/models/key_account.dart';
+import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
+import 'package:kemlock_core/models/passkey.dart';
+import 'package:kemlock_core/models/payment_card.dart';
+import 'package:kemlock_core/models/secure_note.dart';
 import 'package:kemlock_core/models/vault_key.dart';
 import 'package:kemlock_core/vault/qr_transfer.dart';
 import 'package:test/test.dart';
@@ -195,6 +202,27 @@ void main() {
     });
   });
 
+  group('a vault too large for QR codes', () {
+    // About 2.1 MB of JSON: more than the 999 codes of 2,048 bytes a reader takes
+    final huge = [OtpAccount(id: 'big', issuer: 'x' * (2048 * (maxQrChunks + 1)), label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0)];
+
+    test('is refused by a plain export, with nothing written', () {
+      expect(() => exportVaultQrPlaintext(huge, const []), throwsA(isA<QrTransferTooLarge>()));
+    });
+
+    test('is refused by an encrypted export when its JSON is more than a reader inflates', () async {
+      final over = [OtpAccount(id: 'big', issuer: 'x' * (maxQrInflatedBytes + 1), label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0)];
+      await expectLater(exportVaultQr(over, const [], 'pw'), throwsA(isA<QrTransferTooLarge>()));
+    });
+
+    test('a transfer of 999 codes is still written', () {
+      final chunks = exportVaultQrPlaintext([
+        OtpAccount(id: 'ok', issuer: 'x' * (2048 * 10), label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0),
+      ], const []);
+      expect(chunks.length, lessThanOrEqualTo(maxQrChunks));
+    });
+  });
+
   group('plaintext QR export', () {
     // openspec: add-security-key-codes, task 8.5
     test('carries no account on a security key: its compact form holds accounts and backup codes alone', () async {
@@ -295,4 +323,184 @@ void main() {
       );
     });
   });
+
+  group('a transfer of every kind of item (version 2)', () {
+    const code = OtpAccount(id: 'acc-1', issuer: 'GitHub', label: 'ada', secret: 'JBSWY3DPEHPK3PXP', addedAt: 1);
+    const otherId = '11111111-1111-4111-8111-111111111111';
+    const noteId = '22222222-2222-4222-8222-222222222222';
+    const login = Login(
+      id: 'login-1',
+      name: 'GitHub',
+      username: 'ada',
+      password: 'hunter2',
+      websites: ['github.com'],
+      accountId: 'acc-1',
+      spaceId: 'space-1',
+      addedAt: 2,
+      links: [ItemLink(noteId), ItemLink(otherId)],
+    );
+    final note = SecureNote(
+      id: noteId,
+      title: 'Wi-Fi',
+      text: 'password: x',
+      spaceId: 'space-1',
+      addedAt: 3,
+      attachments: const [NoteAttachment(id: 'f1', name: 'a.png', size: 3, key: 'k', addedAt: 3)],
+      links: const [ItemLink('33333333-3333-4333-8333-333333333333')],
+    );
+    const card = PaymentCard(id: 'card-1', name: 'Visa', addedAt: 4);
+    const identity = Identity(id: 'ident-1', name: 'Me', addedAt: 5);
+    const key = VaultKey(
+      id: 'key-1',
+      name: 'laptop',
+      kind: KeyKind.ssh,
+      algorithm: 'ed25519',
+      privateKey: 'cHJpdmF0ZQ==',
+      publicKey: 'cHVibGlj',
+      origin: KeyOrigin.generated,
+      addedAt: 6,
+    );
+    const passkey = Passkey(
+      id: 'pk-1',
+      credentialId: 'Y3JlZA',
+      rpId: 'example.com',
+      userHandle: 'dXNlcg',
+      userName: 'ada',
+      privateKey: 'cGs=',
+      addedAt: 7,
+    );
+    const contact = Contact(id: 'contact-1', name: 'Grace', publicKey: 'cHVi', source: 'file', addedAt: 8);
+    final items = QrItems(
+      logins: [login],
+      cards: const [card],
+      identities: const [identity],
+      notes: [note],
+      keys: const [key],
+      passkeys: const [passkey],
+      contacts: const [contact],
+    );
+
+    test('an encrypted transfer carries every kind, with their ids, and marks itself version 2', () async {
+      final result = await importVaultQr(await exportVaultQr([code], _services, 'pw', items: items), 'pw');
+
+      expect(result.version, qrItemsVersion);
+      expect(result.accounts.single.id, 'acc-1');
+      expect(result.accounts.single.secret, code.secret);
+      expect(result.logins.single.password, 'hunter2');
+      expect(result.logins.single.accountId, 'acc-1');
+      expect(result.cards.single.name, 'Visa');
+      expect(result.identities.single.name, 'Me');
+      expect(result.notes.single.text, 'password: x');
+      expect(result.keys.single.privateKey, key.privateKey);
+      expect(result.passkeys.single.credentialId, passkey.credentialId);
+      expect(result.contacts.single.name, 'Grace');
+      expect(result.itemCount, 7);
+    });
+
+    test('leaves out attached files, the space and the links to items that do not travel', () async {
+      final result = await importVaultQr(await exportVaultQr([code], _services, 'pw', items: items), 'pw');
+
+      expect(result.logins.single.spaceId, isNull);
+      expect(result.notes.single.spaceId, isNull);
+      expect(result.notes.single.files, isEmpty);
+      expect(result.notes.single.links, isEmpty);
+      // The note travels, the other item does not: only the link to the note stays
+      expect(result.logins.single.links.map((link) => link.id), [noteId]);
+    });
+
+    test('a login whose code does not travel names no code', () async {
+      final result = await importVaultQr(await exportVaultQr([], [], 'pw', items: QrItems(logins: [login])), 'pw');
+
+      expect(result.logins.single.accountId, isNull);
+    });
+
+    test('a plain transfer carries the items but never a passkey', () async {
+      final chunks = exportVaultQrPlaintext([code], _services, items: items);
+      final result = await importVaultQrPlaintext(chunks);
+
+      expect(result.logins, hasLength(1));
+      expect(result.keys, hasLength(1));
+      expect(result.passkeys, isEmpty);
+      expect(utf8.decode(parseQrChunkPlaintext(chunks.first)!.payload), isNot(contains(passkey.privateKey)));
+    });
+
+    test('an encrypted transfer does not show a password in the QR payload', () async {
+      final [chunk] = await exportVaultQr([code], _services, 'pw', items: QrItems(logins: [login]));
+
+      expect(latin1.decode(parseQrChunk(chunk)!.payload), isNot(contains('hunter2')));
+    });
+
+    test('a transfer without items is written as before, with no marker', () async {
+      final [chunk] = exportVaultQrPlaintext([code], _services, items: QrItems.none);
+      final json = utf8.decode(parseQrChunkPlaintext(chunk)!.payload);
+
+      expect(json, isNot(contains('"v"')));
+      expect(json, isNot(contains('"x"')));
+      final result = await importVaultQrPlaintext([chunk]);
+      expect(result.version, 1);
+      expect(result.accounts.single.id, isNot('acc-1'));
+    });
+
+    test('an older version 1 transfer still imports, with new ids and no items', () async {
+      const old = '{"a":[{"i":"I","l":"L","s":"S","a":"SHA1","d":6,"p":30}],"b":[]}';
+      final result = await importVaultQrPlaintext(_plainChunks(old));
+
+      expect(result.version, 1);
+      expect(result.accounts.single.issuer, 'I');
+      expect(result.itemCount, 0);
+    });
+
+    test('a version 1 reader would find the accounts where it always did', () async {
+      final [chunk] = exportVaultQrPlaintext([code], _services, items: items);
+      final json = jsonDecode(utf8.decode(parseQrChunkPlaintext(chunk)!.payload)) as Map<String, Object?>;
+
+      expect((json['a']! as List).single, containsPair('s', code.secret));
+      expect((json['b']! as List).single, containsPair('n', 'GitHub'));
+      expect(json['v'], qrItemsVersion);
+    });
+
+    test('a member of items that is not a list is a corrupted transfer', () async {
+      await expectLater(
+        importVaultQrPlaintext(_plainChunks('{"v":2,"a":[],"b":[],"L":5}')),
+        throwsTransferError('Corrupted QR transfer payload.'),
+      );
+      await expectLater(
+        importVaultQrPlaintext(_plainChunks('{"v":2,"a":[],"b":[],"L":[3]}')),
+        throwsTransferError('Corrupted QR transfer payload.'),
+      );
+    });
+
+    test('an item with no id is given one', () async {
+      final result = await importVaultQrPlaintext(_plainChunks('{"v":2,"a":[],"b":[],"C":[{"name":"Visa","addedAt":1}]}'));
+
+      expect(result.cards.single.id, isNotEmpty);
+    });
+
+    test('a version 3 transfer is read as far as this version knows it', () async {
+      final result = await importVaultQrPlaintext(_plainChunks('{"v":3,"a":[],"b":[],"C":[{"id":"c","name":"Visa","addedAt":1}],"Z":[1]}'));
+
+      expect(result.cards.single.id, 'c');
+    });
+
+    test('many items split across several QR codes and come back whole', () async {
+      final many = [
+        for (var i = 0; i < 150; i++) Login(id: 'l$i', name: 'Site $i', username: 'user$i', password: randomSecret(24), addedAt: i),
+      ];
+      final chunks = await exportVaultQr([], [], 'pw', items: QrItems(logins: many));
+
+      expect(chunks.length, greaterThan(1));
+      final result = await importVaultQr(chunks.reversed.toList(), 'pw');
+      expect(result.logins.map((l) => l.password), many.map((l) => l.password));
+    });
+
+    test('QrItems says when a private half travels', () {
+      expect(QrItems.none.hasPrivateKeys, isFalse);
+      expect(const QrItems(keys: [key]).hasPrivateKeys, isTrue);
+      expect(const QrItems(passkeys: [passkey]).hasPrivateKeys, isTrue);
+      expect(const QrItems(cards: [card]).hasPrivateKeys, isFalse);
+    });
+  });
 }
+
+/// The chunks of a plain transfer holding [json].
+List<String> _plainChunks(String json) => ['BMCP:01/01:${base64Url.encode(utf8.encode(json)).replaceAll('=', '')}'];
