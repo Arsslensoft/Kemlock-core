@@ -104,6 +104,9 @@ enum KmWebauthnIssue {
   /// make credentials, or seal its answer, yet.
   connectorOld,
 
+  /// The authenticator already holds a credential for this account (the page's `exists`: the creation options excluded it).
+  exists,
+
   /// The callback was not this request's own, or was not an answer.
   failed,
 }
@@ -181,6 +184,7 @@ Future<KmNewCredential?> kmReadCreationAnswer(Uri redirect, String state, KmConn
       'cancelled' => null,
       'invalid' => throw const KmWebauthnError(KmWebauthnIssue.invalid),
       'unavailable' => throw const KmWebauthnError(KmWebauthnIssue.unavailable),
+      'exists' => throw const KmWebauthnError(KmWebauthnIssue.exists),
       _ => throw KmWebauthnError(KmWebauthnIssue.failed, error),
     };
   }

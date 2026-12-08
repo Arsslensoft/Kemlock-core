@@ -144,6 +144,7 @@ void main() {
 
       expect(await issue('invalid'), KmWebauthnIssue.invalid);
       expect(await issue('unavailable'), KmWebauthnIssue.unavailable);
+      expect(await issue('exists'), KmWebauthnIssue.exists, reason: 'a key that is already registered is its own answer');
       expect(await issue('something else'), KmWebauthnIssue.failed);
     });
 
