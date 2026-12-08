@@ -1,0 +1,422 @@
+/// What a signed-in account changes about itself: the name, the master password, the sign-in address, and erasing
+/// the account (`docs/crypto.md` "Changing the master password and the sign-in address",
+/// `crates/kemlock-api-kem/src/routes/profile.rs` and `account.rs`). The routes need the password proved again, as
+/// the last two messages of a fresh OPAQUE login made with the same device key, so a stolen access token alone
+/// changes nothing.
+///
+/// The root key stays: it is wrapped again under the new master key (and the account's Secret Key, for an account
+/// that has one) and a new OPAQUE record is registered. Nothing derived from a password is kept: every key made here
+/// is wiped before a call returns.
+///
+/// Only `opaque1` accounts (`authProtocolVersion` 1) are handled; the web vault does the same. An `opaque2` account is
+/// a [KmAccountIssue.unsupported] error, not a half-done change.
+///
+/// Pure Dart, no Flutter.
+library;
+
+import 'dart:typed_data';
+
+import '../../../crypto/account/argon2id.dart';
+import '../../../crypto/account/encoding.dart';
+import '../../../crypto/account/password_wrap.dart';
+import '../../../crypto/account/secret_key.dart';
+import '../../../crypto/bytes.dart';
+import '../../../crypto/opaque/opaque_client.dart';
+import '../../../models/json.dart';
+import 'km_account.dart';
+import 'km_api.dart';
+import 'km_auth_api.dart';
+import 'km_session.dart';
+import 'km_signin.dart' show KmOpaque, checkArgon2Bounds;
+
+/// Why an account change stopped. The names are the ends of the `kemlock.acct.problem.*` message ids.
+enum KmAccountIssue {
+  /// The current master password was not it.
+  wrongPassword,
+
+  /// The account has a Secret Key and this phone holds none: enter it first.
+  secretKeyRequired,
+
+  /// The account's protocol is one this version doesn't change (`opaque2`), or the server lacks a route.
+  unsupported,
+
+  /// A step the server needs a fresh proof for was given none.
+  proofNeeded,
+}
+
+/// An account change that stopped.
+class KmAccountError implements Exception {
+  const KmAccountError(this.issue, {this.detail});
+
+  final KmAccountIssue issue;
+  final String? detail;
+
+  @override
+  String toString() => 'KmAccountError(${issue.name}${detail == null ? '' : ': $detail'})';
+}
+
+/// `GET /kem/v1/account/profile`.
+class KmProfile {
+  const KmProfile({
+    required this.userId,
+    required this.email,
+    this.name,
+    this.sso = false,
+    this.hasPassword = true,
+    this.pendingEmail,
+    this.twoStep = false,
+    this.mail = false,
+    this.secretKeyVersion = 0,
+    this.opaqueEpoch = 1,
+    this.authProtocolVersion = 1,
+    this.allowWebVault = true,
+  });
+
+  factory KmProfile.fromJson(Map<String, Object?> json) {
+    final userId = json['userId'];
+    final email = json['email'];
+    if (userId is! String || email is! String) throw const FormatException('a profile names its user and email');
+    return KmProfile(
+      userId: userId,
+      email: email,
+      name: asOptionalString(json['name']),
+      sso: json['sso'] == true,
+      hasPassword: json['hasPassword'] != false,
+      pendingEmail: asOptionalString(json['pendingEmail']),
+      twoStep: json['twoStep'] == true,
+      mail: json['mail'] == true,
+      secretKeyVersion: asInt(json['secretKeyVersion']) ?? 0,
+      opaqueEpoch: asInt(json['opaqueEpoch']) ?? 1,
+      authProtocolVersion: asInt(json['authProtocolVersion']) ?? 1,
+      allowWebVault: json['allowWebVault'] != false,
+    );
+  }
+
+  final String userId;
+
+  /// The address the account signs in with.
+  final String email;
+  final String? name;
+
+  /// A single sign-on identity is linked: the name and the address are the provider's.
+  final bool sso;
+
+  /// The account has a master password to change.
+  final bool hasPassword;
+
+  /// The address a link was mailed to, while it can still be opened.
+  final String? pendingEmail;
+
+  /// A second step is on: a change asks a fresh proof of it beside the password.
+  final bool twoStep;
+
+  /// The server can send mail, which a new sign-in address needs.
+  final bool mail;
+
+  /// `0` password only, `1` Secret Key `KL1-`, `2` Secret Key `KL2-`.
+  final int secretKeyVersion;
+  final int opaqueEpoch;
+
+  /// `1` = `opaque1`, `2` = `opaque2`.
+  final int authProtocolVersion;
+  final bool allowWebVault;
+
+  /// Whether the account holds a Secret Key this phone must have to prove the password.
+  bool get hasSecretKey => secretKeyVersion >= 1;
+}
+
+/// A sign-in address change that waits for its link.
+class KmEmailChange {
+  const KmEmailChange({required this.pendingEmail, required this.expiresAt});
+
+  final String pendingEmail;
+  final DateTime? expiresAt;
+}
+
+/// The Secret Key an account's password work needs, as the phone holds it: [v1] for `secretKeyVersion` 1, [v2] for 2.
+class KmHeldSecretKey {
+  const KmHeldSecretKey({this.v1, this.v2});
+
+  final KmSecretKey? v1;
+  final KmSecretKeyV2? v2;
+
+  /// The key bytes for [version], or null for a password-only account. A missing key is a
+  /// [KmAccountIssue.secretKeyRequired] error.
+  Uint8List? bytesFor(int version) {
+    switch (version) {
+      case 0:
+        return null;
+      case 1:
+        final key = v1;
+        if (key == null) throw const KmAccountError(KmAccountIssue.secretKeyRequired);
+        return key.bytes;
+      case 2:
+        final key = v2;
+        if (key == null) throw const KmAccountError(KmAccountIssue.secretKeyRequired);
+        return key.bytes;
+      default:
+        throw KmAccountError(KmAccountIssue.unsupported, detail: 'secretKeyVersion $version');
+    }
+  }
+}
+
+/// The account's own changes, over a [KmConnection] (which renews the access token and keeps each new session).
+class KmAccountChanges {
+  KmAccountChanges({required this.connection, required this.opaque, this.argon2 = isolateArgon2id, this.clock = DateTime.now});
+
+  final KmConnection connection;
+  final KmOpaque opaque;
+  final Argon2idRunner argon2;
+  final DateTime Function() clock;
+
+  KmApi get _api => connection.api;
+  Uri get _server => connection.server;
+
+  Future<Map<String, Object?>> _call(String method, String route, {Object? body}) async =>
+      (await connection.call((token) => _api.call(method, _server, route, token: token, body: body)))!;
+
+  /// The profile.
+  Future<KmProfile> profile() async {
+    try {
+      return KmProfile.fromJson(await _call('GET', '/account/profile'));
+    } on FormatException catch (e) {
+      throw KmError(KmProblem.server, message: e.message);
+    }
+  }
+
+  /// Sets the display name; a blank name clears it (at most 100 characters).
+  Future<void> rename(String name) async {
+    await _call('PATCH', '/account/profile', body: {'name': name.trim()});
+  }
+
+  /// Mails the one-time code that proves the owner (`POST /account/two-factor/proof`): what a change takes beside
+  /// the password when a second step is on, and the email step's only proof.
+  Future<void> mailProofCode() async {
+    await _call('POST', '/account/two-factor/proof');
+  }
+
+  // ─── Proving the password, and making the next record ──────────────────
+
+  /// The last two messages of a fresh OPAQUE login for [profile]'s account, as `{loginState, finalization}`.
+  Future<Map<String, Object?>> proveCurrent(KmProfile profile, String password, {KmHeldSecretKey secretKey = const KmHeldSecretKey()}) async {
+    if (profile.authProtocolVersion != 1) {
+      throw KmAccountError(KmAccountIssue.unsupported, detail: 'authProtocolVersion ${profile.authProtocolVersion}');
+    }
+    final auth = KmAuthApi(_api, clock: clock);
+    final prelogin = await auth.prelogin(_server, profile.email);
+    final settings = prelogin.settings;
+    final salt = prelogin.salt;
+    if (settings == null || salt == null) throw const KmAccountError(KmAccountIssue.wrongPassword);
+    checkArgon2Bounds(settings, salt);
+    final sk = secretKey.bytesFor(prelogin.secretKeyVersion);
+    final masterKey = await deriveMasterKey(password, salt, settings: settings, runner: argon2);
+    Uint8List? authSecret;
+    try {
+      authSecret = switch (prelogin.secretKeyVersion) {
+        1 => derive2skdAuthSecret(passwordKey: masterKey, secretKey: sk!, salt: salt),
+        2 => derive2skdAuthSecretV3(passwordKey: masterKey, secretKey: sk!, salt: salt),
+        _ => masterKey,
+      };
+      final started = opaque.start(authSecret);
+      try {
+        final first = await auth.opaqueStart(_server, profile.email, started.request);
+        final ({Uint8List finalization, Uint8List exportKey}) finished;
+        try {
+          finished = opaque.finish(started.state, first.response);
+        } on OpaqueException catch (e) {
+          if (e.failure == OpaqueFailure.authentication) throw const KmAccountError(KmAccountIssue.wrongPassword);
+          throw KmAccountError(KmAccountIssue.unsupported, detail: e.message);
+        }
+        wipe(finished.exportKey);
+        return {'loginState': first.loginState, 'finalization': b64urlEncode(finished.finalization)};
+      } finally {
+        final state = started.state;
+        if (state is OpaqueLoginState) state.dispose();
+      }
+    } finally {
+      if (authSecret != null && !identical(authSecret, masterKey)) wipe(authSecret);
+      wipe(masterKey);
+    }
+  }
+
+  /// The record that replaces the account's password record: a master key from [password] and a fresh salt, OPAQUE
+  /// registered again (under [email] when the address is changing), the registration's ticket, and the open root key
+  /// wrapped under the new keys. Returns `{ticket, upload, kdf, wrappedRootKey}`.
+  Future<Map<String, Object?>> newCredential(
+    KmProfile profile,
+    KmAccount account,
+    String password, {
+    String? email,
+    KmHeldSecretKey secretKey = const KmHeldSecretKey(),
+  }) async {
+    const settings = Argon2idSettings();
+    final salt = randomBytes(Argon2idSettings.saltLength);
+    final version = profile.secretKeyVersion;
+    final sk = secretKey.bytesFor(version);
+    final passwordKey = await deriveMasterKey(password, salt, settings: settings, runner: argon2);
+    Uint8List? authSecret;
+    Uint8List? exportKey;
+    try {
+      authSecret = switch (version) {
+        1 => derive2skdAuthSecret(passwordKey: passwordKey, secretKey: sk!, salt: salt),
+        2 => derive2skdAuthSecretV3(passwordKey: passwordKey, secretKey: sk!, salt: salt),
+        _ => passwordKey,
+      };
+      final first = opaque.registerStart(authSecret);
+      try {
+        final started = await _call(
+          'POST',
+          '/account/credentials/start',
+          body: {'request': b64urlEncode(first.request), 'email': ?email},
+        );
+        final response = started['response'];
+        final ticket = started['ticket'];
+        if (response is! String || ticket is! String) {
+          throw const KmError(KmProblem.server, message: 'a credentials start answer');
+        }
+        final second = opaque.registerFinish(first.state, b64urlDecode(response));
+        exportKey = second.exportKey;
+        final accountId = uuidBytes(account.accountId);
+        final wrapped = switch (version) {
+          1 => await wrapRootWithPasswordV2(
+            passwordKey: passwordKey,
+            secretKey: sk!,
+            exportKey: exportKey,
+            accountId: accountId,
+            keyVersion: account.keyVersion,
+            rootKey: account.rootKey,
+          ),
+          2 => await wrapRootWithPasswordV3(
+            passwordKey: passwordKey,
+            secretKey: sk!,
+            exportKey: exportKey,
+            accountId: accountId,
+            keyVersion: account.keyVersion,
+            rootKey: account.rootKey,
+          ),
+          _ => await wrapRootWithPassword(
+            masterKey: passwordKey,
+            exportKey: exportKey,
+            accountId: accountId,
+            keyVersion: account.keyVersion,
+            rootKey: account.rootKey,
+          ),
+        };
+        return {
+          'ticket': ticket,
+          'upload': b64urlEncode(second.upload),
+          'kdf': {
+            'memoryKib': settings.memoryKiB,
+            'iterations': settings.iterations,
+            'parallelism': settings.parallelism,
+            'salt': b64urlEncode(salt),
+          },
+          'wrappedRootKey': b64urlEncode(wrapped),
+          if (version >= 1) 'secretKeyVersion': version,
+        };
+      } finally {
+        final state = first.state;
+        if (state is OpaqueRegistrationState) state.dispose();
+      }
+    } finally {
+      if (authSecret != null && !identical(authSecret, passwordKey)) wipe(authSecret);
+      if (exportKey != null) wipe(exportKey);
+      wipe(passwordKey);
+    }
+  }
+
+  // ─── The changes ───────────────────────────────────────────────────────
+
+  /// Changes the master password. With [signOutOthers] every other device's session ends, and the answer carries this
+  /// device's new tokens, which are kept before this returns (the old ones stopped working with the others). [proof] is
+  /// a fresh code of the second step, needed when the account has one on.
+  Future<void> changePassword({
+    required KmProfile profile,
+    required KmAccount account,
+    required String current,
+    required String next,
+    bool signOutOthers = true,
+    String? proof,
+    KmHeldSecretKey secretKey = const KmHeldSecretKey(),
+  }) async {
+    _needsProof(profile, proof);
+    final reauth = await proveCurrent(profile, current, secretKey: secretKey);
+    final credential = await newCredential(profile, account, next, secretKey: secretKey);
+    final Map<String, Object?> answer;
+    try {
+      answer = await _call(
+        'PUT',
+        '/account/password',
+        body: {...reauth, ...credential, 'signOutOthers': signOutOthers, 'proof': ?_proofOf(proof)},
+      );
+    } on KmError catch (e) {
+      throw _wrongPassword(e) ?? e;
+    }
+    final tokens = answer['tokens'];
+    if (tokens is Map<String, Object?>) {
+      final kept = KmTokens.fromResponse(tokens, clock().millisecondsSinceEpoch);
+      await connection.save(connection.session.withTokens(kept));
+    }
+  }
+
+  /// Asks to change the sign-in address to [newEmail]: the server mails a link to it and changes nothing until it is
+  /// opened. The password stays; its record is made again because OPAQUE binds the record to the address.
+  Future<KmEmailChange> requestEmailChange({
+    required KmProfile profile,
+    required KmAccount account,
+    required String newEmail,
+    required String current,
+    String? proof,
+    KmHeldSecretKey secretKey = const KmHeldSecretKey(),
+  }) async {
+    _needsProof(profile, proof);
+    final email = newEmail.trim().toLowerCase();
+    final reauth = await proveCurrent(profile, current, secretKey: secretKey);
+    final credential = await newCredential(profile, account, current, email: email, secretKey: secretKey);
+    final Map<String, Object?> answer;
+    try {
+      answer = await _call('POST', '/account/email', body: {...reauth, ...credential, 'email': email, 'proof': ?_proofOf(proof)});
+    } on KmError catch (e) {
+      throw _wrongPassword(e) ?? e;
+    }
+    return KmEmailChange(pendingEmail: asString(answer['pendingEmail'], email), expiresAt: DateTime.tryParse(asString(answer['expiresAt'])));
+  }
+
+  /// Takes back the address change that waits for its link.
+  Future<void> cancelEmailChange() async {
+    await _call('DELETE', '/account/email');
+  }
+
+  /// Opens the link of an address change (`POST /account/email/confirm`); no session is needed, so any device does it.
+  /// Returns the address the account signs in with now. The server ends every session then.
+  static Future<String> confirmEmail(KmApi api, Uri server, String token) async {
+    final answer = await api.call('POST', server, '/account/email/confirm', body: {'token': token.trim()}, proof: false);
+    return asString(answer?['email']);
+  }
+
+  /// Erases the account (`DELETE /account`): the password again, and a fresh [proof] of the second step when one is on.
+  /// The server answers 204 when the account is gone, or 202 when the admin gave deleted accounts a grace period.
+  Future<void> deleteAccount({
+    required KmProfile profile,
+    required String password,
+    String? proof,
+    KmHeldSecretKey secretKey = const KmHeldSecretKey(),
+  }) async {
+    _needsProof(profile, proof);
+    final reauth = await proveCurrent(profile, password, secretKey: secretKey);
+    try {
+      await _call('DELETE', '/account', body: {...reauth, 'proof': ?_proofOf(proof)});
+    } on KmError catch (e) {
+      throw _wrongPassword(e) ?? e;
+    }
+  }
+
+  void _needsProof(KmProfile profile, String? proof) {
+    if (profile.twoStep && (proof == null || proof.trim().isEmpty)) throw const KmAccountError(KmAccountIssue.proofNeeded);
+  }
+
+  String? _proofOf(String? proof) => proof == null || proof.trim().isEmpty ? null : proof.trim();
+
+  KmAccountError? _wrongPassword(KmError e) =>
+      e.problem == KmProblem.auth && e.status == 401 ? const KmAccountError(KmAccountIssue.wrongPassword) : null;
+}
