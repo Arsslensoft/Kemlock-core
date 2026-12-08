@@ -57,7 +57,9 @@ class KmSecretKeyEntry {
     final url = serverUrl;
     if (url != null) {
       final named = Uri.tryParse(url.trim());
-      if (named == null || named.scheme.toLowerCase() != server.scheme.toLowerCase() || named.host.toLowerCase() != server.host.toLowerCase()) {
+      if (named == null ||
+          named.scheme.toLowerCase() != server.scheme.toLowerCase() ||
+          named.host.toLowerCase() != server.host.toLowerCase()) {
         return false;
       }
       if (named.port != server.port) return false;

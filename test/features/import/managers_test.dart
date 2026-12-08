@@ -129,7 +129,11 @@ void main() {
                       'sections': [
                         {
                           'fields': [
-                            {'id': 'number', 'title': 'number', 'value': {'string': 'X1'}},
+                            {
+                              'id': 'number',
+                              'title': 'number',
+                              'value': {'string': 'X1'},
+                            },
                             {
                               'id': 'expiry_date',
                               'title': 'expiry date',
@@ -350,7 +354,8 @@ void main() {
   });
 
   test("leaves the archived rows of 1Password's CSV out", () async {
-    const text = 'Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\n'
+    const text =
+        'Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\n'
         'Live,https://live.example,a,pw,,false,false,,\n'
         'Shelved,https://old.example,b,pw2,,false,true,,\n';
 
@@ -534,12 +539,7 @@ void main() {
                   },
                 ],
               }),
-              item('wifi', {
-                'ssid': 'example-net',
-                'password': 'wifi-pw',
-                'security': 1,
-                'sections': <Object?>[],
-              }),
+              item('wifi', {'ssid': 'example-net', 'password': 'wifi-pw', 'security': 1, 'sections': <Object?>[]}),
               item('sshKey', {'privateKey': 'not a key'}),
             ],
           },

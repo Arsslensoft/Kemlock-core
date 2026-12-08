@@ -69,11 +69,7 @@ class KmConnectorKey {
         throw const KmWebauthnError(KmWebauthnIssue.failed, 'a malformed sealed answer');
       }
       shared = p256SharedSecret(_pair.d, point);
-      key = hkdfSha256(
-        shared,
-        salt: concatBytes([point, _pair.point]),
-        info: utf8.encode(kmConnectorSealInfo),
-      );
+      key = hkdfSha256(shared, salt: concatBytes([point, _pair.point]), info: utf8.encode(kmConnectorSealInfo));
       return await aesGcmDecrypt(key, sealed.sublist(0, 12), sealed.sublist(12), aad: utf8.encode(state));
     } on KmWebauthnError {
       rethrow;

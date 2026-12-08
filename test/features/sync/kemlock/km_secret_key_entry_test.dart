@@ -89,7 +89,12 @@ void main() {
 
   test('a scanned sheet of another account or server is told, typed text fits (L1)', () {
     final server = Uri.parse('https://km.example');
-    final sheet = KmEmergencySheetText(serverUrl: 'https://km.example', email: 'Me@Example.com', formattedSecretKey: one.format(), createdAt: DateTime.utc(2026, 12, 7));
+    final sheet = KmEmergencySheetText(
+      serverUrl: 'https://km.example',
+      email: 'Me@Example.com',
+      formattedSecretKey: one.format(),
+      createdAt: DateTime.utc(2026, 12, 7),
+    );
 
     final own = parseKmSecretKeyEntry(sheet.toQrUri().toString());
     expect(own.namesAccount(server, 'me@example.com'), isTrue);

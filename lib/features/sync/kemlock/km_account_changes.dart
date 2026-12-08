@@ -223,12 +223,11 @@ class KmAccountChanges {
   KmApi get _api => connection.api;
   Uri get _server => connection.server;
 
-  Future<Map<String, Object?>> _call(String method, String route, {Object? body}) async =>
-      (await connection.call<Map<String, Object?>?>(
-        (token) => _api.call(method, _server, route, token: token, body: body),
-        // A proof of the password is a one-time login state: a 401 for it is a wrong password, never a token to renew and ask again
-        replay: !kmCarriesLoginState(body),
-      ))!;
+  Future<Map<String, Object?>> _call(String method, String route, {Object? body}) async => (await connection.call<Map<String, Object?>?>(
+    (token) => _api.call(method, _server, route, token: token, body: body),
+    // A proof of the password is a one-time login state: a 401 for it is a wrong password, never a token to renew and ask again
+    replay: !kmCarriesLoginState(body),
+  ))!;
 
   /// The profile.
   Future<KmProfile> profile() async {
@@ -270,11 +269,7 @@ class KmAccountChanges {
 
   /// The last two messages of a fresh OPAQUE login for [profile]'s account, as `{loginState, finalization}` ([KmPasswordProof.body]),
   /// with the Secret Key version they were made with.
-  Future<KmPasswordProof> proveCurrent(
-    KmProfile profile,
-    String password, {
-    KmHeldSecretKey secretKey = const KmHeldSecretKey(),
-  }) async {
+  Future<KmPasswordProof> proveCurrent(KmProfile profile, String password, {KmHeldSecretKey secretKey = const KmHeldSecretKey()}) async {
     final protocol = await _checkedProtocol(profile);
     final minSecretKey = await _minSecretKeyVersion(profile);
     final auth = KmAuthApi(_api, clock: clock);
@@ -465,7 +460,8 @@ class KmAccountChanges {
     if (profile.secretKeyVersion < version) {
       throw KmAccountError(
         KmAccountIssue.downgrade,
-        detail: 'the profile says secretKeyVersion ${profile.secretKeyVersion}, the proof used $provedSecretKeyVersion and this phone saw $pinned',
+        detail:
+            'the profile says secretKeyVersion ${profile.secretKeyVersion}, the proof used $provedSecretKeyVersion and this phone saw $pinned',
       );
     }
     final salt = randomBytes(Argon2idSettings.saltLength);
@@ -583,13 +579,7 @@ class KmAccountChanges {
   }) async {
     _needsProof(profile, proof);
     final reauth = await proveCurrent(profile, current, secretKey: secretKey);
-    final credential = await newCredential(
-      profile,
-      account,
-      next,
-      secretKey: secretKey,
-      provedSecretKeyVersion: reauth.secretKeyVersion,
-    );
+    final credential = await newCredential(profile, account, next, secretKey: secretKey, provedSecretKeyVersion: reauth.secretKeyVersion);
     final Map<String, Object?> answer;
     try {
       answer = await _call(

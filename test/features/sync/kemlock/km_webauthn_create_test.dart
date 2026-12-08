@@ -171,16 +171,27 @@ void main() {
       final flipped = sealed.replace(queryParameters: {...sealed.queryParameters, 'result': b64urlEncode(raw)});
       await _refused(kmReadCreationAnswer(flipped, _state, _key), KmWebauthnIssue.failed);
       // An epk that is not a point of the curve
-      final off = sealed.replace(queryParameters: {...sealed.queryParameters, 'epk': b64urlEncode([4, ...List.filled(64, 1)])});
+      final off = sealed.replace(
+        queryParameters: {
+          ...sealed.queryParameters,
+          'epk': b64urlEncode([4, ...List.filled(64, 1)]),
+        },
+      );
       await _refused(kmReadCreationAnswer(off, _state, _key), KmWebauthnIssue.failed);
       // Nor does a truncated one
       final short = sealed.replace(queryParameters: {...sealed.queryParameters, 'result': b64urlEncode(raw.sublist(0, 20))});
       await _refused(kmReadCreationAnswer(short, _state, _key), KmWebauthnIssue.failed);
     });
 
-    test('an answer in the clear, which a page that does not seal sends, is read as nothing but a connector that is too old (M6)', () async {
-      await _refused(kmReadCreationAnswer(_plain({'state': _state, 'credential': _credential()}), _state, _key), KmWebauthnIssue.connectorOld);
-    });
+    test(
+      'an answer in the clear, which a page that does not seal sends, is read as nothing but a connector that is too old (M6)',
+      () async {
+        await _refused(
+          kmReadCreationAnswer(_plain({'state': _state, 'credential': _credential()}), _state, _key),
+          KmWebauthnIssue.connectorOld,
+        );
+      },
+    );
 
     test('an assertion, which a page of before answers, is a connector that is too old', () async {
       final assertion = {
@@ -189,7 +200,10 @@ void main() {
         'response': {'authenticatorData': 'AA', 'clientDataJSON': 'AA', 'signature': 'AA'},
       };
 
-      await _refused(kmReadCreationAnswer(await _sealed({'state': _state, 'credential': assertion}), _state, _key), KmWebauthnIssue.connectorOld);
+      await _refused(
+        kmReadCreationAnswer(await _sealed({'state': _state, 'credential': assertion}), _state, _key),
+        KmWebauthnIssue.connectorOld,
+      );
     });
 
     test('no result at all is not an answer', () async {

@@ -475,7 +475,13 @@ void main() {
 
     test('takes in the services, contacts and key accounts the web vault trashes (TH-M1)', () {
       final service = const BackupService(id: 's1', serviceName: 'Mail', codes: [], addedAt: 1).movedToTrash(_now - 31 * _day);
-      final contact = const Contact(id: 'c9', name: 'Ada', publicKey: '', source: ContactSource.manual, addedAt: 1).movedToTrash(_now - 31 * _day);
+      final contact = const Contact(
+        id: 'c9',
+        name: 'Ada',
+        publicKey: '',
+        source: ContactSource.manual,
+        addedAt: 1,
+      ).movedToTrash(_now - 31 * _day);
       final lists = TrashLists(logins: const [_l1], backupServices: [service], contacts: [contact]);
 
       expect(lists.count, 0, reason: 'this version’s Trash page lists none of them');
@@ -498,7 +504,8 @@ void main() {
 
       expect(json['backupServices'], isEmpty);
       expect(json.containsKey('contacts'), isFalse);
-      final withTrash = jsonDecode(exportVaultPlaintext(const [], [service], contacts: [contact], includeTrash: true)) as Map<String, Object?>;
+      final withTrash =
+          jsonDecode(exportVaultPlaintext(const [], [service], contacts: [contact], includeTrash: true)) as Map<String, Object?>;
       expect((withTrash['backupServices']! as List).single, containsPair('trashedAt', isA<String>()));
       expect(withTrash['contacts'], hasLength(1));
     });
@@ -536,7 +543,12 @@ void main() {
 
       // The other device restored it (changed later than the trash) and wrote that; this device merges
       final restored = trashed.restoredFromTrash(_now - 10 * _day);
-      final again = mergeScope(const Lists(), purged.known, SyncDoc(logins: [restored], deleted: purged.doc.deleted), now: _now);
+      final again = mergeScope(
+        const Lists(),
+        purged.known,
+        SyncDoc(logins: [restored], deleted: purged.doc.deleted),
+        now: _now,
+      );
       expect(again.doc.logins.single.isTrashed, isFalse);
       expect(again.doc.deleted, isEmpty);
     });

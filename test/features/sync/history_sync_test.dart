@@ -86,8 +86,12 @@ void main() {
     });
 
     test('with the same content but another history take the earlier versions of both', () {
-      final a = withVersions(phoneA, [ItemVersion(at: now - 40 * _min, data: const {'name': 'one'})]);
-      final b = withVersions(phoneA, [ItemVersion(at: now - 50 * _min, data: const {'name': 'two'})]);
+      final a = withVersions(phoneA, [
+        ItemVersion(at: now - 40 * _min, data: const {'name': 'one'}),
+      ]);
+      final b = withVersions(phoneA, [
+        ItemVersion(at: now - 50 * _min, data: const {'name': 'two'}),
+      ]);
 
       final onA = _merge(a, b);
       final onB = _merge(b, a);

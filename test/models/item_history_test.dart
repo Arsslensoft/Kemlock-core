@@ -286,7 +286,9 @@ void main() {
   });
 
   group('united histories', () {
-    final a = withVersions(_mail, [ItemVersion(at: _t0 - 2 * _min, data: const {'name': 'one'})]);
+    final a = withVersions(_mail, [
+      ItemVersion(at: _t0 - 2 * _min, data: const {'name': 'one'}),
+    ]);
     final b = withVersions(_mail, [
       ItemVersion(at: _t0 - _min, data: const {'name': 'two'}, conflict: true),
       ItemVersion(at: _t0 - 2 * _min, data: const {'name': 'one'}),

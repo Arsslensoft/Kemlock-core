@@ -498,7 +498,9 @@ class _Writer {
       'country': ?country,
       'tel': ?_field(identity.phone, 'string'),
     };
-    final documentCredentials = [for (final (i, document) in documents.indexed) _document(document, i == 0 ? identity.birthDate : null, other)];
+    final documentCredentials = [
+      for (final (i, document) in documents.indexed) _document(document, i == 0 ? identity.birthDate : null, other),
+    ];
     _add(
       identity.id,
       identity.name,
@@ -573,12 +575,7 @@ class _Writer {
         'country': ?country,
         ...dates,
       },
-      _ => {
-        'type': 'identity-document',
-        'documentNumber': ?_field(document.number, 'string'),
-        'issuingCountry': ?country,
-        ...dates,
-      },
+      _ => {'type': 'identity-document', 'documentNumber': ?_field(document.number, 'string'), 'issuingCountry': ?country, ...dates},
     };
   }
 
@@ -629,7 +626,11 @@ class _Writer {
       if (name.isEmpty || (field.value.isEmpty && field.kind != CustomFieldKind.boolean)) {
         continue;
       }
-      made.add({'fieldType': _fieldType(field), 'value': field.kind == CustomFieldKind.boolean ? '${field.isChecked}' : field.value, 'label': name});
+      made.add({
+        'fieldType': _fieldType(field),
+        'value': field.kind == CustomFieldKind.boolean ? '${field.isChecked}' : field.value,
+        'label': name,
+      });
     }
     return (credential: made.isEmpty ? null : {'type': 'custom-fields', 'fields': made}, dropped: dropped);
   }

@@ -614,7 +614,7 @@ void main() {
 
     Json itemJson(CxfWritten result, [int index = 0]) =>
         (((jsonDecode(result.json) as Json)['accounts']! as List<Object?>).cast<Json>().single['items']! as List<Object?>)
-                .cast<Json>()[index];
+            .cast<Json>()[index];
 
     List<Json> credentialsOf(CxfWritten result, [int index = 0]) => (itemJson(result, index)['credentials']! as List<Object?>).cast<Json>();
 
@@ -680,8 +680,12 @@ void main() {
     test('folds the fields of the code a login links to into the login’s item', () {
       final result = writeCxf(
         CxfExportItems(
-          logins: const [Login(id: 'l', name: 'L', username: 'u', accountId: 'code-2', fields: [room], addedAt: _added)],
-          codes: [_lonelyCode.copyWith(fields: const [pin])],
+          logins: const [
+            Login(id: 'l', name: 'L', username: 'u', accountId: 'code-2', fields: [room], addedAt: _added),
+          ],
+          codes: [
+            _lonelyCode.copyWith(fields: const [pin]),
+          ],
         ),
         now: _now,
       );
@@ -702,8 +706,16 @@ void main() {
     test('writes no custom fields to an app that did not ask for them, and lists the item', () {
       const note = SecureNote(id: 'n', title: 'Flat', text: 'x', addedAt: _added, fields: [room, pin]);
 
-      final without = writeCxf(const CxfExportItems(notes: [note]), now: _now, asked: const {'note'});
-      final asked = writeCxf(const CxfExportItems(notes: [note]), now: _now, asked: const {'note', 'custom-fields'});
+      final without = writeCxf(
+        const CxfExportItems(notes: [note]),
+        now: _now,
+        asked: const {'note'},
+      );
+      final asked = writeCxf(
+        const CxfExportItems(notes: [note]),
+        now: _now,
+        asked: const {'note', 'custom-fields'},
+      );
 
       expect(fieldsOf(without), isEmpty);
       expect(without.json, isNot(contains('9876')));
@@ -715,7 +727,11 @@ void main() {
     test('does not list the fields of an item it did not write', () {
       const note = SecureNote(id: 'n', title: 'Flat', text: 'x', addedAt: _added, fields: [room, linkedField]);
 
-      final result = writeCxf(const CxfExportItems(notes: [note]), now: _now, asked: const {'basic-auth'});
+      final result = writeCxf(
+        const CxfExportItems(notes: [note]),
+        now: _now,
+        asked: const {'basic-auth'},
+      );
 
       expect(result.items, 0);
       expect(result.leftOut, isEmpty);
@@ -744,7 +760,10 @@ void main() {
       final passkey = _passkeyWithLink(link);
       const note = SecureNote(id: 'n', title: 'Flat', text: 'x', addedAt: _added, links: [link]);
 
-      final result = writeCxf(CxfExportItems(passkeys: [passkey], notes: const [note]), now: _now);
+      final result = writeCxf(
+        CxfExportItems(passkeys: [passkey], notes: const [note]),
+        now: _now,
+      );
 
       expect(result.leftOut.map((item) => item.reason), [CxfLeftOutReason.itemLinks, CxfLeftOutReason.itemLinks]);
     });
@@ -806,7 +825,12 @@ void main() {
         writeCxf(
           CxfExportItems(
             identities: [
-              Identity(id: 'i', name: 'Home', address: IdentityAddress(city: 'Lyon', country: country), addedAt: _added),
+              Identity(
+                id: 'i',
+                name: 'Home',
+                address: IdentityAddress(city: 'Lyon', country: country),
+                addedAt: _added,
+              ),
             ],
           ),
           now: _now,
@@ -841,7 +865,13 @@ void main() {
     });
 
     test('writes no address for an identity whose only address part is a country that is no code', () {
-      const identity = Identity(id: 'i', name: 'Home', givenName: 'Ada', address: IdentityAddress(country: 'France'), addedAt: _added);
+      const identity = Identity(
+        id: 'i',
+        name: 'Home',
+        givenName: 'Ada',
+        address: IdentityAddress(country: 'France'),
+        addedAt: _added,
+      );
 
       final types = credentialsOf(writeCxf(const CxfExportItems(identities: [identity]), now: _now)).map((c) => c['type']);
 
@@ -871,12 +901,19 @@ void main() {
       const empty = Login(id: 'l2', name: 'Empty', addedAt: _added);
       final items = CxfExportItems(logins: const [login, empty], codes: [_code, _lonelyCode], keys: [key]);
 
-      for (final asked in <Set<String>?>[null, const {'basic-auth', 'totp'}, const {'totp'}]) {
+      for (final asked in <Set<String>?>[
+        null,
+        const {'basic-auth', 'totp'},
+        const {'totp'},
+      ]) {
         final plan = cxfPlan(items, asked: asked);
         final result = writeCxf(items, now: _now, asked: asked);
 
         expect(plan.items, result.items, reason: '$asked');
-        expect([for (final item in plan.leftOut) (item.title, item.reason)], [for (final item in result.leftOut) (item.title, item.reason)]);
+        expect(
+          [for (final item in plan.leftOut) (item.title, item.reason)],
+          [for (final item in result.leftOut) (item.title, item.reason)],
+        );
         expect([for (final item in cxfLeftOut(items, asked: asked)) item.reason], [for (final item in result.leftOut) item.reason]);
       }
     });
@@ -889,7 +926,13 @@ void main() {
     });
 
     test('lists the custom fields an app did not ask for that are an identity’s non-ISO country and an SSH key’s expiry', () async {
-      const identity = Identity(id: 'i', name: 'Home', givenName: 'Ada', address: IdentityAddress(country: 'France'), addedAt: _added);
+      const identity = Identity(
+        id: 'i',
+        name: 'Home',
+        givenName: 'Ada',
+        address: IdentityAddress(country: 'France'),
+        addedAt: _added,
+      );
       final key = (await _sshKey()).copyWith(expiresOn: '2027-06-30');
       final items = CxfExportItems(identities: const [identity], keys: [key]);
 
@@ -898,10 +941,10 @@ void main() {
 
       expect(without.json, isNot(contains('France')));
       expect(without.json, isNot(contains('2027-06-30')));
-      expect([for (final item in without.leftOut) (item.title, item.reason)], [
-        ('Home', CxfLeftOutReason.customFields),
-        ('Deploy key', CxfLeftOutReason.customFields),
-      ]);
+      expect(
+        [for (final item in without.leftOut) (item.title, item.reason)],
+        [('Home', CxfLeftOutReason.customFields), ('Deploy key', CxfLeftOutReason.customFields)],
+      );
       expect(asked.json, contains('France'));
       expect(asked.leftOut, isEmpty);
       expect(cxfPlan(items, asked: const {'person-name', 'ssh-key'}).leftOut.map((item) => item.reason), [
@@ -920,7 +963,10 @@ void main() {
       const login = Login(id: 'l', name: 'Bank', username: 'u', password: 'p', addedAt: _added, extra: {'history': history});
       const note = SecureNote(id: 'n', title: 'Note', text: 'x', addedAt: _added, extra: {'history': history});
 
-      final result = writeCxf(const CxfExportItems(logins: [login], notes: [note]), now: _now);
+      final result = writeCxf(
+        const CxfExportItems(logins: [login], notes: [note]),
+        now: _now,
+      );
 
       expect(result.items, 2);
       expect(result.json, isNot(contains('old-secret-7')));

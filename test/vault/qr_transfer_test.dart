@@ -204,23 +204,21 @@ void main() {
 
   group('a vault too large for QR codes', () {
     // About 2.1 MB of JSON: more than the 999 codes of 2,048 bytes a reader takes
-    final huge = [
-      OtpAccount(id: 'big', issuer: 'x' * (2048 * (maxQrChunks + 1)), label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0),
-    ];
+    final huge = [OtpAccount(id: 'big', issuer: 'x' * (2048 * (maxQrChunks + 1)), label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0)];
 
     test('is refused by a plain export, with nothing written', () {
       expect(() => exportVaultQrPlaintext(huge, const []), throwsA(isA<QrTransferTooLarge>()));
     });
 
     test('is refused by an encrypted export when its JSON is more than a reader inflates', () async {
-      final over = [
-        OtpAccount(id: 'big', issuer: 'x' * (maxQrInflatedBytes + 1), label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0),
-      ];
+      final over = [OtpAccount(id: 'big', issuer: 'x' * (maxQrInflatedBytes + 1), label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0)];
       await expectLater(exportVaultQr(over, const [], 'pw'), throwsA(isA<QrTransferTooLarge>()));
     });
 
     test('a transfer of 999 codes is still written', () {
-      final chunks = exportVaultQrPlaintext([OtpAccount(id: 'ok', issuer: 'x' * (2048 * 10), label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0)], const []);
+      final chunks = exportVaultQrPlaintext([
+        OtpAccount(id: 'ok', issuer: 'x' * (2048 * 10), label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0),
+      ], const []);
       expect(chunks.length, lessThanOrEqualTo(maxQrChunks));
     });
   });
