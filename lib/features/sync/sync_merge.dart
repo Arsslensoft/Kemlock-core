@@ -70,8 +70,8 @@ class Tombstone {
 
 /// A vault's entries, or one scope's: accounts, backup services, keys,
 /// notes and passkeys, the accounts kept on a security key, contacts, and
-/// logins, cards, identities and files, and the account's report settings. Passkeys, on-key accounts, contacts and the
-/// report settings are only ever in the vault's own scope; logins, cards, identities and files follow accounts into spaces.
+/// logins, cards, identities and files, and the account's report settings. On-key accounts, contacts and the report settings are
+/// only ever in the vault's own scope; passkeys, logins, cards, identities and files follow accounts into spaces.
 class Lists {
   const Lists({
     this.accounts = const [],
@@ -301,14 +301,14 @@ List<T> inScope<T extends VaultEntry<T>>(List<T> list, String? scope) => [
     if (entry.spaceId == scope) entry,
 ];
 
-/// The entries of one scope. Passkeys, on-key accounts and contacts belong
-/// to the vault's own scope only; logins go with their space, as accounts do.
+/// The entries of one scope. On-key accounts and contacts belong
+/// to the vault's own scope only; passkeys and logins go with their space, as accounts do.
 Lists scopeLists(Lists lists, String? scope) => Lists(
   accounts: inScope(lists.accounts, scope),
   backupServices: inScope(lists.backupServices, scope),
   keys: inScope(lists.keys, scope),
   notes: inScope(lists.notes, scope),
-  passkeys: scope == null ? lists.passkeys : const [],
+  passkeys: inScope(lists.passkeys, scope),
   keyAccounts: scope == null ? lists.keyAccounts : const [],
   contacts: scope == null ? lists.contacts : const [],
   logins: inScope(lists.logins, scope),
@@ -559,7 +559,7 @@ bool sameDoc(SyncDoc a, SyncDoc b) {
 }
 
 /// This device's lists with one scope replaced by its synced document. A
-/// space's document never brings passkeys, on-key accounts or contacts:
+/// space's document never brings on-key accounts or contacts:
 /// they belong to the vault alone.
 ///
 /// An entry this device holds in another scope moves into [scope] only when
@@ -573,7 +573,7 @@ Lists applyScope(Lists all, String? scope, Lists doc) => Lists(
   backupServices: _placeScope(all.backupServices, scope, doc.backupServices),
   keys: _placeScope(all.keys, scope, doc.keys),
   notes: _placeScope(all.notes, scope, doc.notes),
-  passkeys: scope == null ? _placeScope(all.passkeys, scope, doc.passkeys) : all.passkeys,
+  passkeys: _placeScope(all.passkeys, scope, doc.passkeys),
   keyAccounts: scope == null ? _placeScope(all.keyAccounts, scope, doc.keyAccounts) : all.keyAccounts,
   contacts: scope == null ? _placeScope(all.contacts, scope, doc.contacts) : all.contacts,
   logins: _placeScope(all.logins, scope, doc.logins),
@@ -601,8 +601,9 @@ Set<String> heldElsewhere(Lists all, String? scope, Lists doc) => {
   ..._keptOut(all.cards, scope, doc.cards),
   ..._keptOut(all.identities, scope, doc.identities),
   ..._keptOut(all.files, scope, doc.files),
+  // And passkeys, which a space may hold since 2026-12-07
+  ..._keptOut(all.passkeys, scope, doc.passkeys),
   if (scope == null) ...[
-    ..._keptOut(all.passkeys, scope, doc.passkeys),
     ..._keptOut(all.keyAccounts, scope, doc.keyAccounts),
     ..._keptOut(all.contacts, scope, doc.contacts),
     ..._keptOut(all.settings, scope, doc.settings),

@@ -54,8 +54,7 @@ ImportDestinations defaultDestinations(List<ImportUnit> units) => ImportDestinat
 typedef PlacedImport = ({ImportDestination destination, ImportPreview preview});
 
 /// [preview] cut by destination, the vault's part first. Each entry goes where
-/// its place does ([ImportPreview.unitOf]); one with no place, and every
-/// passkey (which never belongs to a space), goes to the vault, which also
+/// its place does ([ImportPreview.unitOf]); one with no place goes to the vault, which also
 /// takes the backup services, on-key accounts and contacts. What was skipped,
 /// the notices and the cuts are in the first part, so that nothing is counted
 /// twice. A destination with nothing in it isn't returned.
@@ -81,7 +80,7 @@ List<PlacedImport> placeImport(ImportPreview preview, ImportDestinations destina
     final part = ImportPreview(
       accounts: of(preview.accounts, (entry) => entry.id, destination),
       backupServices: home ? preview.backupServices : const [],
-      passkeys: home ? preview.passkeys : const [],
+      passkeys: of(preview.passkeys, (entry) => entry.id, destination),
       keys: of(preview.keys, (entry) => entry.id, destination),
       notes: of(preview.notes, (entry) => entry.id, destination),
       keyAccounts: home ? preview.keyAccounts : const [],
