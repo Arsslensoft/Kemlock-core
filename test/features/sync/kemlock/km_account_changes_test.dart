@@ -159,7 +159,7 @@ void main() {
     expect((seen.firstWhere((s) => s.method == 'PUT').body! as Map<String, Object?>)['proof'], '123456');
   });
 
-  test('an account with a Secret Key is refused without it, and an opaque2 account is not changed here', () async {
+  test('an account with a Secret Key is refused without it, and a protocol this version does not know is not changed', () async {
     await expectLater(
       changes.changePassword(
         profile: _profile(secretKeyVersion: 1),
@@ -171,7 +171,7 @@ void main() {
     );
     await expectLater(
       changes.changePassword(
-        profile: _profile(authProtocolVersion: 2),
+        profile: _profile(authProtocolVersion: 3),
         account: testAccount(),
         current: 'old password 12',
         next: 'new password 34',
