@@ -43,9 +43,6 @@ class SimpleLoginForwarder extends Forwarder {
   ForwarderId get id => ForwarderId.simpleLogin;
 
   @override
-  bool get supportsBaseUrl => true;
-
-  @override
   Future<String> createAlias(ForwarderSettings settings, AliasRequest request) async {
     requireConfigured(settings);
     final base = baseUrlOf(settings.baseUrl, defaultBase);
@@ -70,15 +67,6 @@ class AddyForwarder extends Forwarder {
 
   @override
   ForwarderId get id => ForwarderId.addy;
-
-  @override
-  bool get supportsBaseUrl => true;
-
-  @override
-  bool get needsDomain => true;
-
-  @override
-  String get defaultDomain => defaultAliasDomain;
 
   @override
   Future<String> createAlias(ForwarderSettings settings, AliasRequest request) async {
@@ -138,9 +126,6 @@ class DuckDuckGoForwarder extends Forwarder {
 
   @override
   ForwarderId get id => ForwarderId.duckDuckGo;
-
-  @override
-  bool get supportsDescription => false;
 
   @override
   Future<String> createAlias(ForwarderSettings settings, AliasRequest request) async {
@@ -258,12 +243,6 @@ class ForwardEmailForwarder extends Forwarder {
 
   @override
   ForwarderId get id => ForwarderId.forwardEmail;
-
-  @override
-  bool get supportsBaseUrl => true;
-
-  @override
-  bool get needsDomain => true;
 
   @override
   Future<String> createAlias(ForwarderSettings settings, AliasRequest request) async {

@@ -31,6 +31,18 @@ enum ForwarderId {
   /// The service's name; a brand name, the same in every language.
   final String label;
 
+  /// Whether the service can be self-hosted, so [ForwarderSettings.baseUrl] counts.
+  bool get supportsBaseUrl => this == simpleLogin || this == addy || this == forwardEmail;
+
+  /// Whether the service needs a domain, so [ForwarderSettings.domain] counts.
+  bool get needsDomain => this == addy || this == forwardEmail;
+
+  /// The domain offered while none is set, or empty.
+  String get defaultDomain => this == addy ? 'anonaddy.me' : '';
+
+  /// Whether the service shows a description and the website with the alias.
+  bool get supportsDescription => this != duckDuckGo;
+
   /// The service named [id], or null.
   static ForwarderId? fromId(Object? id) {
     for (final value in values) {
@@ -185,17 +197,10 @@ abstract class Forwarder {
 
   ForwarderId get id;
 
-  /// Whether the service can be self-hosted, so [ForwarderSettings.baseUrl] counts.
-  bool get supportsBaseUrl => false;
-
-  /// Whether the service needs a domain, so [ForwarderSettings.domain] counts.
-  bool get needsDomain => false;
-
-  /// The domain offered while none is set, or empty.
-  String get defaultDomain => '';
-
-  /// Whether the service shows a description and the website with the alias.
-  bool get supportsDescription => true;
+  bool get supportsBaseUrl => id.supportsBaseUrl;
+  bool get needsDomain => id.needsDomain;
+  String get defaultDomain => id.defaultDomain;
+  bool get supportsDescription => id.supportsDescription;
 
   /// Makes a new alias and gives its address.
   Future<String> createAlias(ForwarderSettings settings, AliasRequest request);
