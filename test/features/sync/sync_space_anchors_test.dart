@@ -170,11 +170,17 @@ void main() {
     test('belong to the record they were taken at: an anchor moved on without them keeps none', () {
       final json = SpaceAnchors({uuid(7): withOwners(3, 1)}).toJson();
       // An older build advanced the anchor and left the member as it was
-      final moved = {...json, 'anchors': {uuid(7): _anchor(4, 1).toJson()}};
+      final moved = {
+        ...json,
+        'anchors': {uuid(7): _anchor(4, 1).toJson()},
+      };
 
       expect(SpaceAnchors.fromJson(moved).of(uuid(7))!.owners, isNull);
       // Another chain with the same length
-      final other = {...json, 'anchors': {uuid(7): _anchor(3, 9).toJson()}};
+      final other = {
+        ...json,
+        'anchors': {uuid(7): _anchor(3, 9).toJson()},
+      };
       expect(SpaceAnchors.fromJson(other).of(uuid(7))!.owners, isNull);
     });
 

@@ -92,8 +92,7 @@ final class ChainAnchor {
 
   /// This anchor with [owners] (null for none) and no other change: what is read back from where an anchor's Owners are
   /// stored beside it (`SpaceAnchors`).
-  ChainAnchor withOwners(Map<String, Uint8List>? owners) =>
-      ChainAnchor(epoch: epoch, links: links, owners: owners, promotions: promotions);
+  ChainAnchor withOwners(Map<String, Uint8List>? owners) => ChainAnchor(epoch: epoch, links: links, owners: owners, promotions: promotions);
 
   /// Reads `{"epoch": n, "links": <base64url of the links, 32 bytes each>}`.
   factory ChainAnchor.fromJson(Object? json) {
@@ -610,13 +609,7 @@ const chainOwnerOnlyBytes = maxChainBytes - 512 * 1024;
 /// An Owner's records are always taken. From the last 1,024 records, or the last 4 MiB, anyone else may sign only a
 /// `remove`, or a `keys` that replaces keys already marked (an Owner's `remove` marked them; one member rotating their own
 /// collection must not use up the room). From the last 128 records, or the last 512 KiB, only an Owner signs.
-bool endOfChainAllows({
-  required int seq,
-  required int bytes,
-  required SpaceRole role,
-  required ChainKind kind,
-  required bool keysMarked,
-}) {
+bool endOfChainAllows({required int seq, required int bytes, required SpaceRole role, required ChainKind kind, required bool keysMarked}) {
   if (role == SpaceRole.owner) {
     return true;
   }
