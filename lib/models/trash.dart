@@ -12,17 +12,18 @@ const trashRetentionMs = trashDays * 24 * 60 * 60 * 1000;
 /// The web vault writes an ISO 8601 time (`2026-12-07T10:00:00.000Z`) and this version writes the same; a whole number is read
 /// as epoch ms. An empty string or `false`-like value means live, as in the web vault (`Boolean(trashedAt)`). Any other value
 /// still marks the item as trashed, so a body this version can't read never shows as live: its time is [fallback], the item's
-/// last change, which the 30 days then count from.
+/// last change, which the 30 days then count from. A number of 0 or less is a falsy `trashedAt` in the web vault, so the item is live
+/// (a text is truthy there, whatever time it holds).
 int? readTrashedAt(Object? value, {required int fallback}) {
   switch (value) {
     case String():
       if (value.trim().isEmpty) return null;
-      final at = DateTime.tryParse(value.trim());
-      return at?.millisecondsSinceEpoch ?? fallback;
+      return DateTime.tryParse(value.trim())?.millisecondsSinceEpoch ?? fallback;
     case int():
-      return value;
+      return value > 0 ? value : null;
     case double() when value.isFinite:
-      return asInt(value);
+      final at = asInt(value);
+      return at != null && at > 0 ? at : null;
     default:
       return null;
   }

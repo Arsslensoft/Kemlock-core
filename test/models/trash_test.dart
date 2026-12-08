@@ -3,8 +3,11 @@ library;
 
 import 'dart:convert';
 
+import 'package:kemlock_core/models/backup_service.dart';
+import 'package:kemlock_core/models/contact.dart';
 import 'package:kemlock_core/models/identity.dart';
 import 'package:kemlock_core/models/json.dart';
+import 'package:kemlock_core/models/key_account.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
 import 'package:kemlock_core/models/passkey.dart';
@@ -208,6 +211,48 @@ void main() {
 
       expect(liveItems([a, b, c, d]), [a, d]);
       expect(trashedItems([a, b, c, d]), [c, b]);
+    });
+  });
+
+  group('a trashedAt of zero or less', () {
+    test('is live, as in the web vault where it is falsy', () {
+      expect(readTrashedAt(0, fallback: 5), isNull);
+      expect(readTrashedAt(-3, fallback: 5), isNull);
+      expect(readTrashedAt(0.0, fallback: 5), isNull);
+      expect(Login.fromJson({..._bodies['login']!, 'trashedAt': 0}).isTrashed, isFalse);
+    });
+
+    test('a positive number or any text still trashes', () {
+      expect(readTrashedAt(1, fallback: 5), 1);
+      expect(readTrashedAt('1970-01-01T00:00:00.000Z', fallback: 5), 0);
+    });
+  });
+
+  group('the kinds the web vault trashes that have no page here', () {
+    test('read trashedAt from the keys they do not know and write it back', () {
+      final service = BackupService.fromJson({'id': 's1', 'serviceName': 'Mail', 'codes': const [], 'addedAt': 1, 'trashedAt': _iso});
+      final contact = Contact.fromJson({'id': 'c1', 'name': 'Ada', 'addedAt': 1, 'trashedAt': _iso});
+      final account = KeyAccount.fromJson({'id': 'a1', 'device': 'd', 'name': 'n', 'label': 'l', 'addedAt': 1, 'trashedAt': _iso});
+
+      expect([service.trashedAt, contact.trashedAt, account.trashedAt], [_ms, _ms, _ms]);
+      expect(service.toJson()['trashedAt'], _iso);
+      expect(liveItems([service]), isEmpty);
+      expect(liveItems([contact]), isEmpty);
+      expect(liveItems([account]), isEmpty);
+    });
+
+    test('are trashed and restored like the others', () {
+      const service = BackupService(id: 's1', serviceName: 'Mail', codes: [], addedAt: 1);
+
+      final trashed = service.movedToTrash(1000);
+      expect(trashed.trashedAt, 1000);
+      expect(trashed.updatedAt, 1000);
+      expect(trashed.toJson()['trashedAt'], writeTrashedAt(1000));
+
+      final restored = trashed.restoredFromTrash(2000);
+      expect(restored.isTrashed, isFalse);
+      expect(restored.toJson().containsKey('trashedAt'), isFalse);
+      expect(restored.updatedAt, 2000);
     });
   });
 }

@@ -233,9 +233,10 @@ Map<String, Object?> _carried(Map<String, Object?> json, Set<String> ids) {
   return out;
 }
 
-Uint8List _compactJson(List<OtpAccount> allAccounts, List<BackupService> backupServices, QrItems allItems) {
+Uint8List _compactJson(List<OtpAccount> allAccounts, List<BackupService> allBackupServices, QrItems allItems) {
   // Items in the Trash are not transferred
   final accounts = liveItems(allAccounts);
+  final services = liveItems(allBackupServices);
   final items = QrItems(
     logins: liveItems(allItems.logins),
     cards: liveItems(allItems.cards),
@@ -243,13 +244,13 @@ Uint8List _compactJson(List<OtpAccount> allAccounts, List<BackupService> backupS
     notes: liveItems(allItems.notes),
     keys: liveItems(allItems.keys),
     passkeys: liveItems(allItems.passkeys),
-    contacts: allItems.contacts,
+    contacts: liveItems(allItems.contacts),
   );
   final withItems = !items.isEmpty;
   final ids = <String>{
     if (withItems) ...[
       for (final a in accounts) a.id.toLowerCase(),
-      for (final s in backupServices) s.id.toLowerCase(),
+      for (final s in services) s.id.toLowerCase(),
       for (final i in items.logins) i.id.toLowerCase(),
       for (final i in items.cards) i.id.toLowerCase(),
       for (final i in items.identities) i.id.toLowerCase(),
@@ -272,7 +273,7 @@ Uint8List _compactJson(List<OtpAccount> allAccounts, List<BackupService> backupS
       if (withItems) 'v': qrItemsVersion,
       'a': [for (final a in accounts) _compactAccount(a, withId: withItems)],
       'b': [
-        for (final s in backupServices)
+        for (final s in services)
           {
             'n': s.serviceName,
             'c': [for (final c in s.codes) c.toJson()],

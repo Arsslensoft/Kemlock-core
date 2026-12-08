@@ -80,7 +80,7 @@ BreachFindings scanBreaches(List<OtpAccount> accounts, List<BackupService> servi
       alerts.putIfAbsent(breach.name, () => (breach: breach, accounts: [], services: [])).accounts.add(account);
     }
   }
-  for (final service in services) {
+  for (final service in liveItems(services)) {
     for (final breach in sort(service.id, service.serviceName, service.addedAt, service.breachesDismissed).fresh) {
       alerts.putIfAbsent(breach.name, () => (breach: breach, accounts: [], services: [])).services.add(service);
     }

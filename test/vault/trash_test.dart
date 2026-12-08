@@ -15,7 +15,9 @@ import 'package:kemlock_core/features/passkeys/passkey_provider.dart';
 import 'package:kemlock_core/features/reports/report_input_builder.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/backup_service.dart';
+import 'package:kemlock_core/models/contact.dart';
 import 'package:kemlock_core/models/identity.dart';
+import 'package:kemlock_core/models/item_history.dart';
 import 'package:kemlock_core/models/item_link.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
@@ -445,6 +447,81 @@ void main() {
       final trashedLinked = linked.movedToTrash(5);
       expect(linkedItemsOf(Lists(logins: [login], accounts: [trashedLinked]), login), isEmpty);
       expect(login.links.names(code.id), isTrue);
+    });
+  });
+
+  group('a purge', () {
+    test('says when each deleted item last changed, which is when it was trashed (TH-C1)', () {
+      final lists = _everything().trash(['l1'], _now - 31 * _day).lists;
+
+      final change = lists.purgeExpired(_now);
+
+      expect(change.removed, {'l1'});
+      expect(change.removedAt, {'l1': _now - 31 * _day});
+      expect(lists.deleteForever(['l1']).removedAt, {'l1': _now - 31 * _day});
+      expect(lists.emptyTrash().removedAt, {'l1': _now - 31 * _day});
+    });
+
+    test('does nothing while the clock is before the last change of any item (TH-L2)', () {
+      final lists = _everything().trash(['l1'], _now - 31 * _day).lists;
+      final skewed = TrashLists(
+        logins: lists.logins,
+        notes: [_note.copyWith(updatedAt: _now + 1)],
+      );
+
+      expect(skewed.purgeExpired(_now).isEmpty, isTrue);
+      expect(skewed.purgeExpired(_now + 1).removed, {'l1'});
+    });
+
+    test('takes in the services, contacts and key accounts the web vault trashes (TH-M1)', () {
+      final service = const BackupService(id: 's1', serviceName: 'Mail', codes: [], addedAt: 1).movedToTrash(_now - 31 * _day);
+      final contact = const Contact(id: 'c9', name: 'Ada', publicKey: '', source: ContactSource.manual, addedAt: 1).movedToTrash(_now - 31 * _day);
+      final lists = TrashLists(logins: const [_l1], backupServices: [service], contacts: [contact]);
+
+      expect(lists.count, 0, reason: 'this version’s Trash page lists none of them');
+      final change = lists.purgeExpired(_now);
+
+      expect(change.removed, {'s1', 'c9'});
+      expect(change.lists.backupServices, isEmpty);
+      expect(change.lists.contacts, isEmpty);
+      expect(lists.restore(['s1']..add('c9'), _now).changed, {'s1', 'c9'});
+    });
+  });
+
+  group('exports leave out trashed services, contacts and key accounts (TH-M1)', () {
+    final service = const BackupService(id: 's1', serviceName: 'Mail', codes: [], addedAt: 1).movedToTrash(5);
+    final contact = const Contact(id: 'c9', name: 'Ada', publicKey: '', source: ContactSource.manual, addedAt: 1).movedToTrash(5);
+
+    test('in the file exports', () {
+      final text = exportVaultPlaintext(const [], [service], contacts: [contact], logins: const [_l1]);
+      final json = jsonDecode(text) as Map<String, Object?>;
+
+      expect(json['backupServices'], isEmpty);
+      expect(json.containsKey('contacts'), isFalse);
+      final withTrash = jsonDecode(exportVaultPlaintext(const [], [service], contacts: [contact], includeTrash: true)) as Map<String, Object?>;
+      expect((withTrash['backupServices']! as List).single, containsPair('trashedAt', isA<String>()));
+      expect(withTrash['contacts'], hasLength(1));
+    });
+
+    test('in the export scope', () {
+      final scope = exportScope(Lists(backupServices: [service], contacts: [contact]));
+
+      expect(scope.lists.backupServices, isEmpty);
+      expect(scope.lists.contacts, isEmpty);
+    });
+  });
+
+  group('a plain export carries no earlier versions (TH-H3)', () {
+    test('and the encrypted one, which only its owner opens, keeps them', () async {
+      final edited = stampChanged([_l1.copyWith(name: 'Mail 2')], [_l1], now: _now).single;
+      expect(versionsOf(edited), isNotEmpty);
+
+      final plain = jsonDecode(exportVaultPlaintext(const [], const [], logins: [edited])) as Map<String, Object?>;
+      expect((plain['logins']! as List).single, isNot(contains('history')));
+
+      final sealed = await exportVault(const [], const [], 'pw', logins: [edited], deriveKey: fastKdf);
+      final back = await importVault(sealed, 'pw', deriveKey: fastKdf);
+      expect(versionsOf(back.logins.single), isNotEmpty);
     });
   });
 }

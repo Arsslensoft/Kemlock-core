@@ -39,7 +39,7 @@ ExportScope exportScope(Lists vault, {bool codesOnly = false, bool includeTrash 
 
   final lists = Lists(
     accounts: keep(only(vault.accounts), (item) => item.spaceId),
-    backupServices: keep(vault.backupServices, (item) => item.spaceId),
+    backupServices: keep(only(vault.backupServices), (item) => item.spaceId),
     notes: codesOnly ? const [] : keep(only(vault.notes), (item) => item.spaceId),
     passkeys: codesOnly ? const [] : keep(only(vault.passkeys), (item) => item.spaceId),
     keys: codesOnly ? const [] : keep(only(vault.keys), (item) => item.spaceId),
@@ -47,8 +47,8 @@ ExportScope exportScope(Lists vault, {bool codesOnly = false, bool includeTrash 
     cards: codesOnly ? const [] : keep(only(vault.cards), (item) => item.spaceId),
     identities: codesOnly ? const [] : keep(only(vault.identities), (item) => item.spaceId),
     files: codesOnly ? const [] : keep(only(vault.files), (item) => item.spaceId),
-    keyAccounts: codesOnly ? const [] : vault.keyAccounts,
-    contacts: codesOnly ? const [] : vault.contacts,
+    keyAccounts: codesOnly ? const [] : only(vault.keyAccounts),
+    contacts: codesOnly ? const [] : only(vault.contacts),
   );
   return ExportScope(lists: lists, spaceItems: spaceItems);
 }
