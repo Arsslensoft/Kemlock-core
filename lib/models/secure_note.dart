@@ -1,6 +1,7 @@
 import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
+import 'trash.dart';
 import 'vault_entry.dart';
 
 /// The longest text a note may hold. It keeps the vault's note list small
@@ -165,7 +166,7 @@ class NotePivKey {
 
 /// A note in the vault: a title, free text, and attached files. Keys it
 /// doesn't know are kept in [extra] and written back.
-class SecureNote implements VaultEntry<SecureNote> {
+class SecureNote implements Trashable<SecureNote> {
   const SecureNote({
     required this.id,
     required this.title,
@@ -175,6 +176,7 @@ class SecureNote implements VaultEntry<SecureNote> {
     this.spaceId,
     required this.addedAt,
     this.updatedAt,
+    this.trashedAt,
     this.attachments,
     this.unreadAttachments = const [],
     this.piv,
@@ -195,6 +197,7 @@ class SecureNote implements VaultEntry<SecureNote> {
       spaceId: asOptionalString(json['spaceId']),
       addedAt: asInt(json['addedAt']) ?? 0,
       updatedAt: asInt(json['updatedAt']),
+      trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
       attachments: held is List ? [for (final file in held.whereType<Map<String, Object?>>()) NoteAttachment.fromJson(file)] : null,
       unreadAttachments: held is List
           ? [
@@ -215,6 +218,7 @@ class SecureNote implements VaultEntry<SecureNote> {
         'spaceId',
         'addedAt',
         'updatedAt',
+        'trashedAt',
         'attachments',
         if (piv != null) 'piv',
       }),
@@ -236,6 +240,10 @@ class SecureNote implements VaultEntry<SecureNote> {
 
   /// Epoch ms of the last change; addedAt if never changed.
   final int? updatedAt;
+
+  /// Epoch ms the item was moved to the Trash, written as an ISO 8601 time (`trashedAt`, docs/trash.md); null while it is live.
+  @override
+  final int? trashedAt;
 
   /// Absent on a note that never had a file.
   final List<NoteAttachment>? attachments;
@@ -274,6 +282,7 @@ class SecureNote implements VaultEntry<SecureNote> {
     'spaceId': ?spaceId,
     'addedAt': addedAt,
     'updatedAt': ?updatedAt,
+    'trashedAt': ?writeTrashedAt(trashedAt),
     if (attachments != null || unreadAttachments.isNotEmpty) 'attachments': _writtenAttachments(),
     if (piv case final piv?) 'piv': piv.toJson(),
     'links': ?writeLinks(links),
@@ -300,6 +309,7 @@ class SecureNote implements VaultEntry<SecureNote> {
     Object? spaceId = keep,
     int? addedAt,
     Object? updatedAt = keep,
+    Object? trashedAt = keep,
     Object? attachments = keep,
     Object? piv = keep,
     List<ItemLink>? links,
@@ -313,6 +323,7 @@ class SecureNote implements VaultEntry<SecureNote> {
     spaceId: pick(spaceId, this.spaceId),
     addedAt: addedAt ?? this.addedAt,
     updatedAt: pick(updatedAt, this.updatedAt),
+    trashedAt: pick(trashedAt, this.trashedAt),
     attachments: pick(attachments, this.attachments),
     unreadAttachments: unreadAttachments,
     piv: pick(piv, this.piv),
@@ -337,6 +348,9 @@ class SecureNote implements VaultEntry<SecureNote> {
 
   @override
   SecureNote stamped(int at) => copyWith(updatedAt: at);
+
+  @override
+  SecureNote withTrashedAt(int? at) => copyWith(trashedAt: at ?? unset);
 
   @override
   SecureNote inSpace(String? scope) => copyWith(spaceId: scope != null && scope.isNotEmpty ? scope : unset);

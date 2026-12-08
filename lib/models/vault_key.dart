@@ -1,6 +1,7 @@
 import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
+import 'trash.dart';
 import 'vault_entry.dart';
 
 /// What a key is for, as the vault names it.
@@ -43,7 +44,7 @@ abstract final class KeyOrigin {
 /// exception: [movedToCard] puts GnuPG's stub, which holds no secret, in
 /// place of the private half, and leaves the public half byte for byte as
 /// it was. It is saved with `updateKey`, not through [withHalves].
-class VaultKey implements VaultEntry<VaultKey> {
+class VaultKey implements Trashable<VaultKey> {
   const VaultKey({
     required this.id,
     required this.name,
@@ -60,6 +61,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     this.spaceId,
     required this.addedAt,
     this.updatedAt,
+    this.trashedAt,
     this.card,
     this.expiresOn,
     this.links = const [],
@@ -83,6 +85,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     spaceId: asOptionalString(json['spaceId']),
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
+    trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
     card: json['card'] is Map ? Map<String, Object?>.from(json['card']! as Map) : null,
     expiresOn: asOptionalString(json['expiresOn']),
     links: readLinks(json['links']),
@@ -107,6 +110,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     'spaceId',
     'addedAt',
     'updatedAt',
+    'trashedAt',
   };
 
   @override
@@ -147,6 +151,10 @@ class VaultKey implements VaultEntry<VaultKey> {
 
   /// Epoch ms of the last change; addedAt if never changed.
   final int? updatedAt;
+
+  /// Epoch ms the item was moved to the Trash, written as an ISO 8601 time (`trashedAt`, docs/trash.md); null while it is live.
+  @override
+  final int? trashedAt;
 
   /// For a PGP key whose private half is on a security key's OpenPGP
   /// card (openspec: add-openpgp-card): `aid`, the card's application
@@ -193,6 +201,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     'spaceId': ?spaceId,
     'addedAt': addedAt,
     'updatedAt': ?updatedAt,
+    'trashedAt': ?writeTrashedAt(trashedAt),
     'card': ?card,
     'expiresOn': ?expiresOn,
     'links': ?writeLinks(links),
@@ -213,6 +222,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     Object? spaceId = keep,
     int? addedAt,
     Object? updatedAt = keep,
+    Object? trashedAt = keep,
     Object? card = keep,
     Object? expiresOn = keep,
     List<ItemLink>? links,
@@ -234,6 +244,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     spaceId: pick(spaceId, this.spaceId),
     addedAt: addedAt ?? this.addedAt,
     updatedAt: pick(updatedAt, this.updatedAt),
+    trashedAt: pick(trashedAt, this.trashedAt),
     card: pick(card, this.card),
     expiresOn: pick(expiresOn, this.expiresOn),
     links: links ?? this.links,
@@ -262,6 +273,7 @@ class VaultKey implements VaultEntry<VaultKey> {
     spaceId: spaceId,
     addedAt: addedAt,
     updatedAt: at,
+    trashedAt: trashedAt,
     card: card,
     expiresOn: expiresOn,
     links: links,
@@ -293,6 +305,7 @@ class VaultKey implements VaultEntry<VaultKey> {
       spaceId: spaceId,
       addedAt: addedAt,
       updatedAt: updatedAt,
+      trashedAt: trashedAt,
       card: card,
       expiresOn: expiresOn,
       links: links,
@@ -312,6 +325,9 @@ class VaultKey implements VaultEntry<VaultKey> {
 
   @override
   VaultKey stamped(int at) => copyWith(updatedAt: at);
+
+  @override
+  VaultKey withTrashedAt(int? at) => copyWith(trashedAt: at ?? unset);
 
   @override
   VaultKey inSpace(String? scope) => copyWith(spaceId: scope != null && scope.isNotEmpty ? scope : unset);

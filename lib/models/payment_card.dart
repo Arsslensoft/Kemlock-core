@@ -1,6 +1,7 @@
 import 'custom_field.dart';
 import 'item_link.dart';
 import 'json.dart';
+import 'trash.dart';
 import 'vault_entry.dart';
 
 /// The digits of a card number typed or pasted: spaces, dashes and every
@@ -41,7 +42,7 @@ int? _month(int? value) => value != null && value >= 1 && value <= 12 ? value : 
 /// digits, a brand, the expiry, the security code and PIN, and a "valid
 /// from" month. Keys it doesn't know are kept in [extra] and written back,
 /// as on every model.
-class PaymentCard implements VaultEntry<PaymentCard> {
+class PaymentCard implements Trashable<PaymentCard> {
   const PaymentCard({
     required this.id,
     required this.name,
@@ -61,6 +62,7 @@ class PaymentCard implements VaultEntry<PaymentCard> {
     this.source,
     required this.addedAt,
     this.updatedAt,
+    this.trashedAt,
     this.links = const [],
     this.fields = const [],
     this.extra = const {},
@@ -85,6 +87,7 @@ class PaymentCard implements VaultEntry<PaymentCard> {
     source: asOptionalString(json['source']),
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
+    trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
     links: readLinks(json['links']),
     fields: readFields(json['fields']),
     extra: extraKeysOfBody(json, _keys),
@@ -109,6 +112,7 @@ class PaymentCard implements VaultEntry<PaymentCard> {
     'source',
     'addedAt',
     'updatedAt',
+    'trashedAt',
   };
 
   @override
@@ -155,6 +159,10 @@ class PaymentCard implements VaultEntry<PaymentCard> {
 
   /// Epoch ms of the last change, so sync can tell which copy is newer.
   final int? updatedAt;
+
+  /// Epoch ms the item was moved to the Trash, written as an ISO 8601 time (`trashedAt`, docs/trash.md); null while it is live.
+  @override
+  final int? trashedAt;
 
   /// The items linked to this one, as a body holds them (see [ItemLink]); none when it holds no `links`.
   @override
@@ -208,6 +216,7 @@ class PaymentCard implements VaultEntry<PaymentCard> {
     'source': ?source,
     'addedAt': addedAt,
     'updatedAt': ?updatedAt,
+    'trashedAt': ?writeTrashedAt(trashedAt),
     'links': ?writeLinks(links),
     'fields': ?writeFields(fields),
     ...extra,
@@ -234,6 +243,7 @@ class PaymentCard implements VaultEntry<PaymentCard> {
     Object? source = keep,
     int? addedAt,
     Object? updatedAt = keep,
+    Object? trashedAt = keep,
     List<ItemLink>? links,
     List<CustomField>? fields,
     Map<String, Object?>? extra,
@@ -256,6 +266,7 @@ class PaymentCard implements VaultEntry<PaymentCard> {
     source: pick(source, this.source),
     addedAt: addedAt ?? this.addedAt,
     updatedAt: pick(updatedAt, this.updatedAt),
+    trashedAt: pick(trashedAt, this.trashedAt),
     links: links ?? this.links,
     fields: fields ?? this.fields,
     extra: extraSetting(extra ?? this.extra, links: links != null, fields: fields != null),
@@ -278,6 +289,9 @@ class PaymentCard implements VaultEntry<PaymentCard> {
 
   @override
   PaymentCard stamped(int at) => copyWith(updatedAt: at);
+
+  @override
+  PaymentCard withTrashedAt(int? at) => copyWith(trashedAt: at ?? unset);
 
   @override
   PaymentCard inSpace(String? scope) => copyWith(spaceId: scope != null && scope.isNotEmpty ? scope : unset);

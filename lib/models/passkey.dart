@@ -1,5 +1,6 @@
 import 'item_link.dart';
 import 'json.dart';
+import 'trash.dart';
 import 'vault_entry.dart';
 
 /// COSE's number for ES256, ECDSA with P-256 and SHA-256: the only kind of
@@ -13,7 +14,7 @@ const coseEs256 = -7;
 /// A passkey belongs to the vault itself and never to a shared space:
 /// several people signing in as one account defeats it, and the copy the
 /// phone's passkey provider reads is per vault. [spaceId] is always null.
-class Passkey implements VaultEntry<Passkey> {
+class Passkey implements Trashable<Passkey> {
   const Passkey({
     required this.id,
     required this.credentialId,
@@ -29,6 +30,7 @@ class Passkey implements VaultEntry<Passkey> {
     this.tags,
     required this.addedAt,
     this.updatedAt,
+    this.trashedAt,
     this.links = const [],
     this.extra = const {},
   });
@@ -48,6 +50,7 @@ class Passkey implements VaultEntry<Passkey> {
     tags: json['tags'] is List ? (json['tags']! as List<Object?>).whereType<String>().toList() : null,
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
+    trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
     links: readLinks(json['links']),
     extra: extraKeysOfBody(json, _keys, fields: false),
   );
@@ -67,6 +70,7 @@ class Passkey implements VaultEntry<Passkey> {
     'tags',
     'addedAt',
     'updatedAt',
+    'trashedAt',
   };
 
   @override
@@ -105,6 +109,10 @@ class Passkey implements VaultEntry<Passkey> {
   /// Epoch ms of the last change; addedAt if never changed.
   final int? updatedAt;
 
+  /// Epoch ms the item was moved to the Trash, written as an ISO 8601 time (`trashedAt`, docs/trash.md); null while it is live.
+  @override
+  final int? trashedAt;
+
   /// The items linked to this one, as a body holds them (see [ItemLink]); none when it holds no `links`.
   @override
   final List<ItemLink> links;
@@ -140,6 +148,7 @@ class Passkey implements VaultEntry<Passkey> {
     'tags': ?tags,
     'addedAt': addedAt,
     'updatedAt': ?updatedAt,
+    'trashedAt': ?writeTrashedAt(trashedAt),
     'links': ?writeLinks(links),
     ...extra,
   };
@@ -156,6 +165,7 @@ class Passkey implements VaultEntry<Passkey> {
     Object? tags = keep,
     int? addedAt,
     Object? updatedAt = keep,
+    Object? trashedAt = keep,
     List<ItemLink>? links,
   }) => Passkey(
     id: id ?? this.id,
@@ -172,6 +182,7 @@ class Passkey implements VaultEntry<Passkey> {
     tags: pick(tags, this.tags),
     addedAt: addedAt ?? this.addedAt,
     updatedAt: pick(updatedAt, this.updatedAt),
+    trashedAt: pick(trashedAt, this.trashedAt),
     links: links ?? this.links,
     extra: extraSetting(extra, links: links != null),
   );
@@ -187,6 +198,9 @@ class Passkey implements VaultEntry<Passkey> {
 
   @override
   Passkey stamped(int at) => copyWith(updatedAt: at);
+
+  @override
+  Passkey withTrashedAt(int? at) => copyWith(trashedAt: at ?? unset);
 
   /// Passkeys stay in the vault's own scope, so this returns it unchanged.
   @override

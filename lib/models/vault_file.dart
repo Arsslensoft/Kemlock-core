@@ -1,6 +1,7 @@
 import 'item_link.dart';
 import 'json.dart';
 import 'secure_note.dart' show NoteAttachment;
+import 'trash.dart';
 import 'vault_entry.dart';
 
 /// A File item (Kemlock Server kind `file`): one encrypted file and what names it. The file is stored apart from the
@@ -10,7 +11,7 @@ import 'vault_entry.dart';
 ///
 /// The body is `{ id, name, notes?, favorite?, file, tags?, pinned?, spaceId?, links?, addedAt, updatedAt? }`. The web vault
 /// may write one with no `addedAt`, which reads as 0.
-class VaultFile implements VaultEntry<VaultFile> {
+class VaultFile implements Trashable<VaultFile> {
   const VaultFile({
     required this.id,
     required this.name,
@@ -23,6 +24,7 @@ class VaultFile implements VaultEntry<VaultFile> {
     this.links = const [],
     required this.addedAt,
     this.updatedAt,
+    this.trashedAt,
     this.extra = const {},
   });
 
@@ -41,10 +43,11 @@ class VaultFile implements VaultEntry<VaultFile> {
     links: readLinks(json['links']),
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
+    trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
     extra: extraKeysOfBody(json, {..._keys, if (json['file'] is Map) 'file'}, fields: false),
   );
 
-  static const _keys = {'id', 'name', 'notes', 'favorite', 'tags', 'pinned', 'spaceId', 'addedAt', 'updatedAt'};
+  static const _keys = {'id', 'name', 'notes', 'favorite', 'tags', 'pinned', 'spaceId', 'addedAt', 'updatedAt', 'trashedAt'};
 
   @override
   final String id;
@@ -72,6 +75,10 @@ class VaultFile implements VaultEntry<VaultFile> {
   /// Epoch ms of the last change; addedAt if never changed.
   final int? updatedAt;
 
+  /// Epoch ms the item was moved to the Trash, written as an ISO 8601 time (`trashedAt`, docs/trash.md); null while it is live.
+  @override
+  final int? trashedAt;
+
   /// Keys this version doesn't know, kept as they were.
   final Map<String, Object?> extra;
 
@@ -93,6 +100,7 @@ class VaultFile implements VaultEntry<VaultFile> {
     'links': ?writeLinks(links),
     'addedAt': addedAt,
     'updatedAt': ?updatedAt,
+    'trashedAt': ?writeTrashedAt(trashedAt),
     ...extra,
   };
 
@@ -109,6 +117,7 @@ class VaultFile implements VaultEntry<VaultFile> {
     List<ItemLink>? links,
     int? addedAt,
     Object? updatedAt = keep,
+    Object? trashedAt = keep,
   }) => VaultFile(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -121,6 +130,7 @@ class VaultFile implements VaultEntry<VaultFile> {
     links: links ?? this.links,
     addedAt: addedAt ?? this.addedAt,
     updatedAt: pick(updatedAt, this.updatedAt),
+    trashedAt: pick(trashedAt, this.trashedAt),
     extra: extraSetting(extra, links: links != null),
   );
 
@@ -132,6 +142,9 @@ class VaultFile implements VaultEntry<VaultFile> {
 
   @override
   VaultFile stamped(int at) => copyWith(updatedAt: at);
+
+  @override
+  VaultFile withTrashedAt(int? at) => copyWith(trashedAt: at ?? unset);
 
   @override
   VaultFile inSpace(String? scope) => copyWith(spaceId: scope != null && scope.isNotEmpty ? scope : unset);
