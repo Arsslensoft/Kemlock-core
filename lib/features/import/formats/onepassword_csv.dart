@@ -6,6 +6,7 @@
 import '../importers.dart';
 import 'csv_table.dart';
 import 'foreign_items.dart';
+import 'import_extras.dart';
 
 /// Whether the header [table] is 1Password's: a title, a password, tags and an archived flag, which no other manager writes.
 bool looksLikeOnePasswordCsv(CsvTable table) =>
@@ -26,9 +27,14 @@ ForeignImport readOnePasswordCsv(String text, {required String Function() newId,
     final note = row.maybe(const ['notes', 'note'], exact: true);
     final tags = importTags(row.take(const ['tags']).split(RegExp('[,;]')));
     final pinned = row.flag(const ['favorite']);
-    row.take(const ['archived']);
+    final archived = row.flag(const ['archived']);
+    final name = titleOf(title, [address]);
+    if (archived) {
+      sink.skip(name, SkipReason.trashed);
+      continue;
+    }
     sink.addLogin(
-      name: titleOf(title, [address]),
+      name: name,
       username: username,
       password: password,
       sites: websiteRules([address]),

@@ -349,6 +349,17 @@ void main() {
     });
   });
 
+  test("leaves the archived rows of 1Password's CSV out", () async {
+    const text = 'Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\n'
+        'Live,https://live.example,a,pw,,false,false,,\n'
+        'Shelved,https://old.example,b,pw2,,false,true,,\n';
+
+    final result = await _read(ImportSource.onePassword, text);
+
+    expect(result.logins.map((l) => l.name), ['Live']);
+    expect(result.skips, [const ImportSkip('Shelved', SkipReason.trashed)]);
+  });
+
   group('LastPass CSV', () {
     late ForeignImport result;
     setUpAll(() async => result = await _read(ImportSource.lastPass, _fixture('lastpass.csv')));
@@ -571,6 +582,45 @@ void main() {
       );
       expect(_fields(me.fields), [('Hair colour', 'brown', CustomFieldKind.text)]);
       expect((result.notes.single.title, result.notes.single.text), ('Wi-Fi', 'network: example-net'));
+    });
+
+    test('leaves archived items out, and keeps a login or password item without a password as a login', () async {
+      final json = {
+        'items': [
+          {
+            'uuid': 'a1',
+            'title': 'Passwordless',
+            'category': 'login',
+            'fields': [
+              {'label': 'Username', 'type': 'username', 'value': 'me'},
+              {'label': 'Website', 'type': 'url', 'value': 'https://passwordless.example'},
+            ],
+          },
+          {
+            'uuid': 'a2',
+            'title': 'Shelved',
+            'category': 'login',
+            'archived': 1,
+            'fields': [
+              {'label': 'Password', 'type': 'password', 'value': 'x'},
+            ],
+          },
+          {
+            'uuid': 'a3',
+            'title': 'Other thing',
+            'category': 'computer',
+            'fields': [
+              {'label': 'Name', 'type': 'text', 'value': 'box'},
+            ],
+          },
+        ],
+      };
+
+      final result = await _read(ImportSource.enpass, jsonEncode(json));
+
+      expect(result.logins.map((l) => (l.name, l.username, l.password)), [('Passwordless', 'me', null)]);
+      expect(result.notes.map((n) => n.title), ['Other thing']);
+      expect(result.skips, [const ImportSkip('Shelved', SkipReason.trashed)]);
     });
 
     test('reads another category with a password as a login, and lists the trashed item', () {
