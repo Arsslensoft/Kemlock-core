@@ -51,7 +51,10 @@ extension TrashableItem<T extends Trashable<T>> on T {
   int? get purgeAt => trashedAt == null ? null : trashedAt! + trashRetentionMs;
 
   /// Whether the item was trashed more than [trashDays] days before [now] (epoch ms).
-  bool purgeDue(int now) => purgeAt case final at? when now >= at => true, _ => false;
+  bool purgeDue(int now) => switch (purgeAt) {
+    final at? => now >= at,
+    null => false,
+  };
 
   /// A copy moved to the Trash [at], stamped as changed [at]. An item already in the Trash is returned as it is.
   T movedToTrash(int at) => isTrashed ? this : withTrashedAt(at).stamped(at);

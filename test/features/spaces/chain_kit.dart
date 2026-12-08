@@ -17,6 +17,7 @@ import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/kx1.dart';
 import 'package:kemlock_core/crypto/account/sig1.dart';
 import 'package:kemlock_core/crypto/bytes.dart' show constantTimeEquals;
+import 'package:kemlock_core/features/spaces/chain_body.dart' show optionalPolicyFlags;
 import 'package:kemlock_core/features/spaces/space_chain.dart';
 import 'package:kemlock_core/features/spaces/space_keys.dart';
 import 'package:kemlock_core/features/spaces/space_seals.dart';

@@ -88,8 +88,9 @@ class KmEmailBreachApi {
 
   final KmConnection connection;
 
-  Future<Map<String, Object?>> _call(String method, String route, {Object? body}) async =>
-      (await connection.call((token) => connection.api.call(method, connection.server, route, token: token, body: body)))!;
+  Future<Map<String, Object?>> _call(String method, String route, {Object? body}) async => (await connection.call<Map<String, Object?>?>(
+    (token) => connection.api.call(method, connection.server, route, token: token, body: body),
+  ))!;
 
   Future<KmBreachConfig> config() async => KmBreachConfig.fromJson(await _call('GET', '$_base/config'));
 

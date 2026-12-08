@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:kemlock_core/features/import/formats/import_extras.dart';
 import 'package:kemlock_core/features/import/import_file.dart';
+import 'package:kemlock_core/features/import/import_merge.dart' show ImportPreview;
 import 'package:kemlock_core/features/import/importers.dart';
 import 'package:test/test.dart';
 
@@ -44,7 +45,10 @@ void main() {
       expect(detectImport(opened.text)!.source, ImportSource.onePassword);
 
       final preview = await _preview(bytes);
-      expect((preview.logins.length, preview.cards.length, preview.identities.length, preview.notes.length, preview.keys.length), (1, 1, 2, 3, 0));
+      expect(
+        (preview.logins.length, preview.cards.length, preview.identities.length, preview.notes.length, preview.keys.length),
+        (1, 1, 2, 3, 0),
+      );
       expect(preview.skips.map((s) => s.reason), [SkipReason.file, SkipReason.trashed]);
     });
 

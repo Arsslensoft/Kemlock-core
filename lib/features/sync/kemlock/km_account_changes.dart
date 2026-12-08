@@ -200,7 +200,7 @@ class KmAccountChanges {
   Uri get _server => connection.server;
 
   Future<Map<String, Object?>> _call(String method, String route, {Object? body}) async =>
-      (await connection.call((token) => _api.call(method, _server, route, token: token, body: body)))!;
+      (await connection.call<Map<String, Object?>?>((token) => _api.call(method, _server, route, token: token, body: body)))!;
 
   /// The profile.
   Future<KmProfile> profile() async {
@@ -225,7 +225,11 @@ class KmAccountChanges {
   // ─── Proving the password, and making the next record ──────────────────
 
   /// The last two messages of a fresh OPAQUE login for [profile]'s account, as `{loginState, finalization}`.
-  Future<Map<String, Object?>> proveCurrent(KmProfile profile, String password, {KmHeldSecretKey secretKey = const KmHeldSecretKey()}) async {
+  Future<Map<String, Object?>> proveCurrent(
+    KmProfile profile,
+    String password, {
+    KmHeldSecretKey secretKey = const KmHeldSecretKey(),
+  }) async {
     final protocol = _protocolOf(profile);
     final auth = KmAuthApi(_api, clock: clock);
     final prelogin = await auth.prelogin(_server, profile.email);
@@ -537,7 +541,10 @@ class KmAccountChanges {
     } on KmError catch (e) {
       throw _wrongPassword(e) ?? e;
     }
-    return KmEmailChange(pendingEmail: asString(answer['pendingEmail'], email), expiresAt: DateTime.tryParse(asString(answer['expiresAt'])));
+    return KmEmailChange(
+      pendingEmail: asString(answer['pendingEmail'], email),
+      expiresAt: DateTime.tryParse(asString(answer['expiresAt'])),
+    );
   }
 
   /// Takes back the address change that waits for its link.

@@ -173,17 +173,15 @@ List<ItemVersion> _with(List<ItemVersion> versions, ItemVersion version) {
   return _trimmed(all);
 }
 
-T _rebuild<T extends VaultEntry<T>>(T entry, Map<String, Object?> body) =>
-    switch (entry) {
-          Login() => Login.fromJson(body),
-          SecureNote() => SecureNote.fromJson(body),
-          PaymentCard() => PaymentCard.fromJson(body),
-          Identity() => Identity.fromJson(body),
-          Contact() => Contact.fromJson(body),
-          VaultFile() => VaultFile.fromJson(body),
-          _ => entry,
-        }
-        as T;
+T _rebuild<T extends VaultEntry<T>>(T entry, Map<String, Object?> body) => switch (entry) {
+  Login() => Login.fromJson(body),
+  SecureNote() => SecureNote.fromJson(body),
+  PaymentCard() => PaymentCard.fromJson(body),
+  Identity() => Identity.fromJson(body),
+  Contact() => Contact.fromJson(body),
+  VaultFile() => VaultFile.fromJson(body),
+  _ => entry,
+} as T;
 
 /// [entry] holding exactly [versions] as its history (none leaves the key out). Not stamped.
 T withVersions<T extends VaultEntry<T>>(T entry, List<ItemVersion> versions) {
@@ -282,9 +280,9 @@ T restoreVersion<T extends VaultEntry<T>>(T current, int index, {required int no
       out.remove('password');
     }
   }
-  var restored = _rebuild(current, out);
-  if (restored is Login) {
-    restored = restored.withPassword(asOptionalString(chosen.data['password']), now) as T;
+  var restored = _rebuild<T>(current, out);
+  if (restored case final Login login) {
+    restored = login.withPassword(asOptionalString(chosen.data['password']), now) as T;
   }
   return restored.stamped(now);
 }
@@ -333,7 +331,7 @@ const _secretKeys = <HistoryKind, Set<String>>{
 String _text(Object? value) => switch (value) {
   null => '',
   final String text => text,
-  final num || final bool => '$value',
+  num() || bool() => '$value',
   final List<Object?> list when list.every((item) => item is String) => list.join(', '),
   _ => jsonEncode(value),
 };
@@ -377,13 +375,7 @@ List<VersionChange> changesSince(VaultEntry<dynamic> entry, ItemVersion version)
       out.add(VersionChange(key: key, kind: ChangeKind.removed, before: value.text, secret: value.secret));
     } else if (current.text != value.text) {
       out.add(
-        VersionChange(
-          key: key,
-          kind: ChangeKind.changed,
-          before: value.text,
-          after: current.text,
-          secret: value.secret || current.secret,
-        ),
+        VersionChange(key: key, kind: ChangeKind.changed, before: value.text, after: current.text, secret: value.secret || current.secret),
       );
     }
   }

@@ -147,8 +147,7 @@ class KmEmergencyOverview {
   final List<KmEmergencyView> grantors;
 
   /// The grants that wait on the person: a contact to confirm, or a request to answer.
-  int get waiting =>
-      trusted.where((view) => view.grant.state == 'accepted' || view.grant.state == 'recovery-initiated').length;
+  int get waiting => trusted.where((view) => view.grant.state == 'accepted' || view.grant.state == 'recovery-initiated').length;
 }
 
 /// What the grantor compares before confirming.
@@ -182,8 +181,9 @@ class KmEmergencyAccess {
   final KmConnection connection;
   final KmAccount account;
 
-  Future<Map<String, Object?>> _call(String method, String route, {Object? body}) async =>
-      (await connection.call((token) => connection.api.call(method, connection.server, route, token: token, body: body)))!;
+  Future<Map<String, Object?>> _call(String method, String route, {Object? body}) async => (await connection.call<Map<String, Object?>?>(
+    (token) => connection.api.call(method, connection.server, route, token: token, body: body),
+  ))!;
 
   Future<KmEmergencyOverview> overview() async {
     final json = await _call('GET', '/emergency');
@@ -222,7 +222,8 @@ class KmEmergencyAccess {
     await _call('DELETE', '$_grants/${kmPathSegment(id, label: 'grantId')}');
   }
 
-  Future<KmEmergencyGrant> _step(String id, String step) async => _grant(await _call('POST', '$_grants/${kmPathSegment(id, label: 'grantId')}/$step'));
+  Future<KmEmergencyGrant> _step(String id, String step) async =>
+      _grant(await _call('POST', '$_grants/${kmPathSegment(id, label: 'grantId')}/$step'));
 
   /// The contact accepts an invitation, which shares their public key bundle with the grantor.
   Future<KmEmergencyGrant> accept(String id) => _step(id, 'accept');
@@ -276,7 +277,12 @@ class KmEmergencyAccess {
   Future<KmEmergencyGrant> confirm(String id, String fingerprint) async {
     final found = await _contact(id);
     if (found.bundle.fingerprintDigits != fingerprint.trim()) throw const KmEmergencyError(KmEmergencyIssue.changed);
-    final sealed = await sealBox(found.bundle.kx1PublicKey, account.rootKey, context: SealContext.emergencyAccess, aad: found.bundle.accountId);
+    final sealed = await sealBox(
+      found.bundle.kx1PublicKey,
+      account.rootKey,
+      context: SealContext.emergencyAccess,
+      aad: found.bundle.accountId,
+    );
     return _grant(
       await _call(
         'POST',
@@ -293,7 +299,12 @@ class KmEmergencyAccess {
     final sealed = release['sealedKey'];
     if (sealed is! String) throw const KmError(KmProblem.server, message: 'a key release without a key');
     try {
-      final key = await openBox(b64urlDecode(sealed), account.kx1PrivateKey, context: SealContext.emergencyAccess, aad: uuidBytes(account.accountId));
+      final key = await openBox(
+        b64urlDecode(sealed),
+        account.kx1PrivateKey,
+        context: SealContext.emergencyAccess,
+        aad: uuidBytes(account.accountId),
+      );
       final opens = key.length == rootKeyLength;
       wipe(key);
       return KmEmergencyKey(grantorId: asString(release['grantorId']), kind: asString(release['kind'], 'view'), opens: opens);

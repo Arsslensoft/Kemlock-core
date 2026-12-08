@@ -15,6 +15,7 @@ import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/password_wrap.dart';
 import 'package:kemlock_core/crypto/account/secret_key.dart';
 import 'package:kemlock_core/crypto/bytes.dart';
+import 'package:kemlock_core/crypto/opaque/opaque2_client.dart' show opaque2CredentialId;
 import 'package:kemlock_core/crypto/opaque/opaque_client.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_account_changes.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
@@ -34,8 +35,7 @@ class _FakeOpaque2 implements KmOpaque2 {
   static Uint8List response(Uint8List authSecret) => _hash('login-response', authSecret);
   static Uint8List mac(Uint8List authSecret) => Uint8List.fromList([..._hash('mac', authSecret), ..._hash('mac2', authSecret)]);
   static Uint8List record(Uint8List authSecret) => _hash('record', authSecret);
-  static Uint8List exportKey(Uint8List authSecret) =>
-      Uint8List.fromList([..._hash('export', authSecret), ..._hash('export2', authSecret)]);
+  static Uint8List exportKey(Uint8List authSecret) => Uint8List.fromList([..._hash('export', authSecret), ..._hash('export2', authSecret)]);
 
   /// What the server answers a registration with, and what the client does not take.
   static final registrationAnswer = Uint8List.fromList(List.filled(60, 9));
@@ -326,9 +326,9 @@ void main() {
     test('an identity key other than the one this phone pinned', () async {
       final other = Uint8List.fromList(identityKey)..[3] ^= 1;
       await refused(
-        () => changesFor(
-          pinned: other,
-        ).changePassword(profile: _profile(), account: testAccount(), current: 'old password 12', next: 'new password 34'),
+        () =>
+            changesFor(pinned: other)
+                .changePassword(profile: _profile(), account: testAccount(), current: 'old password 12', next: 'new password 34'),
       );
     });
 
@@ -339,12 +339,8 @@ void main() {
   });
 
   test('a pinned identity key that the server advertises is the one the signature is checked against', () async {
-    await changesFor(pinned: identityKey).changePassword(
-      profile: _profile(),
-      account: testAccount(),
-      current: 'old password 12',
-      next: 'new password 34',
-    );
+    await changesFor(pinned: identityKey)
+        .changePassword(profile: _profile(), account: testAccount(), current: 'old password 12', next: 'new password 34');
     expect(seen.any((s) => s.method == 'PUT'), isTrue);
   });
 
