@@ -1,5 +1,5 @@
-/// Entering and showing an account's Secret Key (`docs/resilience-spec.md`, Pillars 1.5 and 1.6, and
-/// `docs/emergency-sheet.md`).
+/// Entering and showing an account's Secret Key (`docs/resilience-spec.md`, Pillars 1.5 and 1.6; the QR payload is the
+/// one `KmEmergencySheet.toQrUri` already writes, so no format changes).
 ///
 /// An account that uses 2SKD holds a client Secret Key the server never sees: `KL1-...` (128 bits, `secretKeyVersion` 1)
 /// or `KL2-...` (256 bits, version 2). A new device needs it, with the password, to sign in. The person gets it from the
