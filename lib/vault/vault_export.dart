@@ -8,6 +8,7 @@ import '../crypto/ml_kem.dart';
 import '../models/backup_service.dart';
 import '../models/contact.dart';
 import '../models/identity.dart';
+import '../models/item_history.dart' show withoutHistory;
 import '../models/key_account.dart';
 import '../models/login.dart';
 import '../models/otp_account.dart';
@@ -92,8 +93,14 @@ Map<String, Object?> _items(
   List<Identity> identities,
   List<VaultFile> files, {
   bool includeTrash = false,
+  bool history = true,
 }) {
-  List<T> kept<T extends Trashable<T>>(List<T> items) => includeTrash ? items : liveItems(items);
+  // [history] is false for an export that anyone can read: the earlier versions of an item hold the secrets it had before
+  List<T> kept<T extends Trashable<T>>(List<T> items) {
+    final held = includeTrash ? items : liveItems(items);
+    return history ? held : [for (final item in held) withoutHistory(item)];
+  }
+
   final liveKeys = kept(keys);
   final liveNotes = kept(notes);
   final livePasskeys = kept(passkeys);
@@ -101,12 +108,14 @@ Map<String, Object?> _items(
   final liveCards = kept(cards);
   final liveIdentities = kept(identities);
   final liveFiles = kept(files);
+  final liveKeyAccounts = kept(keyAccounts);
+  final liveContacts = kept(contacts);
   return {
     if (liveKeys.isNotEmpty) 'keys': [for (final key in liveKeys) key.toJson()],
     if (liveNotes.isNotEmpty) 'notes': [for (final note in liveNotes) note.toJson()],
     if (livePasskeys.isNotEmpty) 'passkeys': [for (final passkey in livePasskeys) passkey.toJson()],
-    if (keyAccounts.isNotEmpty) 'keyAccounts': [for (final account in keyAccounts) account.toJson()],
-    if (contacts.isNotEmpty) 'contacts': [for (final contact in contacts) contact.toJson()],
+    if (liveKeyAccounts.isNotEmpty) 'keyAccounts': [for (final account in liveKeyAccounts) account.toJson()],
+    if (liveContacts.isNotEmpty) 'contacts': [for (final contact in liveContacts) contact.toJson()],
     if (liveLogins.isNotEmpty) 'logins': [for (final login in liveLogins) login.toJson()],
     if (liveCards.isNotEmpty) 'cards': [for (final card in liveCards) card.toJson()],
     if (liveIdentities.isNotEmpty) 'identities': [for (final identity in liveIdentities) identity.toJson()],
@@ -230,7 +239,7 @@ Future<String> exportVault(
     final wrapped = await aesGcmEncrypt(kek, pair.secretKey, nonce: authenticatedWrapNonce());
     final payload = {
       'accounts': [for (final a in includeTrash ? accounts : liveItems(accounts)) a.toJson()],
-      'backupServices': [for (final s in backupServices) s.toJson()],
+      'backupServices': [for (final s in includeTrash ? backupServices : liveItems(backupServices)) s.toJson()],
       ..._items(keys, notes, passkeys, keyAccounts, contacts, logins, cards, identities, files, includeTrash: includeTrash),
     };
     final sealed = await sealValue(
@@ -385,7 +394,8 @@ Future<VaultExportPayload> _decrypt(Map<String, Object?> exported, Uint8List sec
 }
 
 /// A plain JSON export, readable by anyone: private keys, passkeys and passwords too. Items in the Trash are left out unless
-/// [includeTrash] is true.
+/// [includeTrash] is true. The items go without their earlier versions (`history`, docs/item-history.md): an export that leaves the
+/// vault holds what the items are now, and the encrypted export, which only the vault's owner opens, keeps them.
 String exportVaultPlaintext(
   List<OtpAccount> accounts,
   List<BackupService> backupServices, {
@@ -406,8 +416,8 @@ String exportVaultPlaintext(
   'exportedAt': isoString(now ?? DateTime.now()),
   'scheme': 'plaintext',
   'accounts': [for (final a in includeTrash ? accounts : liveItems(accounts)) a.toJson()],
-  'backupServices': [for (final s in backupServices) s.toJson()],
-  ..._items(keys, notes, passkeys, keyAccounts, contacts, logins, cards, identities, files, includeTrash: includeTrash),
+  'backupServices': [for (final s in includeTrash ? backupServices : liveItems(backupServices)) s.toJson()],
+  ..._items(keys, notes, passkeys, keyAccounts, contacts, logins, cards, identities, files, includeTrash: includeTrash, history: false),
 });
 
 /// True for an encrypted export, false for a plain one; throws [ExportFileError] for anything else.

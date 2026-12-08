@@ -68,6 +68,13 @@ copy changed last, as before. When the copy it discards says something else, its
 `history` as `{ "at": <the loser's change time>, "data": <its content>, "conflict": true }`, so nothing is
 silently lost.
 
+Two copies changed at the same time (equal `updatedAt`) are ordered by their content (their JSON without `history` and
+`previousPasswords`, compared as sorted-key JSON text) to decide which is the winner, so the result is the same on every
+device whichever copy is the local one. Without that, each device would keep its own copy and put the other's among its versions,
+and the two would rewrite each other's item for ever. For copies changed at the same time or with the same content, the merge
+also takes the union of the two copies' `history` (by `at`, content and `conflict`, newest first, at most 5 and 64 KiB), and a
+login's `previousPasswords` the same way.
+
 The merge adds nothing when:
 
 - the two contents are the same (a change to a pin or a tag only);
@@ -91,11 +98,16 @@ is changed the usual way: the password it replaces goes among `previousPasswords
   `history` as it is. It does not record a version of its own edits and does not show the history.
   Until it does, a web edit leaves `history` stale (older versions only), never wrong.
 - **Spaces**: an item in a shared space carries its history to every member, and a member who can read the item
-  can read its old secrets. Copies that leave the vault or go to another owner (a Send, an export to another app)
-  should call `withoutHistory`.
+  can read its old secrets. Copies that leave the vault or go to another owner call `withoutHistory`: an item the person moves
+  or copies into a space it was not in (`movedIntoSpace`), a Send, the plain JSON export, the Bitwarden JSON, the CSV and
+  Credential Exchange exports (which write known fields only) and the QR transfer. An item that comes out of a space into the
+  vault's own keeps its versions (the members could read them already).
 - **Size**: the history counts against the item's size on the server (1 MiB ciphertext); the 64 KiB cap keeps
   items small.
-- **Exports**: a Kemlock export holds the item as it is, `history` included. Exports in other formats (CSV,
-  Credential Exchange) hold known fields only.
+- **Exports**: the encrypted Kemlock export is the full backup and holds the item as it is, `history` included; only its owner
+  opens it. The plain JSON export is readable by anyone and holds no `history`. Exports in other formats (CSV,
+  Credential Exchange, Bitwarden JSON) hold known fields only.
+- **Import**: replacing a login or card from an import (`replacingLogin`, `replacingCard`) keeps the item's versions and puts what it
+  held among them; restoring an item from the Trash through an import does the same.
 - **Old clients**: a client that doesn't know `history` keeps it among its unknown keys and writes it back, as it
   does any key it doesn't know.

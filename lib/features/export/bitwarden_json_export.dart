@@ -15,6 +15,7 @@ import '../../models/login.dart';
 import '../../models/otp_account.dart';
 import '../../models/payment_card.dart';
 import '../../models/secure_note.dart';
+import '../../models/trash.dart' show liveItems;
 import '../../models/vault_key.dart';
 import '../accounts/otpauth.dart';
 import '../keys/key_bridge.dart' show parsedKeyOf;
@@ -52,7 +53,8 @@ List<Map<String, Object?>>? _fields(List<CustomField> fields) {
   return out.isEmpty ? null : out;
 }
 
-/// The vault's items as a Bitwarden JSON export. [newId] makes the ids of folders (a UUID by default); an item keeps its own id.
+/// The vault's items as a Bitwarden JSON export, the live ones: an item in the Trash is not exported, and no item carries its
+/// earlier versions (`history`), which hold the secrets it had before. [newId] makes the ids of folders (a UUID by default); an item keeps its own id.
 Future<BitwardenJsonExport> exportBitwardenJson({
   List<Login> logins = const [],
   List<OtpAccount> accounts = const [],
@@ -96,9 +98,9 @@ Future<BitwardenJsonExport> exportBitwardenJson({
     'deletedDate': null,
   };
 
-  final byId = {for (final account in accounts) account.id: account};
+  final byId = {for (final account in liveItems(accounts)) account.id: account};
   final items = <Map<String, Object?>>[];
-  for (final login in logins) {
+  for (final login in liveItems(logins)) {
     String? totp;
     final code = byId[login.accountId];
     if (code != null) {
@@ -124,7 +126,7 @@ Future<BitwardenJsonExport> exportBitwardenJson({
       ],
     });
   }
-  for (final card in cards) {
+  for (final card in liveItems(cards)) {
     items.add({
       ...base(card.id, 3, card.name, card.tags, card.isPinned, card.note, card.fields, card.addedAt, card.updatedAt),
       'card': {
@@ -137,7 +139,7 @@ Future<BitwardenJsonExport> exportBitwardenJson({
       },
     });
   }
-  for (final identity in identities) {
+  for (final identity in liveItems(identities)) {
     String? number(IdentityDocumentType type) => identity.documents?.where((document) => document.kind == type).firstOrNull?.number;
     final lines = identity.address?.lines ?? const <String>[];
     items.add({
@@ -174,14 +176,14 @@ Future<BitwardenJsonExport> exportBitwardenJson({
       },
     });
   }
-  for (final note in notes) {
+  for (final note in liveItems(notes)) {
     items.add({
       ...base(note.id, 2, note.title, note.tags, note.isPinned, note.text, note.fields, note.addedAt, note.updatedAt),
       'secureNote': {'type': 0},
     });
   }
   var skipped = 0;
-  for (final key in keys) {
+  for (final key in liveItems(keys)) {
     if (key.kind != KeyKind.ssh) {
       skipped++;
       continue;

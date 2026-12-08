@@ -202,6 +202,17 @@ T withVersions<T extends VaultEntry<T>>(T entry, List<ItemVersion> versions) {
 /// person doesn't own, an export to another app): the old versions hold the secrets it had before.
 T withoutHistory<T extends VaultEntry<T>>(T entry) => withVersions(entry, const []);
 
+/// [entry] moved or copied by the person into the shared space [scope] (the vault's own entries when [scope] is null or empty).
+/// An entry that goes into a space it was not in loses its earlier versions: the members of the space can read them, and they
+/// hold the secrets the item had before. One that stays where it is, or comes out of a space into the vault's own entries (the
+/// members could read its versions already), keeps them. Not for what sync places: a synced copy keeps what it came with.
+T movedIntoSpace<T extends VaultEntry<T>>(T entry, String? scope) {
+  final target = scope != null && scope.isNotEmpty ? scope : null;
+  final moved = entry.inSpace(target);
+  final into = target != null && entry.spaceId != target;
+  return into ? withoutHistory(moved) : moved;
+}
+
 /// [next], the entry after a change the person made, holding [old]'s content among its versions when the change altered the
 /// content. Nothing is recorded when the kind keeps no history, when [next]'s history is not [old]'s (the caller set it: a
 /// restore does), when only what is outside the content changed (a pin, a tag, a favorite, a link), or when [old]'s content is

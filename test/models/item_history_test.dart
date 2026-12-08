@@ -284,4 +284,59 @@ void main() {
       expect(changesSince(next, versionsOf(next).single).toString(), isNot(contains('hunter2')));
     });
   });
+
+  group('united histories', () {
+    final a = withVersions(_mail, [ItemVersion(at: _t0 - 2 * _min, data: const {'name': 'one'})]);
+    final b = withVersions(_mail, [
+      ItemVersion(at: _t0 - _min, data: const {'name': 'two'}, conflict: true),
+      ItemVersion(at: _t0 - 2 * _min, data: const {'name': 'one'}),
+    ]);
+
+    test('hold the versions of both, once each, newest first', () {
+      final united = unitingHistory(a, b);
+
+      expect(versionsOf(united).map((v) => v.data['name']), ['two', 'one']);
+      expect(versionsOf(united).first.conflict, isTrue);
+      expect(united, unitingHistory(b, a));
+    });
+
+    test('are the item itself when the other adds nothing', () {
+      expect(unitingHistory(b, a), same(b));
+      expect(unitingHistory(a, _mail), same(a));
+    });
+
+    test('keep five at most', () {
+      final many = withVersions(_mail, [
+        for (var i = 0; i < 5; i++) ItemVersion(at: _t0 - (10 + i) * _min, data: {'name': 'old $i'}),
+      ]);
+
+      final united = unitingHistory(many, b);
+
+      expect(versionsOf(united), hasLength(historyKept));
+      expect(versionsOf(united).first.data['name'], 'two');
+    });
+  });
+
+  group('moving into a space', () {
+    final edited = _edit(_mail, _mail.copyWith(name: 'Larkspur Mail 2'), _t0 + _min);
+
+    test('drops the versions when the item goes into a space it was not in', () {
+      expect(versionsOf(edited), isNotEmpty);
+
+      final moved = movedIntoSpace(edited, 'space-1');
+
+      expect(moved.spaceId, 'space-1');
+      expect(versionsOf(moved), isEmpty);
+      expect(moved.name, 'Larkspur Mail 2');
+    });
+
+    test('keeps them when the item comes out of a space, or stays in it', () {
+      final inSpace = edited.inSpace('space-1');
+
+      expect(versionsOf(movedIntoSpace(inSpace, null)), isNotEmpty);
+      expect(versionsOf(movedIntoSpace(inSpace, '')), isNotEmpty);
+      expect(versionsOf(movedIntoSpace(inSpace, 'space-1')), isNotEmpty);
+      expect(versionsOf(movedIntoSpace(inSpace, 'space-2')), isEmpty);
+    });
+  });
 }
