@@ -15,7 +15,7 @@ dependencies:
   cryptography: ^2.9.0
   http: ^1.6.0
   pointycastle: ^4.0.0
-  unorm_dart: ^0.3.3
+  unorm_dart: ^0.3.4
   xml: ^7.0.1
 
 dev_dependencies:
