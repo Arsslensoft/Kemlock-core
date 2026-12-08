@@ -2,7 +2,9 @@
 // otpauth:// links, which every authenticator reads (and so does Kemlock, as `importers.dart`'s "uris"). Plain text: the caller
 // shows its warning before it writes either, as for the plain JSON export.
 //
-// New in Kemlock-core: the app exports its own JSON, encrypted or plain, and Credential Exchange; it has no CSV or link list.
+// New in Kemlock-core: the app exports its own JSON, encrypted or plain, and Credential Exchange; the CSV and the link list are for
+// moving to another manager (the app's export sheet and the browser's offer both, behind the plain-export warning).
+import '../../models/custom_field.dart';
 import '../../models/login.dart';
 import '../../models/otp_account.dart';
 import '../../models/secure_note.dart';
@@ -15,6 +17,15 @@ final _needsQuotes = RegExp('[",\r\n]');
 
 /// What a spreadsheet takes for a formula when a cell starts with it: `=`, `+`, `-`, `@`, a tab or a carriage return.
 final _formula = RegExp(r'^[=+\-@\t\r]');
+
+/// Bitwarden's `fields` column: a line `name: value` for each custom field that has a name.
+String? _fieldLines(List<CustomField> fields) {
+  final lines = [
+    for (final field in fields)
+      if (field.name.trim().isNotEmpty && field.kind != CustomFieldKind.linked) '${field.name}: ${field.value}',
+  ];
+  return lines.isEmpty ? null : lines.join('\n');
+}
 
 /// [text] as a cell: a leading formula character gets a `'` before it (the reader, `csv_logins.dart`, takes it off again), unless the
 /// cell is a password, which is written exactly as it is.
@@ -54,7 +65,7 @@ String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<Secu
         'login',
         login.name,
         login.note,
-        '',
+        _fieldLines(login.fields),
         '0',
         [for (final rule in login.rules) rule.uri].join('\n'),
         login.username,
@@ -64,7 +75,7 @@ String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<Secu
     );
   }
   for (final note in notes) {
-    lines.add(_row([folder(note.tags), '', 'note', note.title, note.text, '', '0', '', '', '', '']));
+    lines.add(_row([folder(note.tags), note.isPinned ? '1' : '', 'note', note.title, note.text, _fieldLines(note.fields), '0', '', '', '', '']));
   }
   return '${lines.join('\n')}\n';
 }
