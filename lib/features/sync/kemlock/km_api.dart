@@ -725,7 +725,8 @@ class KmApi {
     if (query != null) url = url.replace(queryParameters: query);
     final res = await _send(method, url, token: token, json: body, proof: proof, maxBytes: maxBytes, headers: headers);
     if (absentIsNull && res.statusCode == 404) return null;
-    if (res.statusCode == 204) return const {};
+    // 202 Accepted with no body (a mail sent later, such as a new confirmation link) carries nothing to read either
+    if (res.statusCode == 204 || (res.statusCode == 202 && res.bodyBytes.isEmpty)) return const {};
     return _expect(res);
   }
 
