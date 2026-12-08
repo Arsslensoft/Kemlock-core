@@ -158,6 +158,13 @@ class KmHeldSecretKey {
   final KmSecretKey? v1;
   final KmSecretKeyV2? v2;
 
+  /// Wipes the key bytes this holds. Call it when the work that needed the keys is done (in a `finally`): the keys are loaded
+  /// from the vault for one change and must not stay in memory after it.
+  void wipeKeys() {
+    v1?.wipeKey();
+    v2?.wipeKey();
+  }
+
   /// The key bytes for [version], or null for a password-only account. A missing key is a
   /// [KmAccountIssue.secretKeyRequired] error.
   Uint8List? bytesFor(int version) {
@@ -212,7 +219,11 @@ class KmAccountChanges {
   Uri get _server => connection.server;
 
   Future<Map<String, Object?>> _call(String method, String route, {Object? body}) async =>
-      (await connection.call<Map<String, Object?>?>((token) => _api.call(method, _server, route, token: token, body: body)))!;
+      (await connection.call<Map<String, Object?>?>(
+        (token) => _api.call(method, _server, route, token: token, body: body),
+        // A proof of the password is a one-time login state: a 401 for it is a wrong password, never a token to renew and ask again
+        replay: !kmCarriesLoginState(body),
+      ))!;
 
   /// The profile.
   Future<KmProfile> profile() async {

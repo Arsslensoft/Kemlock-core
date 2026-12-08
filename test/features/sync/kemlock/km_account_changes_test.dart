@@ -269,6 +269,52 @@ void main() {
     expect(seen, isEmpty);
   });
 
+  test('a 401 for a request that carries a login state is a wrong password and is not run again (L4)', () async {
+    final refusing = KmAccountChanges(
+      connection: testConnection((request, body) async {
+        if (request.method == 'PUT') return jsonResponse({'type': 'unauthorized'}, 401);
+        return server(request, body);
+      }, seen),
+      opaque: FakeKmOpaque(),
+      pins: pins,
+      argon2: cheapArgon2,
+    );
+
+    await expectLater(
+      refusing.changePassword(profile: _profile(), account: testAccount(), current: 'old password 12', next: 'new password 34'),
+      throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.wrongPassword)),
+    );
+
+    expect(seen.where((s) => s.method == 'PUT'), hasLength(1), reason: 'the used login state is not spent a second time');
+    expect(seen.any((s) => s.path == '/auth/token'), isFalse, reason: 'no token was renewed for it');
+  });
+
+  test('the held Secret Keys are wiped when the work is done (L2)', () {
+    final v1 = KmSecretKey.generate();
+    final v2 = KmSecretKeyV2.generate();
+    final held = KmHeldSecretKey(v1: v1, v2: v2);
+
+    held.wipeKeys();
+
+    expect(v1.bytes.every((b) => b == 0), isTrue);
+    expect(v2.bytes.every((b) => b == 0), isTrue);
+    const KmHeldSecretKey().wipeKeys();
+  });
+
+  test('which bodies carry a login state', () {
+    expect(kmCarriesLoginState({'loginState': 'LS', 'finalization': 'x'}), isTrue);
+    expect(
+      kmCarriesLoginState({
+        'proof': {
+          'password': {'loginState': 'LS'},
+        },
+      }),
+      isTrue,
+    );
+    expect(kmCarriesLoginState({'proof': '123456'}), isFalse);
+    expect(kmCarriesLoginState(null), isFalse);
+  });
+
   test('a new address registers the record under it and waits for its link', () async {
     final change = await changes.requestEmailChange(
       profile: _profile(),
