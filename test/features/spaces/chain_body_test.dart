@@ -273,6 +273,11 @@ void main() {
       expect(() => validateBody(ChainKind.policies, policies((p) => timeout(p)['action'] = 'sleep')), malformed);
       expect(() => validateBody(ChainKind.policies, policies((p) => master(p)['requireEmoji'] = true)), malformed);
       validateBody(ChainKind.policies, policies((p) => timeout(p)['action'] = 'log-out'));
+      // `noPasskeyUse` is the one flag a record may leave out, and then reads as off
+      validateBody(ChainKind.policies, policies((p) => p.remove('noPasskeyUse')));
+      expect(readPolicies(policies((p) => p.remove('noPasskeyUse')))['noPasskeyUse'], isFalse);
+      expect(readPolicies(policies((p) => p['noPasskeyUse'] = true))['noPasskeyUse'], isTrue);
+      expect(() => validateBody(ChainKind.policies, policies((p) => p['noPasskeyUse'] = 'yes')), malformed);
       validateBody(ChainKind.policies, policies((p) => master(p)['minLength'] = 128));
     });
   });
