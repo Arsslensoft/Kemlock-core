@@ -4,8 +4,10 @@
 // (Bitwarden's, NordPass's) and from LastPass's `http://sn` address for a note.
 //
 // This is new in Kemlock-core; the app's importers (importers.dart) read authenticator exports and Credential Exchange files and
-// no CSV (the add-credential-exchange plan leaves it for a later plan), so the app's own sheet doesn't offer it yet. Pure Dart.
+// no CSV of their own, so the app's sheet reads CSV through `password_managers.dart` and `import_file.dart`, which also name the
+// managers whose CSV carries more than logins (LastPass, 1Password, Dashlane). Pure Dart.
 import '../../../core/ids.dart';
+import '../../../models/custom_field.dart';
 import '../../../models/login.dart';
 import '../../../models/otp_account.dart';
 import '../../../models/secure_note.dart';
@@ -100,9 +102,10 @@ const _userColumns = ['username', 'loginusername', 'loginname', 'userid', 'user'
 const _passwordColumns = ['password', 'loginpassword', 'pass', 'passwd'];
 const _noteColumns = ['notes', 'note', 'extra', 'comments', 'comment', 'memo'];
 const _totpColumns = ['totp', 'logintotp', 'otpauth', 'otp', 'otpsecret', 'authenticator', '2fa', 'twofactor'];
-const _folderColumns = ['folder', 'grouping', 'group', 'category', 'collection'];
+const _folderColumns = ['folder', 'grouping', 'group', 'category', 'collection', 'vault'];
 const _typeColumns = ['type', 'itemtype'];
 const _favoriteColumns = ['favorite', 'fav', 'favourite'];
+const _fieldsColumns = ['fields'];
 
 /// The column of the first of [names] the header holds, or null.
 int? _column(Map<String, int> header, List<String> names) {
@@ -165,6 +168,12 @@ List<String> _tags(String folder) {
   return cleaned.isEmpty ? const [] : [cleaned];
 }
 
+/// Bitwarden's `fields` cell: a line `name: value` each.
+List<CustomField> _customFields(String cell) => [
+  for (final line in cell.split(RegExp(r'[\r\n]+')))
+    if (line.indexOf(': ') > 0) CustomField(name: line.substring(0, line.indexOf(': ')).trim(), value: line.substring(line.indexOf(': ') + 2), kind: CustomFieldKind.text),
+].where((field) => field.name.isNotEmpty && field.value.isNotEmpty).toList();
+
 bool _truthy(String value) => const {'1', 'true', 'yes'}.contains(value.toLowerCase());
 
 /// The logins (and notes, and the codes of logins that hold one) of a CSV file. Each gets a new id and [now] (epoch ms, the clock
@@ -186,6 +195,9 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
   final folder = _column(header, _folderColumns);
   final type = _column(header, _typeColumns);
   final favorite = _column(header, _favoriteColumns);
+  final fieldsColumn = _column(header, _fieldsColumns);
+  // Proton Pass's CSV has an email column beside the user name column, and a row may have only the email
+  final email = header['email'];
 
   final logins = <Login>[];
   final accounts = <OtpAccount>[];
@@ -196,7 +208,8 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
     final kind = _cell(row, type).toLowerCase();
     final address = _cell(row, url);
     final title = _cell(row, name);
-    final username = _cell(row, user);
+    var username = _cell(row, user);
+    if (username.isEmpty && email != null && email != user) username = _cell(row, email);
     final secret = _cell(row, password, password: true);
     final body = _cell(row, note, exact: true);
     final tags = _tags(_cell(row, folder));
@@ -243,6 +256,7 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
         note: body.isEmpty ? null : body,
         tags: tags.isEmpty ? null : tags,
         pinned: _truthy(_cell(row, favorite)) ? true : null,
+        fields: _customFields(_cell(row, fieldsColumn, exact: true)),
         accountId: accountId,
         source: Login.fromCsv,
         addedAt: at,
