@@ -11,9 +11,8 @@ const coseEs256 = -7;
 /// users, which signs that user in. Keys it doesn't know are kept in
 /// [extra] and written back.
 ///
-/// A passkey belongs to the vault itself and never to a shared space:
-/// several people signing in as one account defeats it, and the copy the
-/// phone's passkey provider reads is per vault. [spaceId] is always null.
+/// A passkey is the vault's own or, since 2026-12-07, a shared space's: the person who moves one into a space is told that everyone
+/// who can see it there can sign in as them (`docs/space-passkeys.md`). [spaceId] is the space's id, null for the vault's own.
 class Passkey implements Trashable<Passkey> {
   const Passkey({
     required this.id,
@@ -28,6 +27,7 @@ class Passkey implements Trashable<Passkey> {
     this.label,
     this.note,
     this.tags,
+    this.spaceId,
     required this.addedAt,
     this.updatedAt,
     this.trashedAt,
@@ -48,6 +48,7 @@ class Passkey implements Trashable<Passkey> {
     label: asOptionalString(json['label']),
     note: asOptionalString(json['note']),
     tags: json['tags'] is List ? (json['tags']! as List<Object?>).whereType<String>().toList() : null,
+    spaceId: asOptionalString(json['spaceId']),
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
     trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
@@ -68,6 +69,7 @@ class Passkey implements Trashable<Passkey> {
     'label',
     'note',
     'tags',
+    'spaceId',
     'addedAt',
     'updatedAt',
     'trashedAt',
@@ -103,6 +105,10 @@ class Passkey implements Trashable<Passkey> {
   final String? note;
   final List<String>? tags;
 
+  /// The shared space the passkey belongs to; null for the vault's own.
+  @override
+  final String? spaceId;
+
   /// Epoch ms the passkey was made or added.
   final int addedAt;
 
@@ -130,9 +136,6 @@ class Passkey implements Trashable<Passkey> {
   };
 
   @override
-  String? get spaceId => null;
-
-  @override
   Map<String, Object?> toJson() => {
     'id': id,
     'credentialId': credentialId,
@@ -146,6 +149,7 @@ class Passkey implements Trashable<Passkey> {
     'label': ?label,
     'note': ?note,
     'tags': ?tags,
+    'spaceId': ?spaceId,
     'addedAt': addedAt,
     'updatedAt': ?updatedAt,
     'trashedAt': ?writeTrashedAt(trashedAt),
@@ -163,6 +167,7 @@ class Passkey implements Trashable<Passkey> {
     Object? label = keep,
     Object? note = keep,
     Object? tags = keep,
+    Object? spaceId = keep,
     int? addedAt,
     Object? updatedAt = keep,
     Object? trashedAt = keep,
@@ -180,6 +185,7 @@ class Passkey implements Trashable<Passkey> {
     label: pick(label, this.label),
     note: pick(note, this.note),
     tags: pick(tags, this.tags),
+    spaceId: pick(spaceId, this.spaceId),
     addedAt: addedAt ?? this.addedAt,
     updatedAt: pick(updatedAt, this.updatedAt),
     trashedAt: pick(trashedAt, this.trashedAt),
@@ -202,9 +208,8 @@ class Passkey implements Trashable<Passkey> {
   @override
   Passkey withTrashedAt(int? at) => copyWith(trashedAt: at ?? unset);
 
-  /// Passkeys stay in the vault's own scope, so this returns it unchanged.
   @override
-  Passkey inSpace(String? scope) => this;
+  Passkey inSpace(String? scope) => copyWith(spaceId: scope != null && scope.isNotEmpty ? scope : unset);
 
   @override
   bool operator ==(Object other) => other is Passkey && jsonEquals(toJson(), other.toJson());

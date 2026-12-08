@@ -431,7 +431,8 @@ class ChainBuilder {
 
   /// A `policies` record: the defaults with [changes] over the top-level members.
   SignedChainEntry policies(Person by, Map<String, Object?> changes) => add(by, ChainKind.policies, {
-    'policies': {...state.policies, ...changes},
+    // `noPasskeyUse` is written only while it is on
+    'policies': {...state.policies, ...changes}..removeWhere((key, value) => optionalPolicyFlags.contains(key) && value == false),
   });
 
   SignedChainEntry recoveryKey(Person by) => add(by, ChainKind.recoveryKey, {'key': b64urlEncode(_fill(Kx1.publicKeyLength, 99))});

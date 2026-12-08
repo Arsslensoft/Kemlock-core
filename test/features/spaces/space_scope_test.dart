@@ -8,6 +8,7 @@ import 'package:kemlock_core/features/sync/kemlock/km_kinds.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/login.dart';
+import 'package:kemlock_core/models/passkey.dart';
 import 'package:test/test.dart';
 
 import '../../crypto/account/server_vectors.dart';
@@ -112,6 +113,28 @@ void main() {
       expect(applied.logins.single.password, 'pw');
       expect(applied.logins.single.spaceId, isNull);
       expect(heldElsewhere(here, space, other), {'l1'});
+    });
+  });
+
+  group('a space’s passkeys', () {
+    test('go to the server under the space’s id with the rest of its entries', () {
+      final passkey = Passkey(
+        id: 'p1',
+        credentialId: 'AA',
+        rpId: 'example.com',
+        userHandle: 'aA',
+        userName: 'me',
+        privateKey: 'KEY',
+        spaceId: 'fam-01',
+        addedAt: 1,
+      );
+
+      final onServer = rescopedTo(Lists(passkeys: [passkey]), uuid(0x5a));
+
+      expect(onServer.passkeys.single.spaceId, uuid(0x5a));
+      expect(scopeLists(Lists(passkeys: [passkey]), 'fam-01').passkeys.single.id, 'p1');
+      expect(kmEntriesOf(onServer).single.kind, KmKind.passkey);
+      expect(kmEntriesOf(onServer).single.json['spaceId'], uuid(0x5a));
     });
   });
 }

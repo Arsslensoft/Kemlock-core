@@ -91,7 +91,7 @@ void main() {
         'names': b64urlEncode(Uint8List(packedNameLength * 2)),
         'rotate': [commit(const KeyRef.space(), makes: true, version: 2)],
       },
-      ChainKind.policies: {'policies': defaultPolicies()},
+      ChainKind.policies: {'policies': defaultPolicies()..remove('noPasskeyUse')},
       ChainKind.recoveryKey: {'key': b64urlEncode(Uint8List(Kx1.publicKeyLength))},
       ChainKind.recoveryKeyClear: <String, Object?>{},
       ChainKind.fence: {'home': uuid(0xf2), 'promotion': hash64()},
@@ -256,7 +256,7 @@ void main() {
 
     test('policies with a missing member, an unknown one, a wrong type or a value out of range', () {
       Map<String, Object?> policies(void Function(Map<String, Object?>) change) {
-        final set = defaultPolicies();
+        final set = defaultPolicies()..remove('noPasskeyUse');
         change(set);
         return {'policies': set};
       }
@@ -273,6 +273,13 @@ void main() {
       expect(() => validateBody(ChainKind.policies, policies((p) => timeout(p)['action'] = 'sleep')), malformed);
       expect(() => validateBody(ChainKind.policies, policies((p) => master(p)['requireEmoji'] = true)), malformed);
       validateBody(ChainKind.policies, policies((p) => timeout(p)['action'] = 'log-out'));
+      // `noPasskeyUse` is the one flag a record may leave out, and then reads as off
+      validateBody(ChainKind.policies, policies((p) => p.remove('noPasskeyUse')));
+      expect(readPolicies(policies((p) => p.remove('noPasskeyUse')))['noPasskeyUse'], isFalse);
+      expect(readPolicies(policies((p) => p['noPasskeyUse'] = true))['noPasskeyUse'], isTrue);
+      expect(() => validateBody(ChainKind.policies, policies((p) => p['noPasskeyUse'] = 'yes')), malformed);
+      // One canonical spelling: written only while on
+      expect(() => validateBody(ChainKind.policies, policies((p) => p['noPasskeyUse'] = false)), malformed);
       validateBody(ChainKind.policies, policies((p) => master(p)['minLength'] = 128));
     });
   });
