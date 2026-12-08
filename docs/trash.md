@@ -45,9 +45,12 @@ part of the item. No `kind`, route or file name is new.
   syncs purges only right after a successful merge, on the merged lists (a purge on unlock, before the sync, would delete an item
   another device restored, and its deletion would then beat the restore everywhere); a local-only vault purges on unlock. Nothing is
   purged while the clock is before the last change of any item (a clock set back, or wrong).
-- **Dating the deletion**: a delete forever, an empty and a purge record the item's tombstone at the item's own last change, which for
-  an item in the Trash is when it was trashed (`TrashChange.removedAt`), never at now. An item another device restored (or edited)
-  since has a later change, so it outlives the deletion.
+- **Dating the deletion**: a delete forever, an empty and a purge delete an item that is in the Trash, and the merge dates the
+  tombstone of an item deleted here whose copy in the synced file is in the Trash at that copy's last change, which is when it was
+  trashed (not now). An item another device restored (or edited) since has a later change, so it outlives the deletion; a deletion
+  dated now would delete the restore everywhere. A deletion of an item that is not in the Trash there is dated now, as before. The
+  date is never so old that the 180-day cleaning of deletions would drop it before the file's copy is gone. `TrashChange.removedAt`
+  carries the same time (each removed item's last change) for a caller that records deletions itself.
 
 A trash and a restore are ordinary edits of the item, so the merge rule is the one that already holds: the copy changed last wins
 (`updatedAt`). A restore beats the trash it undoes because it is stamped later. Two devices that purge the same item both delete it.

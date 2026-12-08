@@ -524,4 +524,37 @@ void main() {
       expect(versionsOf(back.logins.single), isNotEmpty);
     });
   });
+
+  group('a deletion from the Trash is dated when the item was trashed (TH-C1)', () {
+    final trashed = _l1.movedToTrash(_now - 31 * _day);
+
+    test('so an item another device restored since outlives it', () {
+      // This device purged l1 (it is known, and gone here); the server still holds the trashed copy
+      final purged = mergeScope(const Lists(), const ['l1'], SyncDoc(logins: [trashed]), now: _now);
+      expect(purged.doc.logins, isEmpty);
+      expect(purged.doc.deleted.single.at, _now - 31 * _day);
+
+      // The other device restored it (changed later than the trash) and wrote that; this device merges
+      final restored = trashed.restoredFromTrash(_now - 10 * _day);
+      final again = mergeScope(const Lists(), purged.known, SyncDoc(logins: [restored], deleted: purged.doc.deleted), now: _now);
+      expect(again.doc.logins.single.isTrashed, isFalse);
+      expect(again.doc.deleted, isEmpty);
+    });
+
+    test('a deletion of an item that is not in the Trash there is dated now, as before', () {
+      final merged = mergeScope(const Lists(), const ['l1'], SyncDoc(logins: [_l1.stamped(5)]), now: _now);
+
+      expect(merged.doc.logins, isEmpty);
+      expect(merged.doc.deleted.single.at, _now);
+    });
+
+    test('and never so long ago that the cleaning of old deletions would bring the server’s copy back', () {
+      final old = _l1.movedToTrash(1);
+
+      final merged = mergeScope(const Lists(), const ['l1'], SyncDoc(logins: [old]), now: _now + 365 * _day);
+
+      expect(merged.doc.logins, isEmpty);
+      expect(merged.doc.deleted, hasLength(1));
+    });
+  });
 }

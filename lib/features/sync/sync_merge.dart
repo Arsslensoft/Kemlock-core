@@ -32,11 +32,14 @@ import '../../models/passkey.dart';
 import '../../models/payment_card.dart';
 import '../../models/report_settings.dart';
 import '../../models/secure_note.dart';
+import '../../models/trash.dart';
 import '../../models/vault_entry.dart';
 import '../../models/vault_file.dart';
 import '../../models/vault_key.dart';
 import '../keys/key_bridge.dart' show grownPgpKey, keyIdentity;
 import '../spaces/space_head_store.dart' show SpaceAnchors;
+
+const _dayMs = 24 * 60 * 60 * 1000;
 
 /// How long a deletion is remembered for devices that haven't synced since: 180 days, in ms.
 const tombstoneTtlMs = 180 * 24 * 60 * 60 * 1000;
@@ -445,8 +448,16 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
   }
 
   final here = {...local.ids};
+  // An item deleted from the Trash here (delete forever, empty, purge) is dated when it was trashed, as the server's copy still
+  // holds it: an item another device restored (or edited) since has a later change and outlives the deletion, where a deletion
+  // dated now would delete the restore everywhere (docs/trash.md)
+  final trashedThere = _trashedChanges(remote);
   for (final id in known) {
-    if (!here.contains(id) && !settingsIds.contains(id)) tombs[id] = max(at, tombs[id] ?? 0);
+    if (here.contains(id) || settingsIds.contains(id)) continue;
+    final trashedAt = trashedThere[id];
+    // Never so old that the cleaning below drops it before it deletes the server's copy: that copy would come back
+    final dated = trashedAt == null ? at : min(at, max(trashedAt, at - tombstoneTtlMs + _dayMs));
+    tombs[id] = max(dated, tombs[id] ?? 0);
   }
 
   tombs.removeWhere((_, deletedAt) => deletedAt < at - tombstoneTtlMs);
@@ -497,6 +508,30 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
     extra: _withAnchors(remote?.extra ?? const {}, anchors),
   );
   return (doc: doc, known: doc.ids.toList());
+}
+
+/// When each item of [doc] that is in the Trash last changed, which is when it was trashed, by id.
+Map<String, int> _trashedChanges(Lists? doc) {
+  final out = <String, int>{};
+  if (doc == null) return out;
+  void note<T extends Trashable<T>>(List<T> items) {
+    for (final item in items) {
+      if (item.isTrashed) out[item.id] = item.changedAt;
+    }
+  }
+
+  note(doc.accounts);
+  note(doc.backupServices);
+  note(doc.keys);
+  note(doc.notes);
+  note(doc.passkeys);
+  note(doc.keyAccounts);
+  note(doc.contacts);
+  note(doc.logins);
+  note(doc.cards);
+  note(doc.identities);
+  note(doc.files);
+  return out;
 }
 
 /// The key of a sync file's `extra` that carries the anchors of the account's server spaces between its devices
