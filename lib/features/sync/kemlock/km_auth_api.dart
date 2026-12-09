@@ -31,8 +31,10 @@ class KmDeviceInfo {
   /// `kemlock-android` or `kemlock-ios`.
   final String kind;
 
-  /// With kind `kemlock-browser`: the browser, by its number (2 Chrome, 3 Firefox, 5
-  /// Edge). The server refuses it with any other kind, so only the browser extension sets it.
+  /// With kind `kemlock-browser`: the browser, by its number (2 Chrome, 3 Firefox, 4 Opera, 5
+  /// Edge, 20 Safari). The server refuses it with any other kind, so only the browser extension
+  /// sets it. Kemlock Server before the release that accepts 4 and 20 refuses them, so the
+  /// extension leaves it out for Opera and Safari: the device's name already says the browser.
   final int? deviceType;
 
   Map<String, Object?> toJson() => {'id': ?id, 'name': name, 'kind': kind, 'deviceType': ?deviceType};
