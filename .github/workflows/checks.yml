@@ -144,8 +144,8 @@ jobs:
       - name: Tests in Chrome with dart2wasm
         run: dart test -p chrome -c dart2wasm -t wasm
 
-  # Known vulnerabilities of high severity or more in what the change adds, and the licences that
-  # GPL-3.0-or-later cannot take in (the Licences job holds the whole tree to a list of its own).
+  # Known vulnerabilities of high severity or more in what the change adds. The licences are the
+  # Licences job's, which holds the whole tree to a list of its own.
   # Needs the dependency graph, which a private repository has with GitHub Advanced Security
   dependencies:
     name: Dependencies
@@ -157,12 +157,10 @@ jobs:
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
-          deny-licenses: >-
-            GPL-2.0-only, GPL-2.0, SSPL-1.0, BUSL-1.1, Elastic-2.0, CC-BY-NC-4.0, CC-BY-NC-SA-4.0,
-            CC-BY-ND-4.0, BSD-4-Clause, Apache-1.1
-          # Their licence on pub.dev is not an SPDX id (unorm_dart's and xml's read "mit"), so the
-          # review cannot tell it; the Licences job reads the package's own LICENSE file instead
-          allow-dependencies-licenses: pkg:pub/unorm_dart, pkg:pub/xml
+          # The pub licences come through in lower case ("mit", "bsd-3-clause"), which this action
+          # doesn't take as SPDX, so every pub update failed here. The Licences job reads each
+          # package's own LICENSE file; this one checks vulnerabilities, as in the app and the extension.
+          license-check: false
 
   # Each of the pull request's commits signed off by its author, the Developer Certificate of Origin
   # (CONTRIBUTING.md). A merge group's commits were its pull requests'
