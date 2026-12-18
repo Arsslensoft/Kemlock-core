@@ -49,7 +49,7 @@ body:
     attributes:
       label: Dart version
       description: The output of `dart --version`.
-      placeholder: 'Dart SDK version: 3.13.5 (stable)'
+      placeholder: 'Dart SDK version: 3.14.3 (stable)'
     validations:
       required: false
 
