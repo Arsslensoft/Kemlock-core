@@ -9,7 +9,7 @@ matching. Open an issue or a pull request on
 to the [Code of Conduct](CODE_OF_CONDUCT.md). A security problem is not an issue: see
 [SECURITY.md](SECURITY.md).
 
-Set up with `dart pub get`. Dart 3.13.5 is what the checks run with (the Flutter version the app
+Set up with `dart pub get`. Dart 3.14.3 is what the checks run with (the Flutter version the app
 uses ships it).
 
 ## Two rules before the rest

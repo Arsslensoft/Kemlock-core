@@ -6,7 +6,7 @@ repository: https://github.com/Arsslensoft/Kemlock-core
 issue_tracker: https://github.com/Arsslensoft/Kemlock-core/issues
 
 environment:
-  sdk: ^3.13.5
+  sdk: ^3.14.3
 
 dependencies:
   archive: ^4.5.2
