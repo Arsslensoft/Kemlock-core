@@ -48,7 +48,9 @@ Future<CxfPasskeyResult> readCxfPasskey(CxfPasskey source, {required String id, 
   } on FormatException {
     return skipped(SkipReason.unreadable);
   }
-  final rpId = source.rpId.trim().toLowerCase();
+  // Lower case and without a trailing dot, as a relying party id is matched and hashed
+  var rpId = source.rpId.trim().toLowerCase();
+  if (rpId.endsWith('.')) rpId = rpId.substring(0, rpId.length - 1);
   if (credentialId.isEmpty || userHandle.isEmpty || rpId.isEmpty) {
     return skipped(SkipReason.unreadable);
   }

@@ -375,7 +375,9 @@ Future<Map<String, Object?>> assertPasskey({
   String? topOrigin,
 }) async {
   final key = await P256KeyPair.fromPkcs8(unb64(passkey.privateKey));
-  final authData = assertionAuthData(passkey.rpId);
+  // The relying party that was matched ([matchingPasskeys] compares lower case and without a trailing dot), which is the one the site
+  // hashes: a passkey stored as `example.com.` signs for `example.com`
+  final authData = assertionAuthData(_comparableRp(passkey.rpId));
   final clientData = Uint8List.fromList(utf8.encode(passkeyClientData('webauthn.get', challenge, origin, topOrigin: topOrigin)));
   final hash = Uint8List.fromList(sha256.convert(clientData).bytes);
   final signature = es256Sign(key, assertionSignedBytes(authData, hash));
