@@ -20,7 +20,9 @@
 //                tombstone's revision, or after the tombstone left the manifest.
 //                It is refused and shown.
 //   sibling      the same revision with another hash is a federation sibling,
-//                handed to the merge.
+//                handed to the merge. Only where the caller allows it
+//                ([compareItems]'s `acceptSiblings`): a space's items don't, and
+//                there it is unlisted.
 
 library;
 
@@ -217,13 +219,29 @@ Manifest mergeSameCounter(Manifest a, Manifest b) {
 /// [deleted] should hold what the device saw before this answer, not the
 /// answer's own tombstones: record those with [DeletedItems.recordingAll]
 /// after.
-List<ItemFinding> compareItems({required Manifest manifest, required DeletedItems deleted, required Iterable<ServerItemState> answer}) {
+///
+/// [acceptSiblings] says whether a live item at the manifest's revision with
+/// another hash is a [ItemVerdict.sibling] for the merge (the vault's own
+/// items, written by one person's devices and servers). A caller whose items
+/// any member of a group may seal passes false: there it is [ItemVerdict.unlisted],
+/// held until a signer lists it, since no signature covers the swap.
+///
+/// [alsoListed] are other manifests whose signatures were verified, the other side of a fork of one counter
+/// ([mergeSameCounter]): a live item at the manifest's revision whose hash one of them lists for that same revision is
+/// [ItemVerdict.expected], as a signer vouched for it. Without a manifest that lists it, the item stays unlisted.
+List<ItemFinding> compareItems({
+  required Manifest manifest,
+  required DeletedItems deleted,
+  required Iterable<ServerItemState> answer,
+  bool acceptSiblings = true,
+  Iterable<Manifest> alsoListed = const [],
+}) {
   final findings = <ItemFinding>[];
   final answered = <String>{};
   for (final item in answer) {
     final key = _hex(item.itemId);
     if (!answered.add(key)) throw const MalformedException('the server answered twice for one item');
-    findings.add(_classify(item, manifest.entryFor(item.itemId), deleted.revisionOf(item.itemId)));
+    findings.add(_classify(item, manifest.entryFor(item.itemId), deleted.revisionOf(item.itemId), acceptSiblings, alsoListed));
   }
   for (final entry in manifest.entries) {
     if (!entry.deleted && !answered.contains(_hex(entry.itemId))) {
@@ -234,7 +252,7 @@ List<ItemFinding> compareItems({required Manifest manifest, required DeletedItem
   return findings;
 }
 
-ItemFinding _classify(ServerItemState item, ManifestEntry? entry, int? seenDeletedAt) {
+ItemFinding _classify(ServerItemState item, ManifestEntry? entry, int? seenDeletedAt, bool acceptSiblings, Iterable<Manifest> alsoListed) {
   ItemFinding finding(ItemVerdict verdict) => ItemFinding(item.itemId, verdict, revision: item.revision, manifestRevision: entry?.revision);
 
   if (!item.deleted && seenDeletedAt != null) {
@@ -250,7 +268,14 @@ ItemFinding _classify(ServerItemState item, ManifestEntry? entry, int? seenDelet
   if (item.revision > entry.revision) return finding(ItemVerdict.unlisted);
   final same = item.deleted == entry.deleted && _sameBytes(item.ciphertextHash, entry.ciphertextHash);
   if (same) return finding(ItemVerdict.expected);
-  return finding(!entry.deleted && !item.deleted ? ItemVerdict.sibling : ItemVerdict.unlisted);
+  if (!item.deleted && alsoListed.any((other) => _lists(other, item))) return finding(ItemVerdict.expected);
+  return finding(acceptSiblings && !entry.deleted && !item.deleted ? ItemVerdict.sibling : ItemVerdict.unlisted);
+}
+
+/// Whether [manifest] lists [item], live, at its revision and with its hash.
+bool _lists(Manifest manifest, ServerItemState item) {
+  final entry = manifest.entryFor(item.itemId);
+  return entry != null && !entry.deleted && entry.revision == item.revision && _sameBytes(entry.ciphertextHash, item.ciphertextHash);
 }
 
 String _hex(List<int> bytes) => [for (final b in bytes) b.toRadixString(16).padLeft(2, '0')].join();

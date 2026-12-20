@@ -161,6 +161,8 @@ Future<SpaceManifestCheck> checkSpaceManifest({
 
   var current = candidate ?? record?.manifest ?? Manifest(owner: owner, counter: 0, entries: const []);
   var newer = false;
+  // The manifests of a fork, both verified: a member's swap that neither lists is held, one that either lists is signed
+  var forked = const <Manifest>[];
   if (candidate != null) {
     switch (checkManifest(record, candidate)) {
       case ManifestVerdict.rolledBack:
@@ -172,12 +174,15 @@ Future<SpaceManifestCheck> checkSpaceManifest({
       case ManifestVerdict.fork:
         // Two members signed one counter: the higher revision of each item, and the next write signs above both
         current = mergeSameCounter(record!.manifest, candidate);
+        forked = [record.manifest, candidate];
     }
   }
   return SpaceManifestCheck(
     manifest: current,
     newer: newer,
-    findings: compareItems(manifest: current, deleted: deleted, answer: answer),
+    // A member's swap of an item's content at the same revision is signed by nobody: it is held, not merged. Only a hash
+    // one side of a fork lists is let in, so two homes that each signed their own copy don't hold each other's for ever
+    findings: compareItems(manifest: current, deleted: deleted, answer: answer, acceptSiblings: false, alsoListed: forked),
   );
 }
 
