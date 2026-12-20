@@ -169,12 +169,17 @@ bool looksLikeKdbx(Uint8List bytes) {
 /// Opens the KDBX file [file] with the composite key [composite] (`compositeKey` in `kdbx_keys.dart`). Throws [KdbxException].
 ///
 /// [maxArgon2MemoryKiB] is the most memory an Argon2 KDF may ask for ([kdbxMaxArgon2MemoryKiB] by default); a database that asks for
-/// more is refused as too heavy before anything is allocated.
+/// more is refused as too heavy before anything is allocated. [maxAesRounds] is the most rounds an AES-KDF may make
+/// ([kdbxMaxAesRounds]) and [maxContentLength] the most data the database may hold once decrypted and decompressed
+/// ([maxKdbxContentLength]): a host that runs the work on a thread it can't spare (a browser tab) passes less, and a database that asks
+/// for more is refused as too heavy or too large before the work is done.
 Future<KdbxContent> openKdbx(
   Uint8List file,
   Uint8List composite, {
   KdbxKdfRunner runKdf = runKdfInBackground,
   int maxArgon2MemoryKiB = kdbxMaxArgon2MemoryKiB,
+  int maxAesRounds = kdbxMaxAesRounds,
+  int maxContentLength = maxKdbxContentLength,
 }) async {
   if (file.length > maxKdbxFileLength) throw const KdbxException(KdbxProblem.tooLarge);
   if (file.length < 12) throw const KdbxException(KdbxProblem.unsupported);
@@ -195,12 +200,12 @@ Future<KdbxContent> openKdbx(
 
   if (major == 3) {
     final rounds = ByteData.sublistView(header.required(6, 8)).getUint64(0, Endian.little);
-    final kdf = _aesKdf(header.required(5, 32), rounds);
+    final kdf = _aesKdf(header.required(5, 32), rounds, maxAesRounds);
     final transformed = await runKdf(composite, kdf);
     final masterKey = Uint8List.fromList(hash.sha256.convert(concatBytes([seed, transformed])).bytes);
-    return _open3(file, header, cipher, masterKey, iv, compression == 1);
+    return _open3(file, header, cipher, masterKey, iv, compression == 1, maxContentLength);
   }
-  return _open4(file, header, cipher, composite, seed, iv, compression == 1, runKdf, maxArgon2MemoryKiB);
+  return _open4(file, header, cipher, composite, seed, iv, compression == 1, runKdf, maxArgon2MemoryKiB, maxAesRounds, maxContentLength);
 }
 
 enum _Cipher { aes, chaCha20 }
@@ -253,15 +258,23 @@ _Header _readHeader(Uint8List file, int major) {
   return _Header(fields, at);
 }
 
-KdbxKdf _aesKdf(Uint8List seed, int rounds) {
-  if (rounds < 0 || rounds > kdbxMaxAesRounds) throw const KdbxException(KdbxProblem.tooHeavy, 'rounds');
+KdbxKdf _aesKdf(Uint8List seed, int rounds, int maxRounds) {
+  if (rounds < 0 || rounds > maxRounds) throw const KdbxException(KdbxProblem.tooHeavy, 'rounds');
   if (rounds < 1 || seed.length != 32) throw const KdbxException(KdbxProblem.corrupt);
   return AesKdf(seed, rounds);
 }
 
 // ─── KDBX 3 ───────────────────────────────────────────────────────────────────
 
-Future<KdbxContent> _open3(Uint8List file, _Header header, _Cipher cipher, Uint8List masterKey, Uint8List iv, bool gzip) async {
+Future<KdbxContent> _open3(
+  Uint8List file,
+  _Header header,
+  _Cipher cipher,
+  Uint8List masterKey,
+  Uint8List iv,
+  bool gzip,
+  int maxContentLength,
+) async {
   final startBytes = header.required(9, 32);
   final streamId = ByteData.sublistView(header.required(10, 4)).getUint32(0, Endian.little);
   final streamKey = header.required(8, 32);
@@ -275,8 +288,8 @@ Future<KdbxContent> _open3(Uint8List file, _Header header, _Cipher cipher, Uint8
   if (plain.length < 32 || !constantTimeEquals(plain.sublist(0, 32), startBytes)) {
     throw const KdbxException(KdbxProblem.wrongCredentials);
   }
-  final blocks = _hashedBlocks(plain, 32);
-  final xml = gzip ? gunzip(blocks) : blocks;
+  final blocks = _hashedBlocks(plain, 32, maxContentLength);
+  final xml = gzip ? gunzip(blocks, limit: maxContentLength) : blocks;
   return KdbxContent(
     major: 3,
     xml: xml,
@@ -287,7 +300,7 @@ Future<KdbxContent> _open3(Uint8List file, _Header header, _Cipher cipher, Uint8
   );
 }
 
-Uint8List _hashedBlocks(Uint8List data, int start) {
+Uint8List _hashedBlocks(Uint8List data, int start, int maxContentLength) {
   final view = ByteData.sublistView(data);
   final out = BytesBuilder(copy: false);
   var at = start;
@@ -308,7 +321,7 @@ Uint8List _hashedBlocks(Uint8List data, int start) {
     final block = Uint8List.sublistView(data, at, at + size);
     if (!constantTimeEquals(hash.sha256.convert(block).bytes, stored)) throw const KdbxException(KdbxProblem.corrupt);
     total += size;
-    if (total > maxKdbxContentLength) throw const KdbxException(KdbxProblem.tooLarge);
+    if (total > maxContentLength) throw const KdbxException(KdbxProblem.tooLarge);
     out.add(block);
     at += size;
     index++;
@@ -327,6 +340,8 @@ Future<KdbxContent> _open4(
   bool gzip,
   KdbxKdfRunner runKdf,
   int maxArgon2MemoryKiB,
+  int maxAesRounds,
+  int maxContentLength,
 ) async {
   final headerBytes = Uint8List.sublistView(file, 0, header.end);
   if (file.length < header.end + 64) throw const KdbxException(KdbxProblem.corrupt);
@@ -336,7 +351,7 @@ Future<KdbxContent> _open4(
 
   final parameters = header.field(11);
   if (parameters == null) throw const KdbxException(KdbxProblem.corrupt);
-  final kdf = _kdfOf(_variantDictionary(parameters), maxArgon2MemoryKiB);
+  final kdf = _kdfOf(_variantDictionary(parameters), maxArgon2MemoryKiB, maxAesRounds);
   final transformed = await runKdf(composite, kdf);
   final masterKey = Uint8List.fromList(hash.sha256.convert(concatBytes([seed, transformed])).bytes);
   final hmacKey = Uint8List.fromList(
@@ -356,14 +371,14 @@ Future<KdbxContent> _open4(
     throw const KdbxException(KdbxProblem.wrongCredentials);
   }
 
-  final cipherText = _hmacBlocks(file, header.end + 64, hmacKey);
+  final cipherText = _hmacBlocks(file, header.end + 64, hmacKey, maxContentLength);
   final Uint8List plain;
   try {
     plain = _decrypt(cipher, masterKey, iv, cipherText);
   } on _BadPadding {
     throw const KdbxException(KdbxProblem.corrupt);
   }
-  final content = gzip ? gunzip(plain) : plain;
+  final content = gzip ? gunzip(plain, limit: maxContentLength) : plain;
 
   // The inner header: the stream cipher of the protected values, and the attachments
   final view = ByteData.sublistView(content);
@@ -405,7 +420,7 @@ Future<KdbxContent> _open4(
 
 Uint8List _blockKey(Uint8List hmacKey, List<int> index) => Uint8List.fromList(hash.sha512.convert(concatBytes([index, hmacKey])).bytes);
 
-Uint8List _hmacBlocks(Uint8List file, int start, Uint8List hmacKey) {
+Uint8List _hmacBlocks(Uint8List file, int start, Uint8List hmacKey, int maxContentLength) {
   final view = ByteData.sublistView(file);
   final out = BytesBuilder(copy: false);
   var at = start;
@@ -425,7 +440,7 @@ Uint8List _hmacBlocks(Uint8List file, int start, Uint8List hmacKey) {
     at += size;
     if (size == 0) return out.takeBytes();
     total += size;
-    if (total > maxKdbxContentLength) throw const KdbxException(KdbxProblem.tooLarge);
+    if (total > maxContentLength) throw const KdbxException(KdbxProblem.tooLarge);
     out.add(block);
     index++;
   }
@@ -436,7 +451,7 @@ int _innerStream(int id) => switch (id) {
   _ => throw KdbxException(KdbxProblem.innerStream, '$id'),
 };
 
-KdbxKdf _kdfOf(Map<String, Object> parameters, int maxMemoryKiB) {
+KdbxKdf _kdfOf(Map<String, Object> parameters, int maxMemoryKiB, int maxAesRounds) {
   final id = parameters[r'$UUID'];
   if (id is! Uint8List || id.length != 16) throw const KdbxException(KdbxProblem.corrupt);
   switch (_hex(id)) {
@@ -444,7 +459,7 @@ KdbxKdf _kdfOf(Map<String, Object> parameters, int maxMemoryKiB) {
       final rounds = parameters['R'];
       final seed = parameters['S'];
       if (rounds is! int || seed is! Uint8List) throw const KdbxException(KdbxProblem.corrupt);
-      return _aesKdf(seed, rounds);
+      return _aesKdf(seed, rounds, maxAesRounds);
     case final other when other == _kdfArgon2d || other == _kdfArgon2id:
       final salt = parameters['S'];
       final lanes = parameters['P'];
