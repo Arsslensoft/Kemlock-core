@@ -180,6 +180,9 @@ String _withoutLookAlikes(String chars, bool avoid) =>
   final top = rules.maxLength ?? maxPasswordLength;
   final length = choices.length.clamp(min, max(min, top)).toInt();
   if (required.isEmpty || required.any((set) => set.isEmpty) || (rules.maxLength != null && rules.maxLength! < min) || length > top) {
+    // A page whose minlength is past its own maxlength says no length it takes: our own choices, as the shared generator cases
+    // (test/fixtures/generator/cases.json) and the Kotlin and Swift generators have it
+    if (rules.minLength case final least? when rules.maxLength != null && least > rules.maxLength!) return plain;
     return _withinMaxLength(plain, chosen, rules.maxLength);
   }
   final alphabet = unionOf(required);

@@ -82,19 +82,31 @@ void main() {
     expect(rules.required.first, 'abcd');
   });
 
+  test('a page whose minlength is past its own maxlength gets our own choices, as the shared generator cases have it', () {
+    // test/fixtures/generator/cases.json, "rules that contradict each other": the Kotlin and Swift generators make the same password
+    final rules = PasswordRules.parse('minlength: 30; maxlength: 12');
+
+    final plan = passwordPlan(choices, rules);
+
+    expect(plan.length, choices.length);
+    expect(plan.weak, isFalse);
+    expect(generatePassword(SecureByteSource(), choices, rules), hasLength(choices.length));
+  });
+
   test('a maxlength is kept when the rules can not be met and the plain plan is given instead', () {
-    // A minimum above the maximum can't be met; the page's maximum is the one a form refuses a password over
-    final rules = PasswordRules.parse('minlength: 20; maxlength: 12');
+    // A page that takes only a space: none of our sets is left, so its rules can't be met, and its maximum is still the one a form
+    // refuses a password over
+    final rules = PasswordRules.parse('allowed: [ ]; maxlength: 12');
 
     final plan = passwordPlan(choices, rules);
 
     expect(plan.length, 12);
-    expect(plan.weak, isFalse, reason: '12 characters of the whole alphabet are over 64 bits');
+    expect(plan.alphabet.length, greaterThan(40), reason: 'the plain plan, not the page\'s one character');
     expect(generatePassword(SecureByteSource(), choices, rules), hasLength(12));
   });
 
   test('a maxlength under the number of our sets still gives a password of that length, weak', () {
-    final rules = PasswordRules.parse('minlength: 20; maxlength: 3');
+    final rules = PasswordRules.parse('maxlength: 3');
 
     final plan = passwordPlan(choices, rules);
 
@@ -122,8 +134,17 @@ void main() {
     expect(generatePassword(SecureByteSource(), choices, rules), hasLength(2));
   });
 
-  test('a narrow set with a minimum above the maximum keeps the maximum', () {
+  test('a narrow set with a minimum above the maximum gets our own choices, as any page whose length rules contradict each other', () {
     final rules = PasswordRules.parse('required: [x]; allowed: [x]; minlength: 20; maxlength: 12');
+
+    final plan = passwordPlan(choices, rules);
+    expect(plan.length, choices.length);
+    expect(plan.alphabet.length, greaterThan(40));
+    expect(generatePassword(SecureByteSource(), choices, rules), hasLength(choices.length));
+  });
+
+  test('a narrow set under a maximum it can meet keeps the maximum', () {
+    final rules = PasswordRules.parse('required: [x]; allowed: [x]; maxlength: 12');
 
     expect(passwordPlan(choices, rules).length, 12);
     expect(generatePassword(SecureByteSource(), choices, rules), hasLength(12));
