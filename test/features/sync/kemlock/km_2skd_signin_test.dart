@@ -138,7 +138,143 @@ void main() {
       expect(server.epochRekeys, hasLength(1));
       expect(server.opaqueEpoch, 2);
       expect(server.rekeyOpaqueEpoch, isNull);
+      // The password was proved again for the write (the login state the server spent), and no second step is on: no `proof`
+      final body = server.epochRekeys.single;
+      expect(body['loginState'], isA<String>());
+      expect(body['finalization'], isA<String>());
+      expect(body.containsKey('proof'), isFalse);
+      // The write ended the sessions of the account: the sign-in goes on with the tokens the answer gave
+      expect(step.session.tokens.access, isNot('access-1'));
       sk.wipeKey();
+    });
+
+    test('re-keys an sk2 account with the v3 wrap, which its next sign-in opens', () async {
+      final server = FakeKemlockAccountServer(userId: _account.userId);
+      final sk = KmSecretKeyV2.generate();
+      await server.registerOpaqueV3(_password, sk, _account);
+      server.rekeyOpaqueEpoch = 2;
+      KmSignIn signIn() => KmSignIn(
+        api: KmApi(server.client, proofs: KmDpop(SoftwareDeviceKey.generate())),
+        server: FakeKemlockServer.url,
+        device: _device,
+        opaque: FakeKmOpaque(),
+        deviceKey: const {'protection': 'software'},
+        secretKeyV2: sk,
+        argon2: cheapArgon2,
+      );
+
+      final first = await signIn().password(_email, _password) as KmSignedIn;
+      expect(first.account!.rootKey, _account.root);
+      expect(server.epochRekeys, hasLength(1));
+
+      // The record and the wrapped root key the server holds now are the re-keyed ones: a v2 wrap would not open under v3
+      final second = await signIn().password(_email, _password) as KmSignedIn;
+      expect(second.account!.rootKey, _account.root);
+      expect(server.epochRekeys, hasLength(1), reason: 'nothing is due the second time');
+      sk.wipeKey();
+    });
+
+    Future<({FakeKemlockAccountServer server, KmSignIn signIn, KmSecretKey sk})> rekeyRig() async {
+      final server = FakeKemlockAccountServer(userId: _account.userId);
+      final sk = KmSecretKey.generate();
+      await server.registerOpaqueV2(_password, sk, _account);
+      server.rekeyOpaqueEpoch = 2;
+      final signIn = KmSignIn(
+        api: KmApi(server.client, proofs: KmDpop(SoftwareDeviceKey.generate())),
+        server: FakeKemlockServer.url,
+        device: _device,
+        opaque: FakeKmOpaque(),
+        deviceKey: const {'protection': 'software'},
+        secretKey: sk,
+        argon2: cheapArgon2,
+      );
+      return (server: server, signIn: signIn, sk: sk);
+    }
+
+    test('skips the re-key when a second step was owed, since its proof can not be made without the person', () async {
+      final rig = await rekeyRig();
+      rig.server.secondStep = ['totp'];
+
+      expect(await rig.signIn.password(_email, _password), isA<KmSecondStep>());
+      final step = await rig.signIn.secondStep('totp', '123456') as KmSignedIn;
+
+      expect(step.account!.rootKey, _account.root);
+      expect(rig.server.epochStarts, 0);
+      expect(rig.server.epochRekeys, isEmpty);
+      expect(rig.server.opaqueEpoch, 1);
+      rig.sk.wipeKey();
+    });
+
+    test('goes on when the record is under the active epoch already (409 opaque-epoch-current)', () async {
+      final rig = await rekeyRig();
+      rig.server.epochCurrent = true;
+
+      final step = await rig.signIn.password(_email, _password) as KmSignedIn;
+
+      expect(step.account!.rootKey, _account.root);
+      expect(rig.server.epochStarts, 1);
+      expect(rig.server.epochRekeys, isEmpty);
+      expect(step.session.tokens.access, 'access-1');
+      rig.sk.wipeKey();
+    });
+
+    test('a refused finish never blocks the sign-in, which keeps the session it had', () async {
+      final rig = await rekeyRig();
+      // The server wants the proof of a second step that the sign-in did not owe (a trusted device): it answers 400
+      rig.server.epochFinishSecondStep = true;
+
+      final step = await rig.signIn.password(_email, _password) as KmSignedIn;
+
+      expect(step.account!.rootKey, _account.root);
+      expect(rig.server.epochFinishRefusals, 1);
+      expect(rig.server.epochRekeys, isEmpty);
+      expect(step.session.tokens.access, 'access-1');
+      rig.sk.wipeKey();
+    });
+
+    Matcher signInAgain() => throwsA(isA<KmSignInError>().having((e) => e.issue, 'issue', KmSignInIssue.signInAgain));
+
+    test('a re-key that ended the session and gave no new one asks to sign in again', () async {
+      final rig = await rekeyRig();
+      rig.server.epochFinishNoTokens = true;
+
+      await expectLater(rig.signIn.password(_email, _password), signInAgain());
+      expect(rig.server.epochRekeys, hasLength(1));
+      rig.sk.wipeKey();
+    });
+
+    test('a finish whose answer was lost asks to sign in again: the write may have ended this session', () async {
+      final rig = await rekeyRig();
+      rig.server.epochFinishLost = true;
+
+      await expectLater(rig.signIn.password(_email, _password), signInAgain());
+      expect(rig.server.epochRekeys, hasLength(1));
+      rig.sk.wipeKey();
+    });
+
+    test('a finish that failed before it wrote anything keeps the session, skips the re-key and never blocks the sign-in', () async {
+      for (final fail in <void Function(FakeKemlockAccountServer)>[
+        (server) => server.epochFinishDown = true,
+        (server) => server.epochFinishUnavailable = true,
+      ]) {
+        final rig = await rekeyRig();
+        fail(rig.server);
+
+        final step = await rig.signIn.password(_email, _password) as KmSignedIn;
+
+        expect(step.account!.rootKey, _account.root);
+        expect(step.session.tokens.access, 'access-1', reason: 'the token the probe found good');
+        expect(rig.server.epochRekeys, isEmpty);
+        rig.sk.wipeKey();
+      }
+    });
+
+    test('a finish whose new tokens can not be read asks to sign in again', () async {
+      final rig = await rekeyRig();
+      rig.server.epochFinishUnreadable = true;
+
+      await expectLater(rig.signIn.password(_email, _password), signInAgain());
+      rig.sk.wipeKey();
     });
   });
 

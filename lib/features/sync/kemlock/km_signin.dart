@@ -88,6 +88,11 @@ enum KmSignInIssue {
   /// The account uses 2SKD (`secretKeyVersion >= 1`), and this device does not yet hold the `KL1-...` Secret Key:
   /// prompt the user to enter or scan their Secret Key from their Emergency Sheet.
   secretKeyRequired,
+
+  /// The sign-in re-keyed the account's OPAQUE record, which ends every session of the account, this device's too, and this device has
+  /// no new one (the answer carried none, or was lost or unreadable after the request went out): sign in again. The record is
+  /// re-keyed or the write is unknown, and a second sign-in does the re-key only if it is still due.
+  signInAgain,
 }
 
 /// What a sheet or a test makes of [error]: a server's `sso-required` answer as the [KmSignInIssue.ssoRequired] it
@@ -394,6 +399,7 @@ class KmSignIn {
   Set<String>? _features;
   String? _domain;
   var _opaqueVerified = false;
+  var _secondStepOwed = false;
   var _newAccount = false;
   var _mfaViaSso = false;
 
@@ -657,6 +663,8 @@ class KmSignIn {
     _mfaViaSso = answer.mfaViaSso;
     _rekeyOpaqueEpoch = answer.rekeyOpaqueEpoch;
     final grant = answer.grant;
+    // A second step owed means one is on: the lazy re-key would need a proof of it
+    _secondStepOwed = grant == null;
     if (grant != null) return _afterGrant(grant);
     // Whatever the server listed (nothing at all, with mail off and no other method), the recovery code answers
     _challenge = answer.challenge;
@@ -668,7 +676,8 @@ class KmSignIn {
     try {
       final KmSignInStep step;
       if (_route == _Route.opaque) {
-        step = KmSignedIn(session: session, account: await _openWithPassword(session), newAccount: _newAccount, mfaViaSso: _mfaViaSso);
+        final opened = await _openWithPassword(session);
+        step = KmSignedIn(session: opened.session, account: opened.account, newAccount: _newAccount, mfaViaSso: _mfaViaSso);
       } else {
         step = KmSignedIn(session: session, newAccount: _newAccount, mfaViaSso: _mfaViaSso);
       }
@@ -680,8 +689,9 @@ class KmSignIn {
     }
   }
 
-  /// The root key under the master key and the export key, then the account.
-  Future<KmAccount> _openWithPassword(KmSession session) async {
+  /// The root key under the master key and the export key, then the account, with the session to go on with: the one given, or the
+  /// new one the lazy OPAQUE re-key made (it ends every session of the account, this one's too).
+  Future<({KmAccount account, KmSession session})> _openWithPassword(KmSession session) async {
     final material = await _material(session);
     final wrapped = material.wrappedRootKey;
     if (wrapped == null) throw const KmSignInError(KmSignInIssue.unreadable, detail: 'no wrapped root key');
@@ -720,26 +730,55 @@ class KmSignIn {
       throw KmSignInError(KmSignInIssue.unreadable, detail: e.message);
     }
     try {
+      var current = session;
       if (_rekeyOpaqueEpoch != null && _authProtocolVersion == 1 && _has('opaque-epochs')) {
-        await _rekeyEpochIfNeeded(session, root, material.keyVersion);
+        current = await _rekeyEpochIfNeeded(session, root, material.keyVersion) ?? session;
       }
-      return await _open(session.userId, root, material, opaqueEnrolled: true);
+      return (account: await _open(session.userId, root, material, opaqueEnrolled: true), session: current);
     } finally {
       wipe(root);
     }
   }
 
-  Future<void> _rekeyEpochIfNeeded(KmSession session, Uint8List root, int keyVersion) async {
+  /// Re-keys the account's OPAQUE record under the server's active epoch, with the password this sign-in holds. The server wants the
+  /// password proved again for it (a second OPAQUE login, made right before the write, with the same DPoP key), and a proof of the
+  /// second step when one is on, which only the person can give: with a second step owed in this sign-in the re-key is skipped. The
+  /// write ends every session of the account, this one's too, so the session to go on with is returned (null: nothing was re-keyed,
+  /// keep the one in hand). Best effort: whatever fails, the sign-in goes on and the vault opens. Only when the write was made and the
+  /// server gave no new tokens, or the finish was sent and its answer is lost or unreadable (a network or parse failure, or a 5xx, which
+  /// the server may have written before) and the session in hand is dead, is the sign-in ended with [KmSignInIssue.signInAgain]. A
+  /// refusal of the finish (a 4xx) wrote nothing, and the session in hand stays good. After an answer that does not say, the old token
+  /// is tried once ([_sessionEnded]): a 401 says the write was made, any other answer that nothing was, and the re-key is skipped (a
+  /// server that fails the finish every time then never keeps the person from opening the vault).
+  Future<KmSession?> _rekeyEpochIfNeeded(KmSession session, Uint8List root, int keyVersion) async {
+    // No proof of a second step can be made without asking the person
+    if (_secondStepOwed) return null;
     final secret = _secretKeyVersion >= 1 ? _authSecret : _masterKey;
-    if (secret == null) return;
+    if (secret == null) return null;
     final reg = opaque.registerStart(secret);
+    var ended = false;
+    var sent = false;
+    var ambiguous = false;
+    KmSession? renewed;
     try {
       final started = await auth.opaqueEpochStart(server, session.tokens.access, reg.request);
+      // Nothing to re-key: the record is under the active epoch already
+      if (started == null) return null;
       final finished = opaque.registerFinish(reg.state, started.response);
       final exportKey = finished.exportKey;
       final Uint8List rewrapped;
       try {
-        if (_secretKeyVersion >= 1) {
+        // The same wrap as the sign-in opens the root key with, by the Secret Key version (an sk2 account is `v3`)
+        if (_secretKeyVersion == 2) {
+          rewrapped = await wrapRootWithPasswordV3(
+            passwordKey: _masterKey!,
+            secretKey: _activeSecretKeyBytes!,
+            exportKey: exportKey,
+            accountId: uuidBytes(session.userId),
+            keyVersion: keyVersion,
+            rootKey: root,
+          );
+        } else if (_secretKeyVersion == 1) {
           rewrapped = await wrapRootWithPasswordV2(
             passwordKey: _masterKey!,
             secretKey: _activeSecretKeyBytes!,
@@ -760,17 +799,62 @@ class KmSignIn {
       } finally {
         wipe(exportKey);
       }
-      await auth.opaqueEpochFinish(
+      // The login state is made last: it is single use and short-lived
+      final again = await _proveAgain(secret);
+      sent = true;
+      final done = await auth.opaqueEpochFinish(
         server,
         session.tokens.access,
+        loginState: again.loginState,
+        finalization: again.finalization,
         upload: finished.upload,
         wrappedRootKey: rewrapped,
         ticket: started.ticket,
       );
-    } on Object {
-      // Lazy OPRF epoch migration is best-effort during sign-in; failure never blocks vault unlock.
+      final tokens = done.tokens;
+      if (tokens == null) {
+        ended = true;
+      } else {
+        renewed = session.withTokens(tokens.tokens);
+      }
+    } on Object catch (e) {
+      // Lazy OPRF epoch migration is best-effort during sign-in; failure never blocks vault unlock. Once the finish went out, though, an
+      // answer that is lost, unreadable or a server error does not say the write was not made, and a write ends this session: only the
+      // server's own refusal (a 4xx) leaves the session in hand good.
+      ambiguous = sent && !(e is KmError && e.status >= 400 && e.status < 500);
     } finally {
       _disposeOpaqueState(reg.state);
+    }
+    if (ambiguous) ended = await _sessionEnded(session);
+    if (ended) {
+      throw const KmSignInError(KmSignInIssue.signInAgain, detail: 'the re-key ended the session and gave no new one: sign in again');
+    }
+    return renewed;
+  }
+
+  /// Whether the server ended [session]: one authenticated call with its access token, which a write of the re-key answers with a 401
+  /// (it ends every session of the account). Any other answer, or none, is not known to be an end: the session stays in use.
+  Future<bool> _sessionEnded(KmSession session) async {
+    try {
+      await auth.accountKeys(server, session.tokens.access);
+      return false;
+    } on KmError catch (e) {
+      return e.status == 401;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// A fresh OPAQUE login with [secret], the last two messages of it, as the proof of the password again.
+  Future<({String loginState, Uint8List finalization})> _proveAgain(Uint8List secret) async {
+    final started = opaque.start(secret);
+    try {
+      final first = await auth.opaqueStart(server, _email!, started.request);
+      final finished = opaque.finish(started.state, first.response);
+      wipe(finished.exportKey);
+      return (loginState: first.loginState, finalization: finished.finalization);
+    } finally {
+      _disposeOpaqueState(started.state);
     }
   }
 
@@ -983,6 +1067,7 @@ class KmSignIn {
     _secretKeyVersion = 0;
     _authProtocolVersion = 1;
     _rekeyOpaqueEpoch = null;
+    _secondStepOwed = false;
     _exportKey = null;
     _challenge = null;
   }
