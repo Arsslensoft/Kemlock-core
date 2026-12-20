@@ -50,6 +50,7 @@ import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/kem1.dart';
 import '../../../crypto/account/manifest.dart';
 import '../../../crypto/account/manifest_compare.dart';
+import '../../../models/json.dart' show asInt;
 import '../../spaces/space_head_store.dart' show SpaceAnchors;
 import '../removal_guard.dart';
 import '../sync.dart';
@@ -228,7 +229,7 @@ class KmScopeSync {
     }
     final stored = await loadCache();
     final work = stored.copy();
-    await _pull(work, min(now, lastSyncAt ?? now));
+    await _pull(work, min(now, lastSyncAt ?? now), now);
     await _checkManifest(work, stored, now);
 
     final itemId = kmItemId(kmEntryId(entry), crypto.owner);
@@ -295,9 +296,9 @@ class KmScopeSync {
     final work = stored.copy();
     // A deletion first seen now happened after the last sync that didn't see it
     final seenAt = min(now, state.lastSyncAt ?? now);
-    final siblings = await _pull(work, seenAt);
+    final siblings = await _pull(work, seenAt, now);
     await _checkManifest(work, stored, now);
-    final joined = await _mergeSiblings(work, siblings, now, seenAt);
+    final joined = await _mergeSiblings(work, stored, siblings, now, seenAt);
 
     final owner = crypto.owner;
     final localEntries = kmEntriesOf(local);
@@ -463,7 +464,7 @@ class KmScopeSync {
   // ─── Step 2: the delta ─────────────────────────────────────────────────
 
   /// Reads every page since the cursor into [work]; returns the sets of siblings the last page listed.
-  Future<List<KmSiblingSet>> _pull(KmCache work, int seenAt) async {
+  Future<List<KmSiblingSet>> _pull(KmCache work, int seenAt, int now) async {
     var since = work.cursor;
     var full = false;
     var siblings = const <KmSiblingSet>[];
@@ -493,7 +494,7 @@ class KmScopeSync {
         return siblings;
       }
       for (final item in page.items) {
-        await _apply(work, item, seenAt, reopen);
+        await _apply(work, item, seenAt, now, reopen);
       }
       work.cursor = page.cursor;
       siblings = page.siblings;
@@ -504,7 +505,7 @@ class KmScopeSync {
     }
   }
 
-  Future<void> _apply(KmCache work, KmWireItem wire, int seenAt, Set<String> reopen) async {
+  Future<void> _apply(KmCache work, KmWireItem wire, int seenAt, int now, Set<String> reopen) async {
     final existing = work.items[wire.id];
     final sum = wire.deleted ? '' : b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
     if (existing != null) {
@@ -522,8 +523,15 @@ class KmScopeSync {
         keyVersion: wire.keyVersion,
         hash: '',
         entryId: existing?.entryId,
-        // The server's own date when it gives one; else the last sync before this phone saw the deletion
-        deletedAt: wire.deletedAt ?? existing?.deletedAt ?? seenAt,
+        // The server's own date when it gives one; else the last sync before this phone saw the deletion. Not before the
+        // copy this phone held was last edited, nor so old that the cleaning drops it, nor in the future: nothing signs it
+        deletedAt: clampedDeletedAt(
+          wire: wire.deletedAt,
+          existing: existing?.deletedAt,
+          seenAt: seenAt,
+          lastEdit: asInt(existing?.entry?['updatedAt']) ?? asInt(existing?.entry?['addedAt']),
+          now: now,
+        ),
       );
       return;
     }
@@ -590,8 +598,15 @@ class KmScopeSync {
   /// is written as the next revision whatever the merge changed, as the server wants before it drops the siblings.
   ///
   /// A set is left for a version of this app that can read it when its head isn't a live, listed entry here, or a
-  /// version is another kind, another entry, or doesn't open.
-  Future<({Set<String> ids, List<Tombstone> tombstones})> _mergeSiblings(KmCache work, List<KmSiblingSet> sets, int now, int seenAt) async {
+  /// version is another kind, another entry, or doesn't open. A version that is a copy of an older revision this phone held is only
+  /// left out of the merge: it is what the head replaced, so one such version never keeps a set from being resolved.
+  Future<({Set<String> ids, List<Tombstone> tombstones})> _mergeSiblings(
+    KmCache work,
+    KmCache stored,
+    List<KmSiblingSet> sets,
+    int now,
+    int seenAt,
+  ) async {
     final ids = <String>{};
     final tombstones = <Tombstone>[];
     for (final set in sets) {
@@ -612,7 +627,16 @@ class KmScopeSync {
           readable = false;
           break;
         }
-        final opened = await _open(version, b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes), null);
+        final sum = b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes);
+        // A sibling may be of another revision than the head's: a resolution can name one of a higher revision, and a server
+        // that took a write at the head's revision before the head moved on holds a lower one. A lower one that is a copy this
+        // phone held is one the server kept, which a merge would bring back: that version alone is left out of the merge (the head
+        // replaced it, and the resolve below drops it), and the rest of the set is merged as usual
+        if (version.revision < head.revision) {
+          final held = stored.items[set.itemId];
+          if (held != null && held.revision == version.revision && held.hash == sum) continue;
+        }
+        final opened = await _open(version, sum, null);
         if (!opened.applied || opened.entryId != head.entryId) {
           readable = false;
           break;

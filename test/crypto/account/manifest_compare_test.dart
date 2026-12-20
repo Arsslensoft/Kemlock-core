@@ -111,6 +111,43 @@ void main() {
       expect(ItemVerdict.sibling.isApplied, isTrue);
     });
 
+    test('a space does not accept siblings: the same revision with another hash is unlisted', () {
+      final manifest = manifestOf([live(1, 3, 10), tombstone(2, 4)]);
+      final findings = compareItems(
+        manifest: manifest,
+        deleted: DeletedItems(),
+        answer: [served(1, 3, 77), served(2, 4, 5)],
+        acceptSiblings: false,
+      );
+      expect({for (final f in findings) f.itemId.last: f.verdict}, {1: ItemVerdict.unlisted, 2: ItemVerdict.unlisted});
+      final same = compareItems(manifest: manifest, deleted: DeletedItems(), answer: [served(1, 3, 10)], acceptSiblings: false);
+      expect(same.single.verdict, ItemVerdict.expected);
+    });
+
+    test('a space lets in a same-revision hash that a verified manifest of a fork lists, and holds one none lists', () {
+      final manifest = manifestOf([live(1, 3, 10), live(2, 3, 21), live(3, 3, 30)]);
+      final other = manifestOf([live(1, 3, 77), live(2, 5, 20), live(3, 3, 31)]);
+      final answer = [served(1, 3, 77), served(2, 3, 20), served(3, 3, 32)];
+      final findings = compareItems(
+        manifest: manifest,
+        deleted: DeletedItems(),
+        answer: answer,
+        acceptSiblings: false,
+        alsoListed: [manifest, other],
+      );
+      expect(
+        {for (final f in findings) f.itemId.last: f.verdict},
+        {1: ItemVerdict.expected, 2: ItemVerdict.unlisted, 3: ItemVerdict.unlisted},
+        reason: 'a hash listed at another revision, or not listed at all, is held',
+      );
+      final alone = compareItems(manifest: manifest, deleted: DeletedItems(), answer: [served(1, 3, 77)], acceptSiblings: false);
+      expect(
+        alone.firstWhere((f) => f.itemId.last == 1).verdict,
+        ItemVerdict.unlisted,
+        reason: 'without the fork\'s other manifest it is a swap',
+      );
+    });
+
     test('findings come in item id order, and an item answered twice is refused', () {
       final manifest = manifestOf([live(1, 1, 1), live(2, 1, 2), live(3, 1, 3)]);
       final findings = compareItems(manifest: manifest, deleted: DeletedItems(), answer: [served(3, 1, 3), served(1, 1, 1)]);

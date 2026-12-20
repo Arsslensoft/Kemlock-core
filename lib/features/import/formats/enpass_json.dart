@@ -40,13 +40,19 @@ class _Field {
   String get word => label.toLowerCase().trim();
 }
 
+/// Whether the field holds a secret, which is kept as it was written (a password's space at its ends is part of it).
+bool _isSecret(Map<String, Object?> raw) =>
+    raw['sensitive'] == 1 || raw['sensitive'] == true || raw['type'] == 'password' || raw['type'] == 'pin';
+
 List<_Field> _fields(Object? list) => [
   for (final raw in _list(list))
     if (_map(raw)['deleted'] != 1 && _map(raw)['deleted'] != true)
       _Field(
         textOf(_map(raw)['type']) ?? '',
         textOf(_map(raw)['label']) ?? '',
-        _map(raw)['value'] is num ? _valueText(_map(raw)['value']!, _map(raw)['type']) : textOf(_map(raw)['value']),
+        _map(raw)['value'] is num
+            ? _valueText(_map(raw)['value']!, _map(raw)['type'])
+            : (_isSecret(_map(raw)) ? secretOf(_map(raw)['value']) : textOf(_map(raw)['value'])),
         _map(raw)['sensitive'] == 1 || _map(raw)['sensitive'] == true,
       ),
 ];

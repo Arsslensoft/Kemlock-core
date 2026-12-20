@@ -112,6 +112,31 @@ void main() {
     expect(countImport(preview, accounts: [held], services: const [], mode: ImportMode.merge).duplicates, 1);
   });
 
+  test('merging adds a code under a new id when a live account of the vault has its id, and never two accounts with one id', () {
+    // An older export of a code that was re-keyed since: the same id, another secret
+    final rekeyed = _account('7', 'Bank', 'DDDD');
+    final old = _account('7', 'Bank', 'EEEE');
+    final preview = ImportPreview(accounts: [old, _account('8', 'Mail', 'FFFF')], backupServices: const []);
+    var next = 0;
+
+    final merged = mergeImport(preview, accounts: [rekeyed], services: const [], mode: ImportMode.merge, newId: () => 'fresh-${next++}');
+
+    expect(merged.accounts.map((account) => account.id), ['7', 'fresh-0', '8']);
+    expect(merged.accounts[0].secret, 'DDDD');
+    expect(merged.accounts[1].secret, 'EEEE');
+    expect({for (final account in merged.accounts) account.id}, hasLength(3));
+  });
+
+  test('an imported account takes the place of the held one in the Trash that has its id', () {
+    final trashed = _account('7', 'Bank', 'DDDD').movedToTrash(5);
+    final preview = ImportPreview(accounts: [_account('7', 'Bank', 'EEEE')], backupServices: const []);
+
+    final merged = mergeImport(preview, accounts: [trashed], services: const [], mode: ImportMode.merge, newId: () => 'unused');
+
+    expect(merged.accounts.map((account) => account.id), ['7']);
+    expect(merged.accounts.single.isTrashed, isFalse);
+  });
+
   group('a held HOTP code', () {
     ImportPreview preview(int counter) => ImportPreview(accounts: [_hotp('import', counter)], backupServices: const []);
 

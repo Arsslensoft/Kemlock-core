@@ -88,6 +88,26 @@ void main() {
     }
   });
 
+  test('an Ed25519 scalar written as S + L, which an unchecked verifier takes for S, does not verify', () async {
+    // The group order L, little-endian, and S + L over the 32 bytes of the scalar (S < L < 2^253, so it can't wrap)
+    final order = <int>[
+      0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, //
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+    ];
+    final malleable = Uint8List.fromList(signature);
+    var carry = 0;
+    for (var i = 0; i < 32; i++) {
+      final sum = malleable[3309 + 32 + i] + order[i] + carry;
+      malleable[3309 + 32 + i] = sum & 0xff;
+      carry = sum >> 8;
+    }
+    expect(carry, 0);
+    expect(malleable, isNot(signature));
+
+    expect(await Sig1.verify(publicKey, message, malleable, context: SignContext.bundle), isFalse);
+    expect(await Sig1.verify(publicKey, message, signature, context: SignContext.bundle), isTrue);
+  });
+
   test('refuses keys and signatures of the wrong length', () async {
     await expectLater(Sig1.verify(Uint8List(1983), message, signature, context: 'bundle'), throwsA(isA<MalformedException>()));
     await expectLater(Sig1.verify(publicKey, message, Uint8List(3372), context: 'bundle'), throwsA(isA<MalformedException>()));

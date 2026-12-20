@@ -757,7 +757,15 @@ class _Address {
     }
     if (host.endsWith('.')) host = host.substring(0, host.length - 1);
     if (host.isEmpty || host.startsWith('.') || host.endsWith('.') || host.contains('..')) return null;
-    final cleanAuthority = port == null ? host : '$host:$port';
+    // As a browser shows it: a default port is not written, and an address with no path has `/`. Without a scheme there is no
+    // default, so a port a rule is saved with stays
+    final defaultPorts = switch (scheme) {
+      'http' => const [80],
+      'https' => const [443],
+      _ => const <int>[],
+    };
+    final cleanAuthority = port == null || defaultPorts.contains(port) ? host : '$host:$port';
+    if (rest.isEmpty || rest.startsWith('?') || rest.startsWith('#')) rest = '/$rest';
     return _Address(scheme, host, port, rest, cleanAuthority);
   }
 
@@ -772,13 +780,43 @@ class _Address {
   }
 }
 
+/// Whether [host] is on a private network or the device itself, where a site is often served over plain `http`: an IPv4 address
+/// of a private, loopback, link-local or carrier-grade NAT range ([_isPrivateIpv4]), a name with no dot (`localhost` among them),
+/// and the names a home or office network gives (`.localhost`, `.local`, `.lan`, `.home.arpa`, `.internal`, `.home`,
+/// `.localdomain`, `.corp`, and `fritz.box`). A public address or name is not: anyone on the path can serve it.
+///
+/// An IPv6 literal never reaches this: [_Address.parse] doesn't read one, so a rule or an address with one never fills.
+bool _isLocalNetworkHost(String host) {
+  if (_ipv4.hasMatch(host)) return _isPrivateIpv4(host);
+  if (!host.contains('.')) return true;
+  for (final suffix in const ['.localhost', '.local', '.lan', '.home.arpa', '.internal', '.home', '.localdomain', '.corp', '.fritz.box']) {
+    if (host.endsWith(suffix)) return true;
+  }
+  return host == 'fritz.box';
+}
+
+/// Whether [host], a dotted IPv4 address, is in 10/8, 172.16/12, 192.168/16, 127/8, 169.254/16 or 100.64/10.
+bool _isPrivateIpv4(String host) {
+  final octets = [for (final part in host.split('.')) int.parse(part)];
+  if (octets.any((octet) => octet > 255)) return false;
+  final [a, b, ...] = octets;
+  return a == 10 ||
+      a == 127 ||
+      (a == 172 && b >= 16 && b <= 31) ||
+      (a == 192 && b == 168) ||
+      (a == 169 && b == 254) ||
+      (a == 100 && b >= 64 && b <= 127);
+}
+
 /// Whether [seen]'s scheme is allowed to receive credentials saved for [saved]'s scheme.
 /// Never downgrades `https:` credentials to cleartext `http:` or non-HTTP(S) schemes, and
 /// never autofills web credentials onto non-HTTP(S) schemes such as `file:` or `javascript:`.
-bool _schemeAllowed(_Address saved, _Address seen) {
+/// A rule saved with no scheme (the default: `normaliseWebsite` keeps only the host) fills on `https`, and on plain `http` only
+/// on a local network host or when [allowHttp] says the person accepts it: an attacker on the path can serve `http://bank.example`.
+bool _schemeAllowed(_Address saved, _Address seen, {bool allowHttp = false}) {
   final s = saved.scheme;
   final v = seen.scheme;
-  if (s == null) return v == null || v == 'http' || v == 'https';
+  if (s == null) return v == null || v == 'https' || (v == 'http' && (allowHttp || _isLocalNetworkHost(seen.host)));
   if (s == 'https') return v == 'https';
   if (s == 'http') return v == 'http' || v == 'https';
   return v == s;
@@ -799,7 +837,16 @@ bool _fillsOnItself(String host, bool Function(String host)? isShared) => _ipv4.
 /// saved), exact authority, and exact path/query. Regular expression is a search
 /// ignoring case. Never, and a rule of a later version, fill nowhere. An address
 /// over [maxAddressLength] never matches.
-bool fillsOn(WebsiteRule rule, String address, {String? Function(String host)? registrable, bool Function(String host)? isShared}) {
+///
+/// A rule saved with no scheme fills on an `http` address only on a local network host, or everywhere when [allowHttp] is true
+/// (the caller asks the person first, or has a setting for it).
+bool fillsOn(
+  WebsiteRule rule,
+  String address, {
+  String? Function(String host)? registrable,
+  bool Function(String host)? isShared,
+  bool allowHttp = false,
+}) {
   if (address.length > maxAddressLength) return false;
   switch (rule.match) {
     case WebsiteMatch.regularExpression:
@@ -813,7 +860,7 @@ bool fillsOn(WebsiteRule rule, String address, {String? Function(String host)? r
   if (saved == null || seen == null) return false;
   switch (rule.match) {
     case null || WebsiteMatch.baseDomain:
-      if (!_schemeAllowed(saved, seen)) return false;
+      if (!_schemeAllowed(saved, seen, allowHttp: allowHttp)) return false;
       final host = saved.host;
       if (_fillsOnItself(host, isShared)) return seen.host == host;
       if (registrable != null) {
@@ -823,18 +870,14 @@ bool fillsOn(WebsiteRule rule, String address, {String? Function(String host)? r
       }
       return seen.host == host || seen.host.endsWith('.$host');
     case WebsiteMatch.host:
-      if (!_schemeAllowed(saved, seen)) return false;
+      if (!_schemeAllowed(saved, seen, allowHttp: allowHttp)) return false;
       return seen.host == saved.host && seen.effectivePort == saved.effectivePort;
     case WebsiteMatch.startsWith:
-      final schemeOk = saved.scheme == null
-          ? (seen.scheme == null || seen.scheme == 'http' || seen.scheme == 'https')
-          : seen.scheme == saved.scheme;
+      final schemeOk = saved.scheme == null ? _schemeAllowed(saved, seen, allowHttp: allowHttp) : seen.scheme == saved.scheme;
       if (!schemeOk || seen.authority != saved.authority) return false;
-      return saved.rest.isEmpty || seen.rest.startsWith(saved.rest);
+      return seen.rest.startsWith(saved.rest);
     case WebsiteMatch.exact:
-      final schemeOk = saved.scheme == null
-          ? (seen.scheme == null || seen.scheme == 'http' || seen.scheme == 'https')
-          : seen.scheme == saved.scheme;
+      final schemeOk = saved.scheme == null ? _schemeAllowed(saved, seen, allowHttp: allowHttp) : seen.scheme == saved.scheme;
       return schemeOk && seen.authority == saved.authority && seen.rest == saved.rest;
   }
   return false;

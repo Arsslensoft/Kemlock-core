@@ -35,6 +35,10 @@ String? textOf(Object? value) {
   return text.isEmpty ? null : text;
 }
 
+/// [value] as a secret (a password, a PIN, a hidden field): a string exactly as it was written, with the space at its ends, since
+/// a password may have it; null for anything but a string or number, and for nothing.
+String? secretOf(Object? value) => value is String ? (value.isEmpty ? null : value) : textOf(value);
+
 /// [value] as a note: a string exactly as it was written, unless it is only space; null for anything else.
 String? noteOf(Object? value) => value is String && value.trim().isNotEmpty ? value : null;
 
@@ -84,10 +88,11 @@ String? isoDate(Object? value, {bool seconds = false}) {
   return match?.group(0);
 }
 
-/// A custom field, or null when it has no name or nothing in it. A [hidden] one is shown masked.
+/// A custom field, or null when it has no name or nothing in it. A [hidden] one is shown masked, and its value is kept as it was
+/// written ([secretOf]); any other is trimmed.
 CustomField? customField(String? name, Object? value, {bool hidden = false, bool checkbox = false}) {
   final label = name?.trim() ?? '';
-  final text = value is bool ? '$value' : textOf(value);
+  final text = value is bool ? '$value' : (hidden ? secretOf(value) : textOf(value));
   if (label.isEmpty || text == null) return null;
   return CustomField(
     name: label,
@@ -119,6 +124,35 @@ List<WebsiteRule> websiteRules(Iterable<String?> addresses, {List<int?> matches 
     rules.add(WebsiteRule(text, match: match));
   }
   return rules;
+}
+
+final _addressScheme = RegExp(r'^([A-Za-z][A-Za-z0-9+.-]*):(?!\d)');
+final _addressControl = RegExp(r'[\x00-\x20\x7f]');
+
+/// Whether [address] may be kept as a website rule: a host (with a port or a path, no scheme), an `http` or `https` address, or an
+/// `androidapp://` application id, which is how an app's login is kept. Another scheme (`javascript:`, `data:`, `file:`, ...) or an
+/// address with a space or a control character in it (a browser drops some of them, so `java<tab>script:` is `javascript:`) is
+/// not: a screen that opens a rule's address must never be given one.
+bool isRuleAddress(String address) {
+  final text = address.trim();
+  if (_addressControl.hasMatch(text)) return false;
+  final scheme = _addressScheme.firstMatch(text)?.group(1)?.toLowerCase();
+  return scheme == null || scheme == 'http' || scheme == 'https' || scheme == 'androidapp';
+}
+
+/// [rules] that may be website rules ([isRuleAddress]; a regular expression is a pattern, not an address), and the others as text
+/// custom fields named Website, so what the file said is kept without being a rule.
+({List<WebsiteRule> rules, List<CustomField> kept}) splitSiteRules(List<WebsiteRule> rules) {
+  final allowed = <WebsiteRule>[];
+  final kept = <CustomField>[];
+  for (final rule in rules) {
+    if (rule.match == WebsiteMatch.regularExpression || isRuleAddress(rule.uri)) {
+      allowed.add(rule);
+    } else if (customField('Website', rule.uri) case final field?) {
+      kept.add(field);
+    }
+  }
+  return (rules: allowed, kept: kept);
 }
 
 /// A password that was replaced: [until] is epoch ms.
@@ -220,13 +254,14 @@ class ImportSink {
       }
     }
     final past = [...history]..sort((a, b) => b.until.compareTo(a.until));
+    final split = splitSiteRules(sites);
     final login = Login(
       id: newId(),
       name: name,
       username: user,
       password: secret,
-      websites: sites.isEmpty ? null : fillHosts(sites),
-      uris: sites.isEmpty ? null : sites,
+      websites: split.rules.isEmpty ? null : fillHosts(split.rules),
+      uris: split.rules.isEmpty ? null : split.rules,
       note: note,
       tags: tags,
       pinned: pinned ? true : null,
@@ -235,7 +270,7 @@ class ImportSink {
       source: sourceName,
       addedAt: at,
       updatedAt: updatedAt,
-      fields: fields,
+      fields: [...fields, ...split.kept],
     );
     logins.add(login);
     return login;

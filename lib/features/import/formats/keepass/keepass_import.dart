@@ -15,7 +15,8 @@ import 'keepass_map.dart';
 import 'keepass_model.dart';
 import 'keepass_xml.dart';
 
-export 'kdbx_container.dart' show KdbxKdf, KdbxKdfRunner, kdbxMaxArgon2MemoryKiB, maxKdbxFileLength, runKdfInBackground;
+export 'kdbx_container.dart'
+    show KdbxKdf, KdbxKdfRunner, kdbxMaxAesRounds, kdbxMaxArgon2MemoryKiB, maxKdbxContentLength, maxKdbxFileLength, runKdfInBackground;
 export 'kdbx_error.dart';
 export 'kdbx_keys.dart' show maxKeyFileLength;
 export 'keepass_map.dart' show KeePassImport, keePassSource, maxKeePassAttachment;
@@ -45,7 +46,9 @@ KeePassFormat? detectKeePass(Uint8List bytes) {
 /// Each item gets an id from [newId] (a UUID by default) and [now] (epoch ms, the clock by default) as its time added where KeePass
 /// has none. [attachments] false leaves the attachments out, listed as skipped. [runKdf] runs the key derivation
 /// ([runKdfInBackground] by default). [maxArgon2MemoryKiB] is the most memory a database's Argon2 may ask for (512 MiB by default;
-/// a host with less to give passes less, e.g. a browser tab). [emptyPassword] says the database's password is the empty one: it is
+/// a host with less to give passes less, e.g. a browser tab). [maxAesRounds] and [maxContentLength] likewise bound an AES-KDF's
+/// rounds (200 million by default) and the decrypted data, or an XML export (512 MiB), so a hostile file is refused as too heavy or
+/// too large before the work is done. [emptyPassword] says the database's password is the empty one: it is
 /// then part of the key even though [password] is empty.
 ///
 /// Throws [KdbxException]; its [KdbxException.problem] says why, and nothing of the file is in it.
@@ -58,18 +61,29 @@ Future<KeePassImport> readKeePass(
   bool attachments = true,
   KdbxKdfRunner runKdf = runKdfInBackground,
   int maxArgon2MemoryKiB = kdbxMaxArgon2MemoryKiB,
+  int maxAesRounds = kdbxMaxAesRounds,
+  int maxContentLength = maxKdbxContentLength,
   bool emptyPassword = false,
 }) async {
   final format = detectKeePass(bytes);
   if (format == null) throw const KdbxException(KdbxProblem.unsupported);
   final KeePassDatabase database;
   if (format == KeePassFormat.xml) {
+    if (bytes.length > maxContentLength) throw const KdbxException(KdbxProblem.tooLarge);
     database = parseKeePassXml(_text(bytes));
   } else {
     final composite = compositeKey(password: password, keyFile: keyFile, emptyPassword: emptyPassword);
     try {
-      final content = await openKdbx(bytes, composite, runKdf: runKdf, maxArgon2MemoryKiB: maxArgon2MemoryKiB);
+      final content = await openKdbx(
+        bytes,
+        composite,
+        runKdf: runKdf,
+        maxArgon2MemoryKiB: maxArgon2MemoryKiB,
+        maxAesRounds: maxAesRounds,
+        maxContentLength: maxContentLength,
+      );
       final stream = protectedStream(content.innerStream, content.innerKey);
+      if (content.xml.length > maxContentLength) throw const KdbxException(KdbxProblem.tooLarge);
       database = parseKeePassXml(_text(content.xml), unprotect: stream.process, binaries: content.binaries);
       _checkHeader(database, content);
     } finally {

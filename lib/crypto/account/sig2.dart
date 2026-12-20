@@ -15,6 +15,7 @@ import 'package:cryptography/cryptography.dart' as c;
 
 import '../bytes.dart';
 import '../ml_dsa.dart';
+import 'ed25519_scalar.dart';
 import 'encoding.dart';
 import 'sig1.dart';
 
@@ -86,7 +87,7 @@ abstract final class Sig2 {
     requireLength(publicKey, publicKeyLength, 'a sig2 public key');
     requireLength(signature, signatureLength, 'a sig2 signature');
     final edSig = Uint8List.sublistView(signature, _mlDsaSignature);
-    if (!_isCanonicalEd25519Scalar(Uint8List.sublistView(edSig, 32, 64))) {
+    if (!isCanonicalEd25519Scalar(Uint8List.sublistView(edSig, 32, 64))) {
       return false;
     }
     final signed = _signedMessage(context, message);
@@ -132,48 +133,4 @@ abstract final class DualSig {
 Uint8List _signedMessage(String context, List<int> message) {
   if (context.isEmpty) throw ArgumentError.value(context, 'context', 'must not be empty');
   return concatBytes([label('kemlock/v2/sig2'), lp(label(context)), lp(message)]);
-}
-
-// Ed25519 group order L in little-endian bytes: 2^252 + 27742317777372353535851937790883648493.
-const List<int> _ed25519OrderLe = [
-  0xed,
-  0xd3,
-  0xf5,
-  0x5c,
-  0x1a,
-  0x63,
-  0x12,
-  0x58,
-  0xd6,
-  0x9c,
-  0xf7,
-  0xa2,
-  0xde,
-  0xf9,
-  0xde,
-  0x14,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x10,
-];
-
-bool _isCanonicalEd25519Scalar(Uint8List s) {
-  for (var i = 31; i >= 0; i--) {
-    if (s[i] < _ed25519OrderLe[i]) return true;
-    if (s[i] > _ed25519OrderLe[i]) return false;
-  }
-  return false; // s == L is non-canonical
 }

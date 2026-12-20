@@ -14,6 +14,8 @@ import '../../../models/secure_note.dart';
 import '../../../models/website_rule.dart';
 import '../../accounts/otpauth.dart';
 import '../importers.dart';
+import 'csv_table.dart' show looksSecret;
+import 'foreign_items.dart' show splitSiteRules;
 import 'import_extras.dart';
 
 /// The most rows a CSV file is read for, and the most text in one: a file over either is refused as not a CSV of logins.
@@ -143,7 +145,7 @@ bool looksLikeLoginCsv(String text) {
       (_column(header, _urlColumns) != null || _column(header, _nameColumns) != null || _column(header, _userColumns) != null);
 }
 
-final _guarded = RegExp(r"^'[=+\-@\t\r]");
+final _guarded = RegExp(r"^'+[=+\-@\t\r]");
 
 /// The cell at [at], without the space around it, unless [exact]: a note is kept as it was written. A leading `'` before a formula
 /// character is the guard `csv_export.dart` (and spreadsheets' own exports) put there, so it goes. A [password] is the cell exactly
@@ -168,16 +170,30 @@ List<String> _tags(String folder) {
   return cleaned.isEmpty ? const [] : [cleaned];
 }
 
-/// Bitwarden's `fields` cell: a line `name: value` each.
-List<CustomField> _customFields(String cell) => [
-  for (final line in cell.split(RegExp(r'[\r\n]+')))
-    if (line.indexOf(': ') > 0)
-      CustomField(
-        name: line.substring(0, line.indexOf(': ')).trim(),
-        value: line.substring(line.indexOf(': ') + 2),
-        kind: CustomFieldKind.text,
-      ),
-].where((field) => field.name.isNotEmpty && field.value.isNotEmpty).toList();
+/// Bitwarden's `fields` cell: a line `name: value` each. A line that holds no `name: value` goes on the value before it (a value
+/// with line breaks, which the export writes as they are), and a field whose name says it is a secret is hidden, since the cell can't.
+List<CustomField> _customFields(String cell) {
+  final fields = <({String name, StringBuffer value})>[];
+  for (final line in cell.split(RegExp(r'[\r\n]+'))) {
+    final colon = line.indexOf(': ');
+    if (colon > 0) {
+      fields.add((name: line.substring(0, colon).trim(), value: StringBuffer(line.substring(colon + 2))));
+    } else if (fields.isNotEmpty && line.isNotEmpty) {
+      fields.last.value
+        ..write('\n')
+        ..write(line);
+    }
+  }
+  return [
+    for (final field in fields)
+      if (field.name.isNotEmpty && field.value.isNotEmpty)
+        CustomField(
+          name: field.name,
+          value: field.value.toString(),
+          kind: looksSecret(field.name) ? CustomFieldKind.hidden : CustomFieldKind.text,
+        ),
+  ];
+}
 
 bool _truthy(String value) => const {'1', 'true', 'yes'}.contains(value.toLowerCase());
 
@@ -238,7 +254,8 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
     final urls = _urls(address);
     final host = urls.isEmpty ? null : _hostOfUrl.firstMatch(urls.first)?.group(1);
     final loginName = title.isNotEmpty ? title : (host ?? (username.isNotEmpty ? username : '—'));
-    final rules = [for (final one in urls) WebsiteRule(one)];
+    final sites = splitSiteRules([for (final one in urls) WebsiteRule(one)]);
+    final rules = sites.rules;
     String? accountId;
     final code = _cell(row, totp);
     if (code.isNotEmpty) {
@@ -261,7 +278,7 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
         note: body.isEmpty ? null : body,
         tags: tags.isEmpty ? null : tags,
         pinned: _truthy(_cell(row, favorite)) ? true : null,
-        fields: _customFields(_cell(row, fieldsColumn, exact: true)),
+        fields: [..._customFields(_cell(row, fieldsColumn, exact: true)), ...sites.kept],
         accountId: accountId,
         source: Login.fromCsv,
         addedAt: at,

@@ -363,8 +363,16 @@ class FakeKemlockServer {
   /// A JSON answer, as every route of the server gives it.
   http.Response answer(Object? body, {int status = 200}) => _ok(body, status: status);
 
-  /// The thumbprint of [request]'s proof, or the answer to refuse it with.
+  /// The thumbprint of [request]'s proof, or the answer to refuse it with. A proof is good once: a route behind a token, whose proof
+  /// was checked already, reads the key with [tokenKeyOf] instead.
   Object proofOf(http.Request request) => _proof(request);
+
+  /// The thumbprint of the key [request]'s access token is bound to, or null for a token this server does not know. For a route behind a
+  /// token, after the request was authenticated: the proof itself can't be checked a second time (its `jti` was spent).
+  String? tokenKeyOf(http.Request request) {
+    final header = request.headers['Authorization'] ?? request.headers['authorization'] ?? '';
+    return header.startsWith('DPoP ') ? _accessTokens[header.substring(5)] : null;
+  }
 
   // ─── DPoP and tokens ─────────────────────────────────────────────────
 

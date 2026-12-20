@@ -5,6 +5,7 @@ import 'package:kemlock_core/features/export/csv_export.dart';
 import 'package:kemlock_core/features/import/formats/csv_logins.dart';
 import 'package:kemlock_core/features/import/formats/import_extras.dart';
 import 'package:kemlock_core/features/import/importers.dart';
+import 'package:kemlock_core/models/custom_field.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
 import 'package:kemlock_core/models/secure_note.dart';
@@ -191,6 +192,28 @@ void main() {
       expect(back.notes.single.title, 'Wifi');
     });
 
+    test('leaves out a "never" website and a pattern, which an address column would turn into sites to fill on', () {
+      final guarded = Login(
+        id: 'l3',
+        name: 'Bank',
+        username: 'me',
+        uris: const [
+          WebsiteRule('https://bank.example'),
+          WebsiteRule('phish.example', match: WebsiteMatch.never),
+          WebsiteRule(r'^https://pay\.example/.*', match: WebsiteMatch.regularExpression),
+          WebsiteRule('later.example', match: 42),
+        ],
+        addedAt: 1,
+      );
+
+      final text = exportLoginsCsv([guarded], const []);
+
+      expect(parseCsv(text)[1][7], 'https://bank.example');
+      expect(text, isNot(contains('phish.example')));
+      expect(csvLeftOutRules([guarded]), 3);
+      expect(_read(text).logins.single.rules.map((rule) => rule.uri), ['https://bank.example']);
+    });
+
     test('guards every cell but the password against being run as a formula, and the reader takes the guard off', () {
       final risky = Login(
         id: 'l9',
@@ -221,6 +244,17 @@ void main() {
       expect((back.name, back.username, back.password), ("'quoted", "'me", "'pw"));
     });
 
+    test('writes a number with one leading sign as it is, and guards one with another operator in it', () {
+      final login = Login(id: 'l8', name: 'Phones', username: '+33 6 12 34 56 78', password: 'pw', note: '+1-555-123-4567', addedAt: 1);
+
+      final row = parseCsv(exportLoginsCsv([login], const []))[1];
+
+      expect(row[8], '+33 6 12 34 56 78');
+      expect(row[4], "'+1-555-123-4567");
+      final back = _read(exportLoginsCsv([login], const [])).logins.single;
+      expect((back.username, back.note), (login.username, login.note));
+    });
+
     test('a login with no code has an empty field, and an HOTP code is not written', () {
       final hotp = OtpAccount(id: 'h', type: OtpType.hotp, issuer: 'Bank', label: 'me', secret: 'JBSWY3DPEHPK3PXP', counter: 3, addedAt: 1);
       final plain = Login(id: 'l2', name: 'Bank', username: 'me', accountId: 'h', addedAt: 1);
@@ -228,6 +262,23 @@ void main() {
       final rows = parseCsv(exportLoginsCsv([plain], [hotp]));
 
       expect(rows[1][10], '');
+    });
+  });
+
+  group('the fields column', () {
+    const header = 'name,url,username,password,fields\n';
+
+    test('keeps a value with line breaks whole, and hides a field whose name says it is a secret', () {
+      final login = _read('${header}Site,https://a.example,me,pw,"Region: EU\nPIN: 1234\nRecovery key: abc\ndef"\n').logins.single;
+
+      expect(
+        [for (final field in login.fields) (field.name, field.value, field.kind)],
+        [
+          ('Region', 'EU', CustomFieldKind.text),
+          ('PIN', '1234', CustomFieldKind.hidden),
+          ('Recovery key', 'abc\ndef', CustomFieldKind.text),
+        ],
+      );
     });
   });
 

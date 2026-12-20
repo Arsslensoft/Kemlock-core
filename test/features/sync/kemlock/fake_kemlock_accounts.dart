@@ -176,6 +176,24 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   int? rekeyOpaqueEpoch;
   final epochRekeys = <Map<String, Object?>>[];
 
+  /// `PUT /account/opaque-epoch/finish` as the server now takes it: the password proved again (`loginState`, `finalization`), and
+  /// `proof` (the code [totpCode]) exactly when a second step is on ([secondStep] or this). It answers new tokens, ending the old
+  /// ones, or none when [epochFinishNoTokens]. [epochCurrent] makes `start` answer 409 `opaque-epoch-current`.
+  var epochFinishSecondStep = false;
+  var epochFinishNoTokens = false;
+
+  /// The write is made, and the answer is lost on the way ([epochFinishLost]) or has tokens the client can't read.
+  var epochFinishLost = false;
+
+  /// The finish fails before anything is written: the connection drops ([epochFinishDown]) or the server answers 503
+  /// ([epochFinishUnavailable]). The session stays good.
+  var epochFinishDown = false;
+  var epochFinishUnavailable = false;
+  var epochFinishUnreadable = false;
+  var epochCurrent = false;
+  var epochStarts = 0;
+  var epochFinishRefusals = 0;
+
   /// What `GET /account/keys` answers.
   Map<String, Object?> material = {};
 
@@ -274,6 +292,24 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
     final authSecret = derive2skdAuthSecret(passwordKey: master, secretKey: secretKey.bytes, salt: fakeSalt);
     opaqueRecord = FakeKmOpaque.record(authSecret);
     final wrapped = await wrapRootWithPasswordV2(
+      passwordKey: master,
+      secretKey: secretKey.bytes,
+      exportKey: FakeKmOpaque.exportKey(authSecret),
+      accountId: uuidBytes(account.userId),
+      keyVersion: account.keyVersion,
+      rootKey: account.root,
+    );
+    material = account.material(wrappedRoot: wrapped);
+  }
+
+  /// Registers [password] + [secretKey] (`sk2`, `v3` 2SKD) for [account] over the first OPAQUE protocol, which the server lets an
+  /// sk2 account have.
+  Future<void> registerOpaqueV3(String password, KmSecretKeyV2 secretKey, KmTestAccount account) async {
+    secretKeyVersion = 2;
+    final master = await deriveMasterKey(password, fakeSalt, runner: cheapArgon2);
+    final authSecret = derive2skdAuthSecretV3(passwordKey: master, secretKey: secretKey.bytes, salt: fakeSalt);
+    opaqueRecord = FakeKmOpaque.record(authSecret);
+    final wrapped = await wrapRootWithPasswordV3(
       passwordKey: master,
       secretKey: secretKey.bytes,
       exportKey: FakeKmOpaque.exportKey(authSecret),
@@ -604,17 +640,51 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
         signedOut.add((jsonDecode(request.body) as Map<String, Object?>)['deviceId']! as String);
         return answer({}, status: 204);
       case 'POST /account/opaque-epoch/start':
+        epochStarts++;
+        if (epochCurrent) return problem(409, 'opaque-epoch-current');
         final targetEpoch = rekeyOpaqueEpoch ?? opaqueEpoch;
         return answer({'epoch': targetEpoch, 'response': b64urlEncode(Uint8List(32)), 'ticket': 'epoch-ticket-1'});
       case 'PUT /account/opaque-epoch/finish':
         final body = jsonDecode(request.body) as Map<String, Object?>;
+        // The request was authenticated already, and its proof can't be read again (its `jti` is spent): the token's key is the proof's
+        final jkt = tokenKeyOf(request);
+        if (jkt == null) return problem(401, 'unauthorized');
+        if (epochFinishDown) throw http.ClientException('the connection dropped');
+        if (epochFinishUnavailable) return problem(503, 'unavailable');
         if (body['ticket'] != 'epoch-ticket-1') return problem(400, 'invalid-request');
+        // As the server: the password proved again with this key (a login state is spent whatever the answer), then the second step
+        final loginState = body['loginState'];
+        final record = opaqueRecord;
+        final spent = loginState is String ? _loginStates.remove(loginState) : null;
+        final finalization = body['finalization'];
+        if (loginState is! String || finalization is! String) {
+          epochFinishRefusals++;
+          return problem(400, 'invalid-request', extra: {'detail': 'the body isn\'t the JSON expected: missing field `loginState`'});
+        }
+        final secondStepOn = epochFinishSecondStep || secondStep != null;
+        if (secondStepOn != body.containsKey('proof') || (secondStepOn && body['proof'] != totpCode)) {
+          epochFinishRefusals++;
+          return problem(400, 'invalid-request');
+        }
+        if (record == null || spent != jkt || !constantTimeEquals(b64urlDecode(finalization), FakeKmOpaque.finalization(record))) {
+          epochFinishRefusals++;
+          return problem(401, 'unauthorized');
+        }
         epochRekeys.add(body);
         opaqueRecord = b64urlDecode(body['upload']! as String);
         material = {...material, 'wrappedRootKey': body['wrappedRootKey']};
         opaqueEpoch = rekeyOpaqueEpoch ?? opaqueEpoch;
         rekeyOpaqueEpoch = null;
-        return answer({'epoch': opaqueEpoch});
+        // The write ends every session of the account, this one's too
+        expireAccessTokens();
+        if (epochFinishLost) throw http.ClientException('the connection dropped');
+        if (epochFinishUnreadable) {
+          return answer({
+            'epoch': opaqueEpoch,
+            'tokens': {'accessToken': 'x'},
+          });
+        }
+        return answer({'epoch': opaqueEpoch, 'tokens': epochFinishNoTokens ? null : issueTokens(jkt)});
     }
     return null;
   }

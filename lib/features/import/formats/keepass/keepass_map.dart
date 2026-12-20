@@ -32,6 +32,7 @@ import '../../../../models/website_rule.dart';
 import '../../../accounts/otp.dart';
 import '../../../accounts/otpauth.dart';
 import '../../import_merge.dart';
+import '../foreign_items.dart' show splitSiteRules;
 import '../import_extras.dart';
 import 'kdbx_error.dart';
 import 'keepass_model.dart';
@@ -172,7 +173,8 @@ class _Mapper {
         if (extra.isNotEmpty && _isWebUrl(extra)) urls.add(extra);
       }
     }
-    final rules = [for (final one in urls) WebsiteRule(one)];
+    final sites = splitSiteRules([for (final one in urls) WebsiteRule(one)]);
+    final rules = sites.rules;
     final host = urls.isEmpty ? null : _hostOfUrl.firstMatch(urls.first)?.group(1);
 
     final name = title.isNotEmpty ? title : (host ?? (username.isNotEmpty ? username : '—'));
@@ -235,7 +237,7 @@ class _Mapper {
         addedAt: addedAt,
         updatedAt: entry.modified,
         links: links,
-        fields: fields,
+        fields: [...fields, ...sites.kept],
       ),
     );
   }

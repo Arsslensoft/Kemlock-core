@@ -41,6 +41,11 @@ import '../spaces/space_head_store.dart' show SpaceAnchors;
 
 const _dayMs = 24 * 60 * 60 * 1000;
 
+/// How far ahead of this device's clock another device's change or deletion date may be and still be believed: a bigger
+/// lead is a wrong clock or a hostile writer, and would out-date every later edit and deletion. Dates past it are read as
+/// this far ahead.
+const _maxClockSkewMs = 5 * 60 * 1000;
+
 /// How long a deletion is remembered for devices that haven't synced since: 180 days, in ms.
 const tombstoneTtlMs = 180 * 24 * 60 * 60 * 1000;
 
@@ -454,10 +459,11 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
     for (final item in local.settings) item.id,
     for (final item in remote?.settings ?? const <ReportSettings>[]) item.id,
   };
+  final ceiling = at + _maxClockSkewMs;
   final tombs = <String, int>{};
   for (final tomb in remoteTombs) {
     if (settingsIds.contains(tomb.id)) continue;
-    tombs[tomb.id] = max(tomb.at, tombs[tomb.id] ?? 0);
+    tombs[tomb.id] = max(min(tomb.at, ceiling), tombs[tomb.id] ?? 0);
   }
 
   final here = {...local.ids};
@@ -475,26 +481,37 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
 
   tombs.removeWhere((_, when) => when < at - tombstoneTtlMs);
 
-  final accounts = _dropDuplicateAccounts(
-    _mergeEntries(local.accounts, remote?.accounts ?? const <OtpAccount>[], tombs, combine: _keepCounter),
+  final deduplicated = _dropDuplicateAccounts(
+    _mergeEntries(local.accounts, _trashedNoLaterThan(remote?.accounts, ceiling), tombs, ceiling: ceiling, combine: _keepCounter),
     tombs,
     at,
   );
-  final backupServices = _mergeEntries(local.backupServices, remote?.backupServices ?? const <BackupService>[], tombs);
-  final keys = _mergeEntries(local.keys, remote?.keys ?? const <VaultKey>[], tombs);
-  final notes = _mergeEntries(local.notes, remote?.notes ?? const <SecureNote>[], tombs);
-  final passkeys = _mergeEntries(local.passkeys, remote?.passkeys ?? const <Passkey>[], tombs);
-  final keyAccounts = _mergeEntries(local.keyAccounts, remote?.keyAccounts ?? const <KeyAccount>[], tombs);
+  final accounts = deduplicated.accounts;
+  final backupServices = _mergeEntries(local.backupServices, _trashedNoLaterThan(remote?.backupServices, ceiling), tombs, ceiling: ceiling);
+  final keys = _mergeEntries(local.keys, _trashedNoLaterThan(remote?.keys, ceiling), tombs, ceiling: ceiling);
+  final notes = _mergeEntries(local.notes, _trashedNoLaterThan(remote?.notes, ceiling), tombs, ceiling: ceiling);
+  final passkeys = _mergeEntries(local.passkeys, _trashedNoLaterThan(remote?.passkeys, ceiling), tombs, ceiling: ceiling);
+  final keyAccounts = _mergeEntries(local.keyAccounts, _trashedNoLaterThan(remote?.keyAccounts, ceiling), tombs, ceiling: ceiling);
   final contacts = _dropDuplicateContacts(
-    _mergeEntries(local.contacts, remote?.contacts ?? const <Contact>[], tombs, combine: _withBothKeys),
+    _mergeEntries(local.contacts, _trashedNoLaterThan(remote?.contacts, ceiling), tombs, ceiling: ceiling, combine: _withBothKeys),
     tombs,
     at,
   );
-  final logins = _mergeEntries(local.logins, remote?.logins ?? const <Login>[], tombs, combine: _keepLosingPassword);
-  final cards = _mergeEntries(local.cards, remote?.cards ?? const <PaymentCard>[], tombs);
-  final identities = _mergeEntries(local.identities, remote?.identities ?? const <Identity>[], tombs);
-  final files = _mergeEntries(local.files, remote?.files ?? const <VaultFile>[], tombs);
-  final settings = _mergeEntries(local.settings, remote?.settings ?? const <ReportSettings>[], tombs, combine: _mergeSettings);
+  final logins = _relinked(
+    _mergeEntries(local.logins, _trashedNoLaterThan(remote?.logins, ceiling), tombs, ceiling: ceiling, combine: _keepLosingPassword),
+    deduplicated.replaced,
+    at,
+  );
+  final cards = _mergeEntries(local.cards, _trashedNoLaterThan(remote?.cards, ceiling), tombs, ceiling: ceiling);
+  final identities = _mergeEntries(local.identities, _trashedNoLaterThan(remote?.identities, ceiling), tombs, ceiling: ceiling);
+  final files = _mergeEntries(local.files, _trashedNoLaterThan(remote?.files, ceiling), tombs, ceiling: ceiling);
+  final settings = _mergeEntries(
+    local.settings,
+    remote?.settings ?? const <ReportSettings>[],
+    tombs,
+    ceiling: ceiling,
+    combine: _mergeSettings,
+  );
 
   // A deletion the server already had keeps the keys this version doesn't know.
   final had = {for (final tomb in remoteTombs) tomb.id: tomb};
@@ -708,16 +725,27 @@ OtpAccount _keepCounter(OtpAccount winner, OtpAccount other) {
   return counter == (winner.counter ?? 0) ? winner : winner.copyWith(counter: counter);
 }
 
+/// [remote]'s items with a `trashedAt` past [ceiling] read as trashed at [ceiling]: a date far ahead would keep the item out of the
+/// purge for ever, as a change date past [ceiling] would win every later edit.
+List<T> _trashedNoLaterThan<T extends Trashable<T>>(List<T>? remote, int ceiling) {
+  return [
+    for (final item in remote ?? <T>[])
+      if (item.trashedAt case final at? when at > ceiling) item.withTrashedAt(ceiling) else item,
+  ];
+}
+
 List<T> _mergeEntries<T extends VaultEntry<T>>(
   List<T> local,
   List<T> remote,
   Map<String, int> tombs, {
+  required int ceiling,
   T Function(T winner, T other)? combine,
 }) {
   final pick = combine ?? (T winner, T other) => winner;
   final merged = <String, T>{};
   for (final entry in remote) {
-    merged[entry.id] = entry;
+    // A change dated past [ceiling] would win every later edit and undo every later deletion
+    merged[entry.id] = entry.changedAt > ceiling ? entry.stamped(ceiling) : entry;
   }
   for (final entry in local) {
     final theirs = merged[entry.id];
@@ -805,7 +833,15 @@ List<Contact> _dropDuplicateContacts(List<Contact> contacts, Map<String, int> to
       seen[print] = contact;
       continue;
     }
-    final contactWins = checked(contact) != checked(other) ? checked(contact) : contact.changedAt > other.changedAt;
+    // A copy in the Trash never takes the place of one that is not
+    final bool contactWins;
+    if (contact.isTrashed != other.isTrashed) {
+      contactWins = !contact.isTrashed;
+    } else if (checked(contact) != checked(other)) {
+      contactWins = checked(contact);
+    } else {
+      contactWins = contact.changedAt > other.changedAt;
+    }
     final (kept, gone) = contactWins ? (contact, other) : (other, contact);
     seen[print] = _withBothKeys(kept, gone);
     dropped.add(gone.id);
@@ -818,25 +854,51 @@ List<Contact> _dropDuplicateContacts(List<Contact> contacts, Map<String, int> to
   ];
 }
 
-/// The same account added on two devices before they first synced: keep the newer copy.
-List<OtpAccount> _dropDuplicateAccounts(List<OtpAccount> accounts, Map<String, int> tombs, int now) {
+/// The same account added on two devices before they first synced: keep one copy, a live one before one in the Trash (so a copy
+/// the person trashed after importing a code they already had can't delete the one they use), then the newer; an HOTP counter is the
+/// higher of the two, as codes must never repeat. Two writings of one secret (case, spaces, `=` padding) are one secret. The
+/// logins that pointed at a copy that goes are in `replaced`, from its id to the kept one.
+({List<OtpAccount> accounts, Map<String, String> replaced}) _dropDuplicateAccounts(
+  List<OtpAccount> accounts,
+  Map<String, int> tombs,
+  int now,
+) {
   final seen = <String, OtpAccount>{};
-  final dropped = <String>{};
+  final dropped = <String, String>{};
   for (final account in accounts) {
-    final key = '${account.issuer}::${account.secret}';
+    final key = '${account.issuer}::${account.secret.toUpperCase().replaceAll(RegExp(r'[\s=]'), '')}';
     final other = seen[key];
     if (other == null) {
       seen[key] = account;
       continue;
     }
-    final (kept, gone) = account.changedAt > other.changedAt ? (account, other) : (other, account);
-    seen[key] = kept;
-    dropped.add(gone.id);
+    final accountWins = account.isTrashed != other.isTrashed ? !account.isTrashed : account.changedAt > other.changedAt;
+    final (kept, gone) = accountWins ? (account, other) : (other, account);
+    final counter = max(kept.counter ?? 0, gone.counter ?? 0);
+    seen[key] = kept.type == OtpType.hotp && counter != (kept.counter ?? 0) ? kept.copyWith(counter: counter) : kept;
+    dropped[gone.id] = kept.id;
+    // What pointed at the copy that went now points at the one that stays, and so does what pointed at an earlier one
+    for (final entry in dropped.entries.toList()) {
+      if (entry.value == gone.id) dropped[entry.key] = kept.id;
+    }
     tombs[gone.id] = now;
   }
+  final keptById = {for (final account in seen.values) account.id: account};
+  return (
+    accounts: [
+      for (final account in accounts)
+        if (!dropped.containsKey(account.id)) keptById[account.id] ?? account,
+    ],
+    replaced: dropped,
+  );
+}
+
+/// [logins] whose `accountId` is a key of [replaced] pointing at its value instead, stamped [now] so the change travels.
+List<Login> _relinked(List<Login> logins, Map<String, String> replaced, int now) {
+  if (replaced.isEmpty) return logins;
   return [
-    for (final account in accounts)
-      if (!dropped.contains(account.id)) account,
+    for (final login in logins)
+      if (replaced[login.accountId] case final to?) login.copyWith(accountId: to).stamped(now) else login,
   ];
 }
 

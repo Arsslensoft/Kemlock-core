@@ -95,7 +95,7 @@ class PasswordRules {
         // A custom set: everything up to the closing bracket, a ] first being one of its characters
         var end = i + 2 <= value.length ? value.indexOf(']', i + 2) : -1;
         if (end < 0) end = value.length;
-        parts.add(value.substring(i + 1, end));
+        parts.add(_printable(value.substring(i + 1, end)));
         i = end + 1;
       } else {
         var end = value.indexOf(RegExp(r'[,\s\[]'), i);
@@ -115,6 +115,9 @@ class PasswordRules {
     return _union(parts);
   }
 }
+
+/// [set] without what isn't printable ASCII: a page's custom set can't put control or invisible characters into a password.
+String _printable(String set) => String.fromCharCodes(set.runes.where((c) => c >= 0x20 && c <= 0x7e));
 
 /// The characters of [sets], each once, in the order they first appear.
 String _union(List<String> sets) {

@@ -213,7 +213,7 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
         pinned: pinned,
         fields: [
           ?customField('SSID', textOf(content['ssid'])),
-          ?customField('Password', textOf(content['password']), hidden: true),
+          ?customField('Password', content['password'], hidden: true),
           ?customField('Security', textOf(content['security'])),
           ..._sectionFields(content['sections']),
           ...extra,

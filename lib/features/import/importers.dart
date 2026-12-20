@@ -212,6 +212,10 @@ class ImportError implements Exception {
 
 typedef _Json = Map<String, Object?>;
 
+/// [host] without a trailing dot, as a relying party id is matched and hashed: a passkey stored as `example.com.` would match its
+/// site and then sign for another id.
+String _withoutTrailingDot(String host) => host.endsWith('.') ? host.substring(0, host.length - 1) : host;
+
 /// What [_parseJson] returns for text that isn't JSON at all, as `undefined` in the TypeScript.
 const _notJson = Object();
 
@@ -875,7 +879,7 @@ Passkey? _bitwardenPasskey(_Json credential) {
       return null;
     }
     final key = unb64url(_str(credential['keyValue']));
-    final rpId = _str(credential['rpId']).toLowerCase();
+    final rpId = _withoutTrailingDot(_str(credential['rpId']).toLowerCase());
     final userHandle = unb64url(_str(credential['userHandle']));
     if (id.isEmpty || key.isEmpty || rpId.isEmpty || userHandle.isEmpty) return null;
     final rpName = _str(credential['rpName']);

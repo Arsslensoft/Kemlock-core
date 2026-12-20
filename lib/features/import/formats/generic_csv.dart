@@ -60,7 +60,7 @@ Map<String, int> suggestCsvMapping(List<String> header) {
   return mapping;
 }
 
-final _guard = RegExp(r"^'[=+\-@\t\r]");
+final _guard = RegExp(r"^'+[=+\-@\t\r]");
 
 /// The logins of the CSV [text], each column read as [mapping] says. A row with nothing in the mapped columns is listed as skipped.
 /// Throws an [ImportError] ([ImportErrorCode.unsupported]) when [text] has no header and row, and when [mapping] names no column

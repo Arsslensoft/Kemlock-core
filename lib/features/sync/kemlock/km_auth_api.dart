@@ -14,6 +14,7 @@ import '../../../crypto/account/argon2id.dart';
 import '../../../crypto/account/encoding.dart';
 import '../../../models/json.dart';
 import 'km_api.dart';
+import 'km_fresh_proof.dart';
 import 'km_session.dart';
 
 /// What a device says about itself when it signs in or asks for approval: the server's `DeviceDto`, which refuses
@@ -768,16 +769,17 @@ class KmAuthApi {
     }
   }
 
-  /// Stores the PRF copy of the root key of a passkey that was made without one: [wrapped] is 92 bytes and
-  /// [keyVersion] must be the account's current one (a 400 otherwise).
-  Future<void> setPasskeyPrf(Uri server, String token, String passkeyId, Uint8List wrapped, int keyVersion) async {
+  /// Stores the PRF copy of the root key of a passkey: [wrapped] is 92 bytes and [keyVersion] must be the account's current one (a 400
+  /// otherwise). A passkey with no copy yet (made without PRF, or after a key rotation, which drops the copies) needs no [proof]; one
+  /// that already has a copy needs a fresh one (replacing it could lock the owner out of that passkey), else the server answers 400.
+  Future<void> setPasskeyPrf(Uri server, String token, String passkeyId, Uint8List wrapped, int keyVersion, {KmFreshProof? proof}) async {
     final safePasskeyId = kmPathSegment(passkeyId, label: 'passkeyId');
     await api.call(
       'PUT',
       server,
       '/account/passkeys/$safePasskeyId/prf',
       token: token,
-      body: {'wrappedKey': b64urlEncode(wrapped), 'keyVersion': keyVersion},
+      body: {'wrappedKey': b64urlEncode(wrapped), 'keyVersion': keyVersion, 'proof': ?await kmProofWire(proof)},
     );
   }
 
@@ -922,9 +924,16 @@ class KmAuthApi {
 
   // ─── Post-breach resilience (OPRF epoch re-key, passwordless) ──
 
-  /// `POST /kem/v1/account/opaque-epoch/start`: starts lazy OPAQUE re-registration under the server's active epoch.
-  Future<({int epoch, Uint8List response, String ticket})> opaqueEpochStart(Uri server, String token, Uint8List request) async {
-    final json = (await api.call('POST', server, '/account/opaque-epoch/start', token: token, body: {'request': b64urlEncode(request)}))!;
+  /// `POST /kem/v1/account/opaque-epoch/start`: starts lazy OPAQUE re-registration under the server's active epoch. Null when there is
+  /// nothing to re-key (409 `opaque-epoch-current`: the record is under the active epoch already, or the account has no password).
+  Future<({int epoch, Uint8List response, String ticket})?> opaqueEpochStart(Uri server, String token, Uint8List request) async {
+    final Map<String, Object?> json;
+    try {
+      json = (await api.call('POST', server, '/account/opaque-epoch/start', token: token, body: {'request': b64urlEncode(request)}))!;
+    } on KmError catch (e) {
+      if (e.status == 409 && e.slug == 'opaque-epoch-current') return null;
+      rethrow;
+    }
     final epoch = asInt(json['epoch']);
     final response = json['response'];
     final ticket = json['ticket'];
@@ -934,10 +943,17 @@ class KmAuthApi {
     return (epoch: epoch, response: _bytes(response), ticket: ticket);
   }
 
-  /// `PUT /kem/v1/account/opaque-epoch/finish`: commits the re-keyed OPAQUE record and wrapped root key.
-  Future<int> opaqueEpochFinish(
+  /// `PUT /kem/v1/account/opaque-epoch/finish`: commits the re-keyed OPAQUE record and wrapped root key. [loginState] and [finalization]
+  /// are the password proved again (a fresh OPAQUE login made after `start`, with the same DPoP key as this request); [proof] is a
+  /// proof of the second step, required exactly when one is on, and never the password kind. The write ends every session of the
+  /// account, this one included: the answer's `tokens` are this device's new ones (same DPoP key) and replace the old, or null when
+  /// the device must sign in again. A 409 `opaque-epoch-current` or `account-changed` is thrown as it is.
+  Future<({int epoch, KmGrant? tokens})> opaqueEpochFinish(
     Uri server,
     String token, {
+    required String loginState,
+    required Uint8List finalization,
+    KmFreshProof? proof,
     required Uint8List upload,
     required Uint8List wrappedRootKey,
     required String ticket,
@@ -947,11 +963,19 @@ class KmAuthApi {
       server,
       '/account/opaque-epoch/finish',
       token: token,
-      body: {'upload': b64urlEncode(upload), 'wrappedRootKey': b64urlEncode(wrappedRootKey), 'ticket': ticket},
+      body: {
+        'loginState': loginState,
+        'finalization': b64urlEncode(finalization),
+        'proof': ?await kmProofWire(proof),
+        'upload': b64urlEncode(upload),
+        'wrappedRootKey': b64urlEncode(wrappedRootKey),
+        'ticket': ticket,
+      },
     ))!;
     final epoch = asInt(json['epoch']);
     if (epoch == null) throw const KmError(KmProblem.server, message: 'an opaque-epoch finish answer');
-    return epoch;
+    final tokens = json['tokens'];
+    return (epoch: epoch, tokens: tokens is Map<String, Object?> ? _grant(tokens) : null);
   }
 
   /// `DELETE /kem/v1/account/password`: removes the master password (requires 2+ PRF passkeys and a current Recovery Kit).

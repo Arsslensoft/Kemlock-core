@@ -19,7 +19,8 @@ typedef PersonalRun = ({SyncDoc doc, List<String> known, Map<String, Object?> st
 
 /// Syncs [target] once. [local] is this phone's entries in the scope and [state] what the last run kept.
 /// [anchors] is this phone's anchors of the account's server spaces, for the vault's own file only (see [syncScope]).
-/// Without [files], notes sync without their files. Throws what [syncScope] and [AttachmentSync] throw.
+/// Without [files], notes sync without their files. [allowMissingFile] is [syncScope]'s. Throws what [syncScope] and [AttachmentSync]
+/// throw.
 Future<PersonalRun> runWebDavScope({
   required WebDav webDav,
   required SyncTarget target,
@@ -29,17 +30,38 @@ Future<PersonalRun> runWebDavScope({
   AttachmentSync? files,
   void Function(DavAccount dav, List<NoteAttachment> files)? fetchFiles,
   Object? anchors,
+  bool allowMissingFile = false,
 }) async {
   // The count of the newest file seen, so an older one handed back is refused
   final seen = seenSeq(state.extra);
   if (files == null) {
-    final result = await syncScope(webDav, target, local, state.known, now: now, seen: seen, anchors: anchors, deletedAt: state.deletedAt);
+    final result = await syncScope(
+      webDav,
+      target,
+      local,
+      state.known,
+      now: now,
+      seen: seen,
+      anchors: anchors,
+      deletedAt: state.deletedAt,
+      allowMissingFile: allowMissingFile,
+    );
     return (doc: result.doc, known: result.known, state: withSeenSeq(state.extra, result.seq), missing: const <NoteAttachment>[]);
   }
   final removed = removedFiles(state.extra, local);
   // Before the document, so it never names a file the folder lacks
   await files.upload(target.dav, local);
-  final result = await syncScope(webDav, target, local, state.known, now: now, seen: seen, anchors: anchors, deletedAt: state.deletedAt);
+  final result = await syncScope(
+    webDav,
+    target,
+    local,
+    state.known,
+    now: now,
+    seen: seen,
+    anchors: anchors,
+    deletedAt: state.deletedAt,
+    allowMissingFile: allowMissingFile,
+  );
   final failed = removed.isEmpty ? const <String>[] : await files.deleteRemoved(target.dav, removed, result.doc);
   final wanted = await files.missing(result.doc);
   if (wanted.isNotEmpty) fetchFiles?.call(target.dav, wanted);
