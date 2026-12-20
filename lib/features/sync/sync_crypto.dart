@@ -76,6 +76,10 @@ enum SyncFileProblem {
   /// It opens, and is older than a file this device already saw in the
   /// scope (`SyncDoc.seq`).
   older,
+
+  /// The file this device saw in the scope is gone from the folder. A fresh start would bring back what the other devices
+  /// deleted, so the sync stops until the person is asked (`syncScope`'s `allowMissingFile`).
+  missing,
 }
 
 /// A sync file that can't be read, and why.
@@ -88,6 +92,7 @@ class SyncFileError implements Exception {
     SyncFileProblem.format => 'Not a Kemlock sync file.',
     SyncFileProblem.key => 'Wrong sync passphrase or key.',
     SyncFileProblem.older => 'The sync file is older than one this device already synced.',
+    SyncFileProblem.missing => 'The sync file this device synced before is gone.',
   };
 
   @override

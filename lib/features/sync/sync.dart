@@ -277,6 +277,10 @@ enum SyncProblem {
   /// A server space: it waits for its keys to be replaced, and nothing is written under a replaced key. Not a failure;
   /// the next run after the replacement goes through.
   spaceKeysPending,
+
+  /// The sync file this device saw before is gone from the folder. Nothing was written: the server may mean to bring back
+  /// entries other devices deleted. The person can be asked, and the sync run again with `allowMissingFile`.
+  missing,
 }
 
 /// Scope id of the vault's own entries; spaces use their own ids.
@@ -312,6 +316,7 @@ SyncProblem problemOf(Object? error) => switch (error) {
     SyncFileProblem.format => SyncProblem.format,
     SyncFileProblem.key => SyncProblem.key,
     SyncFileProblem.older => SyncProblem.older,
+    SyncFileProblem.missing => SyncProblem.missing,
   },
   VwError(:final problem) => switch (problem) {
     VwProblem.insecure => SyncProblem.insecure,
@@ -390,6 +395,12 @@ Map<String, Object?> withSeenSeq(Map<String, Object?> state, int? seq) => seq ==
 /// theirs; the file this writes then counts on from [seen]. Two devices of
 /// this version can't stop each other: each counts on from the file it
 /// read, and a write that raced another fails on its ETag.
+///
+/// A file that is gone once [seen] says this device saw one is read the same way: the server may have handed back "not found" to
+/// start the file again without the tombstones the other devices wrote, which brings their deleted entries back. It is read again,
+/// and then the sync stops with a [SyncFileProblem.missing] error, which [problemOf] shows as [SyncProblem.missing], and which is
+/// not [SyncFileProblem.older]: the caller can ask the person and run again with [allowMissingFile] (the folder was emptied or
+/// moved on purpose), and the file then starts again from this device's entries.
 Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
   WebDav webDav,
   SyncTarget target,
@@ -399,11 +410,16 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
   int? seen,
   Object? anchors,
   Map<String, int>? deletedAt,
+  bool allowMissingFile = false,
 }) async {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final key = unb64(target.key);
   for (var attempt = 1; ; attempt++) {
     final remote = await webDav.readFile(target.dav, target.file);
+    if (remote == null && seen != null && !allowMissingFile) {
+      if (attempt < _attempts) continue;
+      throw const SyncFileError(SyncFileProblem.missing);
+    }
     final remoteDoc = remote == null ? null : await decryptSyncFile(remote.text, key);
     final count = remoteDoc?.seq;
     if (count != null && seen != null && count < seen) {
