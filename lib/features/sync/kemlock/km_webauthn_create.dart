@@ -32,6 +32,7 @@ import '../../../crypto/p256.dart';
 import '../../../models/json.dart';
 import 'km_account.dart';
 import 'km_api.dart';
+import 'km_fresh_proof.dart';
 import 'km_two_step_api.dart';
 
 /// The connector page's path on the server.
@@ -216,7 +217,11 @@ class KmWebauthnEnrol {
   final KmPasskeyCreator creator;
 
   Future<Map<String, Object?>> _call(String method, String route, {Object? body}) async {
-    final json = await connection.call((token) => connection.api.call(method, connection.server, route, token: token, body: body));
+    final json = await connection.call(
+      (token) => connection.api.call(method, connection.server, route, token: token, body: body),
+      // A password proof is a one-time login state: a 401 for it is not a token to renew and ask again
+      replay: !kmCarriesLoginState(body),
+    );
     return json ?? (throw const KmError(KmProblem.server, message: 'an answer with no body'));
   }
 
@@ -226,10 +231,11 @@ class KmWebauthnEnrol {
     return options;
   }
 
-  /// Makes a security key and turns it on as a second step. Beside a second step that is on, [proof] is the fresh proof (an
-  /// authenticator code, the mailed code, or the recovery code). Returns the account's keys afterwards. Null when the person
-  /// dismissed the prompt: nothing was stored.
-  Future<List<KmSecurityKey>?> addSecurityKey(String name, {String? proof}) async {
+  /// Makes a security key and turns it on as a second step. [proof] is the fresh proof, always (the password while no second step is
+  /// on, else an authenticator code, the mailed code, the recovery code or a key's answer); only an account with nothing to prove
+  /// with may leave it out. It is resolved after the key was touched, so give a [KmFreshProof.later] for a password proof, whose login
+  /// state is short-lived. Returns the account's keys afterwards. Null when the person dismissed the prompt: nothing was stored.
+  Future<List<KmSecurityKey>?> addSecurityKey(String name, {KmFreshProof? proof}) async {
     const factor = '/account/two-factor/webauthn';
     final options = _optionsOf(await _call('POST', factor));
     final made = await creator.create(options, connection.server, prf: false);
@@ -237,11 +243,10 @@ class KmWebauthnEnrol {
     // A security key needs no PRF output: if the page gave one, it goes nowhere
     final unused = made.prfOutput;
     if (unused != null) wipe(unused);
-    final text = proof?.trim();
     final answer = await _call(
       'POST',
       '$factor/confirm',
-      body: {'name': name.trim(), 'credential': made.credential, if (text != null && text.isNotEmpty) 'proof': text},
+      body: {'name': name.trim(), 'credential': made.credential, 'proof': ?await kmProofWire(proof)},
     );
     final keys = answer['keys'];
     return [
@@ -252,8 +257,9 @@ class KmWebauthnEnrol {
 
   /// Makes a passkey and stores it. An authenticator that gives a PRF output also stores a wrap of the open account's root key, which
   /// opens the vault at sign-in; one that doesn't stores a passkey that only proves who is asking. Null when the person dismissed the
-  /// prompt.
-  Future<KmPasskeyRow?> addPasskey(String name, {String? proof}) async {
+  /// prompt. [proof] is the fresh proof, always, as for [addSecurityKey], and is resolved after the PRF wrap is made, right before the
+  /// request; a wrong one leaves the registration alive for five minutes, so a caller may ask again with a new proof.
+  Future<KmPasskeyRow?> addPasskey(String name, {KmFreshProof? proof}) async {
     const passkeys = '/account/passkeys';
     final options = _optionsOf(await _call('POST', '$passkeys/options'));
     final made = await creator.create(options, connection.server, prf: true);
@@ -272,11 +278,10 @@ class KmWebauthnEnrol {
         );
         prf = {'wrappedKey': b64urlEncode(wrapped), 'keyVersion': account.keyVersion};
       }
-      final text = proof?.trim();
       final answer = await _call(
         'POST',
         passkeys,
-        body: {'name': name.trim(), 'credential': made.credential, 'prf': ?prf, if (text != null && text.isNotEmpty) 'proof': text},
+        body: {'name': name.trim(), 'credential': made.credential, 'prf': ?prf, 'proof': ?await kmProofWire(proof)},
       );
       return KmPasskeyRow.fromJson(answer);
     } finally {

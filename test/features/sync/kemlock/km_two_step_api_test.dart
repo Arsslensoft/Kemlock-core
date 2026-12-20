@@ -4,6 +4,9 @@ library;
 // The account's second steps and passkeys (`routes/two_step.rs`, `routes/passkeys.rs`): what is read, and what each change
 // sends, with its fresh proof where one is on.
 import 'package:http/http.dart' as http;
+import 'package:kemlock_core/features/sync/kemlock/km_account_changes.dart' show KmAccountError, KmAccountIssue;
+import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_fresh_proof.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_two_step_api.dart';
 import 'package:test/test.dart';
 
@@ -72,31 +75,69 @@ void main() {
     expect([for (final method in list.methods) method.managed], [true, true, false]);
   });
 
-  test('the authenticator app is begun, then turned on by a code, with a proof when another step is on', () async {
+  test('the authenticator app is begun, then turned on by a code with a fresh proof of any kind', () async {
     final begin = await api.totpBegin();
     expect(begin.secret, 'KQ7M4XZP');
     expect(begin.uri, startsWith('otpauth://totp/'));
 
-    await api.totpConfirm(' 123456 ');
-    await api.totpConfirm('123456', proof: ' 999 ');
+    await api.totpConfirm(' 123456 ', proof: const KmFreshProof.code(' 999 '));
+    await api.totpConfirm('123456', proof: const KmFreshProof.password({'loginState': 'LS', 'finalization': 'Zmlu'}));
+    await api.totpConfirm('123456', proof: const KmFreshProof.webauthn({'id': 'cred-1'}));
+    await api.totpConfirm('123456');
     await api.totpOff(' 888 ');
 
     final confirms = seen.where((s) => s.path == '/account/two-factor/totp/confirm').toList();
-    expect(confirms.first.body, {'code': '123456'});
-    expect(confirms.last.body, {'code': '123456', 'proof': '999'});
+    expect(confirms[0].body, {'code': '123456', 'proof': '999'});
+    expect(confirms[1].body, {
+      'code': '123456',
+      'proof': {
+        'password': {'loginState': 'LS', 'finalization': 'Zmlu'},
+      },
+    });
+    expect(confirms[2].body, {
+      'code': '123456',
+      'proof': {
+        'webauthn': {'id': 'cred-1'},
+      },
+    });
+    expect(confirms[3].body, {'code': '123456'}, reason: 'only an account with nothing to prove with leaves it out');
     expect(seen.last.method, 'DELETE');
     expect(seen.last.body, {'proof': '888'});
+  });
+
+  test('a password proof is not run again after a 401: its login state is spent', () async {
+    final seen = <Seen>[];
+    final once = KmTwoStepApi(
+      testConnection((request, body) async => jsonResponse({'type': 'urn:kemlock:problem:unauthorized'}, 401), seen),
+    );
+
+    await expectLater(
+      once.totpConfirm('123456', proof: const KmFreshProof.password({'loginState': 'LS', 'finalization': 'Zmlu'})),
+      throwsA(isA<KmError>().having((e) => e.status, 'status', 401)),
+    );
+    expect(seen, hasLength(1), reason: 'no token renewal and replay of a spent login state');
   });
 
   test('the email step mails a code, confirms it with the address, and goes off with a proof', () async {
     await api.mailProof();
     await api.emailBegin(' me@example.com ');
-    await api.emailConfirm(' me@example.com ', ' 654321 ');
+    await api.emailConfirm(
+      ' me@example.com ',
+      ' 654321 ',
+      proof: const KmFreshProof.password({'loginState': 'LS', 'finalization': 'Zmlu'}),
+    );
     await api.emailOff('111');
 
     expect(seen[0].path, '/account/two-factor/proof');
     expect(seen[1].body, {'address': 'me@example.com'});
-    expect(seen[2].body, {'address': 'me@example.com', 'code': '654321'});
+    // The code mailed by begin is not the proof: the password proved again is a member of its own
+    expect(seen[2].body, {
+      'address': 'me@example.com',
+      'code': '654321',
+      'proof': {
+        'password': {'loginState': 'LS', 'finalization': 'Zmlu'},
+      },
+    });
     expect(seen[3].method, 'DELETE');
     expect(seen[3].path, '/account/two-factor/email');
     expect(seen[3].body, {'proof': '111'});
@@ -138,10 +179,43 @@ void main() {
     expect(passkeys.single.lastUsedAt, isNull);
 
     await api.renamePasskey(passkeys.single.id, ' Work phone ');
-    await api.removePasskey(passkeys.single.id);
+    await api.removePasskey(passkeys.single.id, const KmFreshProof.code(' 555 '));
     expect(seen[seen.length - 2].method, 'PATCH');
     expect(seen[seen.length - 2].body, {'name': 'Work phone'});
     expect(seen.last.method, 'DELETE');
     expect(seen.last.path, '/account/passkeys/77777777-7777-4777-8777-777777777777');
+    expect(seen.last.body, {'proof': '555'});
+  });
+
+  test('a passkey is removed on a key answer, or on a proof made late; a blank proof sends nothing', () async {
+    const id = '77777777-7777-4777-8777-777777777777';
+    await api.removePasskey(id, const KmFreshProof.webauthn({'id': 'cred-1'}));
+    expect(seen.last.body, {
+      'proof': {
+        'webauthn': {'id': 'cred-1'},
+      },
+    });
+
+    var made = 0;
+    await api.removePasskey(
+      id,
+      KmFreshProof.later(() {
+        made++;
+        return const KmFreshProof.password({'loginState': 'LS', 'finalization': 'Zmlu'});
+      }),
+    );
+    expect(made, 1);
+    expect(seen.last.body, {
+      'proof': {
+        'password': {'loginState': 'LS', 'finalization': 'Zmlu'},
+      },
+    });
+
+    final before = seen.length;
+    await expectLater(
+      api.removePasskey(id, const KmFreshProof.code('  ')),
+      throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.proofNeeded)),
+    );
+    expect(seen, hasLength(before));
   });
 }

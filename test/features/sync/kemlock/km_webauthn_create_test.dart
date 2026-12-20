@@ -13,6 +13,7 @@ import 'package:kemlock_core/crypto/bytes.dart';
 import 'package:kemlock_core/crypto/hkdf.dart';
 import 'package:kemlock_core/crypto/p256.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_fresh_proof.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_webauthn_create.dart';
 import 'package:test/test.dart';
 
@@ -245,7 +246,7 @@ void main() {
         connection: connection,
         account: testAccount(),
         creator: creator,
-      ).addSecurityKey(' YubiKey ', proof: ' 123456 ');
+      ).addSecurityKey(' YubiKey ', proof: const KmFreshProof.code(' 123456 '));
 
       expect(creator.asked.single.prf, isFalse);
       expect(keys!.single.name, 'YubiKey');
@@ -333,6 +334,83 @@ void main() {
 
       expect(row!.prf, isFalse);
       expect((seen.last.body! as Map<String, Object?>).containsKey('prf'), isFalse);
+    });
+
+    const password = {'loginState': 'LS', 'finalization': 'Zmlu'};
+
+    test('a security key sends a password proof that is made after the key was touched', () async {
+      final seen = <Seen>[];
+      final connection = testConnection((request, body) async {
+        final route = request.url.path.replaceFirst('/kem/v1', '');
+        if (route == '/account/two-factor/webauthn') {
+          return jsonResponse({
+            'options': {'challenge': 'Y2g'},
+          });
+        }
+        return jsonResponse({'enabled': true, 'keys': <Object?>[]});
+      }, seen);
+      final creator = _Creator((credential: _credential(), prfOutput: null));
+      var touchedWhenMade = -1;
+
+      await KmWebauthnEnrol(connection: connection, account: testAccount(), creator: creator).addSecurityKey(
+        'Key',
+        proof: KmFreshProof.later(() {
+          touchedWhenMade = creator.asked.length;
+          return const KmFreshProof.password(password);
+        }),
+      );
+
+      expect(touchedWhenMade, 1, reason: 'a login state is short-lived: the proof is made once the authenticator answered');
+      expect((seen.last.body! as Map<String, Object?>)['proof'], {'password': password});
+    });
+
+    test('a passkey sends a key answer as its proof, after the PRF wrap', () async {
+      final seen = <Seen>[];
+      final connection = testConnection((request, body) async {
+        final route = request.url.path.replaceFirst('/kem/v1', '');
+        if (route == '/account/passkeys/options') {
+          return jsonResponse({
+            'options': {'challenge': 'Y2g'},
+          });
+        }
+        return jsonResponse({'id': 'pk-3', 'name': 'Phone', 'prf': true});
+      }, seen);
+
+      await KmWebauthnEnrol(
+        connection: connection,
+        account: testAccount(),
+        creator: _Creator((credential: _credential(), prfOutput: Uint8List.fromList(List.filled(32, 2)))),
+      ).addPasskey('Phone', proof: const KmFreshProof.webauthn({'id': 'old-key'}));
+
+      final body = seen.last.body! as Map<String, Object?>;
+      expect(seen.last.path, '/account/passkeys');
+      expect(body['proof'], {
+        'webauthn': {'id': 'old-key'},
+      });
+      expect(body['prf'], isA<Map<String, Object?>>());
+    });
+
+    test('a refused password proof is not run again after a 401, and a wrong one leaves nothing stored', () async {
+      final seen = <Seen>[];
+      final connection = testConnection((request, body) async {
+        final route = request.url.path.replaceFirst('/kem/v1', '');
+        if (route == '/account/passkeys/options') {
+          return jsonResponse({
+            'options': {'challenge': 'Y2g'},
+          });
+        }
+        return jsonResponse({'type': 'urn:kemlock:problem:unauthorized'}, 401);
+      }, seen);
+
+      await expectLater(
+        KmWebauthnEnrol(
+          connection: connection,
+          account: testAccount(),
+          creator: _Creator((credential: _credential(), prfOutput: null)),
+        ).addPasskey('Phone', proof: const KmFreshProof.password(password)),
+        throwsA(isA<KmError>().having((e) => e.status, 'status', 401)),
+      );
+      expect(seen.map((s) => s.path), ['/account/passkeys/options', '/account/passkeys'], reason: 'no token renewal and second POST');
     });
   });
 }

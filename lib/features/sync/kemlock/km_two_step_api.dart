@@ -2,16 +2,20 @@
 /// and `passkeys.rs`): the authenticator app (a secret and an `otpauth` link, turned on by a code from it), the code
 /// mailed to an address, the account's security keys (listed and removed here), and the recovery code.
 ///
-/// A session alone may turn on the first step. Beside a step that is on, every change carries a fresh `proof`: a code of
-/// a step that is on (an authenticator code, the mailed code that [KmTwoStepApi.mailProof] sends, or the recovery code
-/// where the route takes it). A code works once. The server supports no YubiKey OTP and no Duo (a YubiKey is a security
+/// Every change that adds a sign-in method or a second step (the authenticator app, the email step, a security key, a passkey), and
+/// removing a passkey, carries a fresh `proof` ([KmFreshProof]): the master password proved again while no second step is on, else a
+/// proof of a step that is on (an authenticator code, the mailed code that [KmTwoStepApi.mailProof] sends, a key's answer, or the
+/// recovery code where the route takes it). A code works once. Only an account with nothing to prove with (made by single sign-on, no
+/// password, no step, no key) may leave the proof out of an add. The server supports no YubiKey OTP and no Duo (a YubiKey is a security
 /// key, FIDO2), so those names, which an old account may still list, are only ever reported, never handled.
 ///
 /// Pure Dart, no Flutter.
 library;
 
 import '../../../models/json.dart';
+import 'km_account_changes.dart' show KmAccountError, KmAccountIssue;
 import 'km_api.dart';
+import 'km_fresh_proof.dart';
 
 const _factor = '/account/two-factor';
 
@@ -120,9 +124,9 @@ class KmTwoStepApi {
     );
   }
 
-  Map<String, Object?> _withProof(Map<String, Object?> body, String? proof) {
-    final text = proof?.trim();
-    return {...body, if (text != null && text.isNotEmpty) 'proof': text};
+  Future<Map<String, Object?>> _withProof(Map<String, Object?> body, KmFreshProof? proof) async {
+    final wire = await kmProofWire(proof);
+    return {...body, 'proof': ?wire};
   }
 
   /// Mails the one-time code that proves the owner, which every turning off takes as its proof.
@@ -141,9 +145,9 @@ class KmTwoStepApi {
     return KmTotpEnrolment(secret: secret, uri: uri);
   }
 
-  /// Turns the authenticator app on with a code from it. Beside another step that is on, [proof] is the fresh proof.
-  Future<void> totpConfirm(String code, {String? proof}) async {
-    await _call('POST', '$_factor/totp/confirm', body: _withProof({'code': code.trim()}, proof));
+  /// Turns the authenticator app on with a code from it. [proof] is the fresh proof, always: the password while no step is on.
+  Future<void> totpConfirm(String code, {KmFreshProof? proof}) async {
+    await _call('POST', '$_factor/totp/confirm', body: await _withProof({'code': code.trim()}, proof));
   }
 
   /// Turns the authenticator app off. [proof] is a fresh proof (a mailed code, or the recovery code).
@@ -158,8 +162,9 @@ class KmTwoStepApi {
     await _call('POST', '$_factor/email', body: {'address': address.trim()});
   }
 
-  Future<void> emailConfirm(String address, String code, {String? proof}) async {
-    await _call('POST', '$_factor/email/confirm', body: _withProof({'address': address.trim(), 'code': code.trim()}, proof));
+  /// Turns the email step on. [code] is the one mailed to [address] by [emailBegin], not the proof: [proof] is a separate fresh proof.
+  Future<void> emailConfirm(String address, String code, {KmFreshProof? proof}) async {
+    await _call('POST', '$_factor/email/confirm', body: await _withProof({'address': address.trim(), 'code': code.trim()}, proof));
   }
 
   Future<void> emailOff(String proof) async {
@@ -215,7 +220,12 @@ class KmTwoStepApi {
     await _call('PATCH', '/account/passkeys/${kmPathSegment(id, label: 'passkeyId')}', body: {'name': name.trim()});
   }
 
-  Future<void> removePasskey(String id) async {
-    await _call('DELETE', '/account/passkeys/${kmPathSegment(id, label: 'passkeyId')}');
+  /// Removes the passkey [id]. The server always wants a fresh [proof] (a passkey-only account proves with a key's answer); a blank one
+  /// throws `KmAccountError(proofNeeded)` before anything is sent.
+  Future<void> removePasskey(String id, KmFreshProof proof) async {
+    final path = kmPathSegment(id, label: 'passkeyId');
+    final wire = await proof.resolve();
+    if (wire == null) throw const KmAccountError(KmAccountIssue.proofNeeded);
+    await _call('DELETE', '/account/passkeys/$path', body: {'proof': wire});
   }
 }
