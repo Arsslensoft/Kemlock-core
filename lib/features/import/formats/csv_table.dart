@@ -12,7 +12,7 @@ import 'foreign_items.dart';
 /// [header] as importers compare column names: lower case, letters and digits only.
 String csvKey(String header) => header.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
 
-final _guard = RegExp(r"^'[=+\-@\t\r]");
+final _guard = RegExp(r"^'+[=+\-@\t\r]");
 
 final _secretName = RegExp(
   r'password|passwd|pin\b|secret|private|cvv|cvc|security ?code|token|otp|passphrase|license ?key',

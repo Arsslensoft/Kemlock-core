@@ -16,8 +16,15 @@ const loginCsvHeader = 'folder,favorite,type,name,notes,fields,reprompt,login_ur
 
 final _needsQuotes = RegExp('[",\r\n]');
 
-/// What a spreadsheet takes for a formula when a cell starts with it: `=`, `+`, `-`, `@`, a tab or a carriage return.
-final _formula = RegExp(r'^[=+\-@\t\r]');
+/// What a spreadsheet takes for a formula when a cell starts with it: `=`, `+`, `-`, `@`, a tab or a carriage return. A cell that
+/// starts with the guard's own `'` before one of them is guarded again, so that the reader, which takes one `'` off, gives back
+/// what was written.
+final _formula = RegExp(r"^'*[=+\-@\t\r]");
+
+/// A phone number or a plain number (`+33 6 12 34 56 78`, `-12.5`): one leading sign, then only digits, spaces and dots, so no
+/// second operator for a spreadsheet to run (`+1-555-123-4567` is a sum). It is written as it is and not as `'+33…`, which
+/// another manager would show with the quote.
+final _plainNumber = RegExp(r'^[+-]\d[\d .]*$');
 
 /// Bitwarden's `fields` column: a line `name: value` for each custom field that has a name.
 String? _fieldLines(List<CustomField> fields) {
@@ -32,7 +39,7 @@ String? _fieldLines(List<CustomField> fields) {
 /// cell is a password, which is written exactly as it is.
 String _field(String? value, {bool exact = false}) {
   var text = value ?? '';
-  if (!exact && _formula.hasMatch(text)) text = "'$text";
+  if (!exact && _formula.hasMatch(text) && !_plainNumber.hasMatch(text)) text = "'$text";
   return _needsQuotes.hasMatch(text) ? '"${text.replaceAll('"', '""')}"' : text;
 }
 
