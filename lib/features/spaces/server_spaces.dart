@@ -62,6 +62,7 @@ import '../../crypto/account/kem1.dart';
 import '../../crypto/account/manifest.dart';
 import '../../crypto/account/manifest_compare.dart';
 import '../../crypto/bytes.dart' show constantTimeEquals;
+import '../../models/json.dart' show asInt;
 import '../sync/kemlock/km_account.dart';
 import '../sync/kemlock/km_api.dart';
 import '../sync/kemlock/km_cache.dart';
@@ -1312,7 +1313,13 @@ class KmSpaceSync {
         keyVersion: wire.keyVersion,
         hash: '',
         entryId: existing?.entryId,
-        deletedAt: wire.deletedAt ?? existing?.deletedAt ?? seenAt,
+        deletedAt: clampedDeletedAt(
+          wire: wire.deletedAt,
+          existing: existing?.deletedAt,
+          seenAt: seenAt,
+          lastEdit: asInt(existing?.entry?['updatedAt']) ?? asInt(existing?.entry?['addedAt']),
+          now: clock().millisecondsSinceEpoch,
+        ),
         extra: extra,
       );
       return;

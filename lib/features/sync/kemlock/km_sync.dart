@@ -50,6 +50,7 @@ import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/kem1.dart';
 import '../../../crypto/account/manifest.dart';
 import '../../../crypto/account/manifest_compare.dart';
+import '../../../models/json.dart' show asInt;
 import '../../spaces/space_head_store.dart' show SpaceAnchors;
 import '../removal_guard.dart';
 import '../sync.dart';
@@ -228,7 +229,7 @@ class KmScopeSync {
     }
     final stored = await loadCache();
     final work = stored.copy();
-    await _pull(work, min(now, lastSyncAt ?? now));
+    await _pull(work, min(now, lastSyncAt ?? now), now);
     await _checkManifest(work, stored, now);
 
     final itemId = kmItemId(kmEntryId(entry), crypto.owner);
@@ -295,7 +296,7 @@ class KmScopeSync {
     final work = stored.copy();
     // A deletion first seen now happened after the last sync that didn't see it
     final seenAt = min(now, state.lastSyncAt ?? now);
-    final siblings = await _pull(work, seenAt);
+    final siblings = await _pull(work, seenAt, now);
     await _checkManifest(work, stored, now);
     final joined = await _mergeSiblings(work, siblings, now, seenAt);
 
@@ -463,7 +464,7 @@ class KmScopeSync {
   // ─── Step 2: the delta ─────────────────────────────────────────────────
 
   /// Reads every page since the cursor into [work]; returns the sets of siblings the last page listed.
-  Future<List<KmSiblingSet>> _pull(KmCache work, int seenAt) async {
+  Future<List<KmSiblingSet>> _pull(KmCache work, int seenAt, int now) async {
     var since = work.cursor;
     var full = false;
     var siblings = const <KmSiblingSet>[];
@@ -493,7 +494,7 @@ class KmScopeSync {
         return siblings;
       }
       for (final item in page.items) {
-        await _apply(work, item, seenAt, reopen);
+        await _apply(work, item, seenAt, now, reopen);
       }
       work.cursor = page.cursor;
       siblings = page.siblings;
@@ -504,7 +505,7 @@ class KmScopeSync {
     }
   }
 
-  Future<void> _apply(KmCache work, KmWireItem wire, int seenAt, Set<String> reopen) async {
+  Future<void> _apply(KmCache work, KmWireItem wire, int seenAt, int now, Set<String> reopen) async {
     final existing = work.items[wire.id];
     final sum = wire.deleted ? '' : b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
     if (existing != null) {
@@ -522,8 +523,15 @@ class KmScopeSync {
         keyVersion: wire.keyVersion,
         hash: '',
         entryId: existing?.entryId,
-        // The server's own date when it gives one; else the last sync before this phone saw the deletion
-        deletedAt: wire.deletedAt ?? existing?.deletedAt ?? seenAt,
+        // The server's own date when it gives one; else the last sync before this phone saw the deletion. Not before the
+        // copy this phone held was last edited, nor so old that the cleaning drops it, nor in the future: nothing signs it
+        deletedAt: clampedDeletedAt(
+          wire: wire.deletedAt,
+          existing: existing?.deletedAt,
+          seenAt: seenAt,
+          lastEdit: asInt(existing?.entry?['updatedAt']) ?? asInt(existing?.entry?['addedAt']),
+          now: now,
+        ),
       );
       return;
     }

@@ -12,10 +12,13 @@
 /// Pure Dart, no Flutter.
 library;
 
+import 'dart:math' show max, min;
+
 import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/manifest_compare.dart';
 import '../../../models/json.dart';
 import '../removal_guard.dart' show LostRun;
+import '../sync_merge.dart' show tombstoneTtlMs;
 
 /// One item as this phone holds it.
 class KmCachedItem {
@@ -133,6 +136,16 @@ class KmCachedItem {
     if (opaque) 'opaque': true,
     ...extra,
   };
+}
+
+/// The date a phone gives a tombstone the server sent: the server's [wire] date when it gives one, else the date [existing]
+/// held, else [seenAt], then clamped. No manifest covers the date, so a server could give a deletion any date: one old enough
+/// that the cleaning drops it before it deletes the phone's copy, or one before the copy's last edit, which the edit then
+/// outlives. So the date is never before the held copy's last edit ([lastEdit]), never in the last day of the retention
+/// that the cleaning keeps tombstones for, and never after [now].
+int clampedDeletedAt({int? wire, int? existing, required int seenAt, int? lastEdit, required int now}) {
+  final floor = max(now - tombstoneTtlMs + const Duration(days: 1).inMilliseconds, lastEdit ?? 0);
+  return min(now, max(wire ?? existing ?? seenAt, floor));
 }
 
 /// What a Kemlock Server sync keeps between runs.
