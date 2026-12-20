@@ -1,0 +1,49 @@
+@TestOn('vm')
+library;
+
+// Exact and Starts with compare an address as the browser shows it: a bare origin has a `/` path, and a default port is no port.
+import 'package:kemlock_core/core/website_rules.dart';
+import 'package:kemlock_core/models/website_rule.dart';
+import 'package:test/test.dart';
+
+void main() {
+  test('exact matches a bare origin as the browser shows it, with a slash', () {
+    const exact = WebsiteRule('https://example.com', match: WebsiteMatch.exact);
+    expect(fillsOn(exact, 'https://example.com/'), isTrue);
+    expect(fillsOn(exact, 'https://example.com'), isTrue);
+    expect(fillsOn(exact, 'https://example.com/login'), isFalse);
+    expect(fillsOn(const WebsiteRule('https://example.com/', match: WebsiteMatch.exact), 'https://example.com'), isTrue);
+  });
+
+  test('a default port is the same as none, in the rule and in the address, and another port is another site', () {
+    const exact = WebsiteRule('https://example.com', match: WebsiteMatch.exact);
+    const typedPort = WebsiteRule('https://example.com:443/', match: WebsiteMatch.exact);
+    expect(fillsOn(typedPort, 'https://example.com/'), isTrue);
+    expect(fillsOn(exact, 'https://example.com:443/'), isTrue);
+    expect(fillsOn(exact, 'https://example.com:8443/'), isFalse);
+    expect(fillsOn(const WebsiteRule('http://example.com:80', match: WebsiteMatch.exact), 'http://example.com/'), isTrue);
+    expect(fillsOn(const WebsiteRule('https://example.com:80', match: WebsiteMatch.exact), 'https://example.com/'), isFalse);
+  });
+
+  test('starts with a bare origin matches every path and query of it, and nothing under another host', () {
+    const start = WebsiteRule('https://example.com', match: WebsiteMatch.startsWith);
+    expect(fillsOn(start, 'https://example.com/anything?x=1'), isTrue);
+    expect(fillsOn(start, 'https://example.com?next=1'), isTrue);
+    expect(fillsOn(start, 'https://example.com.evil.example/'), isFalse);
+    const path = WebsiteRule('https://example.com/app', match: WebsiteMatch.startsWith);
+    expect(fillsOn(path, 'https://example.com/application'), isTrue);
+    expect(fillsOn(path, 'https://example.com/other'), isFalse);
+  });
+
+  test('a rule with no scheme keeps its port, as no scheme says which port is the default', () {
+    const exact = WebsiteRule('example.com:80', match: WebsiteMatch.exact);
+    expect(fillsOn(exact, 'https://example.com:80/'), isTrue);
+    expect(fillsOn(exact, 'http://example.com/', allowHttp: true), isFalse, reason: 'the address shows no port: a rule for :80 is not it');
+    const eight = WebsiteRule('example.com:8080/', match: WebsiteMatch.exact);
+    expect(fillsOn(eight, 'https://example.com:8080/'), isTrue);
+    expect(fillsOn(eight, 'https://example.com/'), isFalse);
+    const start = WebsiteRule('example.com:8443', match: WebsiteMatch.startsWith);
+    expect(fillsOn(start, 'https://example.com:8443/app'), isTrue);
+    expect(fillsOn(start, 'https://example.com/app'), isFalse);
+  });
+}

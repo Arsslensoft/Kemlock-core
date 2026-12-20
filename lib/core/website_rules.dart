@@ -757,7 +757,15 @@ class _Address {
     }
     if (host.endsWith('.')) host = host.substring(0, host.length - 1);
     if (host.isEmpty || host.startsWith('.') || host.endsWith('.') || host.contains('..')) return null;
-    final cleanAuthority = port == null ? host : '$host:$port';
+    // As a browser shows it: a default port is not written, and an address with no path has `/`. Without a scheme there is no
+    // default, so a port a rule is saved with stays
+    final defaultPorts = switch (scheme) {
+      'http' => const [80],
+      'https' => const [443],
+      _ => const <int>[],
+    };
+    final cleanAuthority = port == null || defaultPorts.contains(port) ? host : '$host:$port';
+    if (rest.isEmpty || rest.startsWith('?') || rest.startsWith('#')) rest = '/$rest';
     return _Address(scheme, host, port, rest, cleanAuthority);
   }
 
@@ -867,7 +875,7 @@ bool fillsOn(
     case WebsiteMatch.startsWith:
       final schemeOk = saved.scheme == null ? _schemeAllowed(saved, seen, allowHttp: allowHttp) : seen.scheme == saved.scheme;
       if (!schemeOk || seen.authority != saved.authority) return false;
-      return saved.rest.isEmpty || seen.rest.startsWith(saved.rest);
+      return seen.rest.startsWith(saved.rest);
     case WebsiteMatch.exact:
       final schemeOk = saved.scheme == null ? _schemeAllowed(saved, seen, allowHttp: allowHttp) : seen.scheme == saved.scheme;
       return schemeOk && seen.authority == saved.authority && seen.rest == saved.rest;
