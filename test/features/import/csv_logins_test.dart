@@ -191,6 +191,28 @@ void main() {
       expect(back.notes.single.title, 'Wifi');
     });
 
+    test('leaves out a "never" website and a pattern, which an address column would turn into sites to fill on', () {
+      final guarded = Login(
+        id: 'l3',
+        name: 'Bank',
+        username: 'me',
+        uris: const [
+          WebsiteRule('https://bank.example'),
+          WebsiteRule('phish.example', match: WebsiteMatch.never),
+          WebsiteRule(r'^https://pay\.example/.*', match: WebsiteMatch.regularExpression),
+          WebsiteRule('later.example', match: 42),
+        ],
+        addedAt: 1,
+      );
+
+      final text = exportLoginsCsv([guarded], const []);
+
+      expect(parseCsv(text)[1][7], 'https://bank.example');
+      expect(text, isNot(contains('phish.example')));
+      expect(csvLeftOutRules([guarded]), 3);
+      expect(_read(text).logins.single.rules.map((rule) => rule.uri), ['https://bank.example']);
+    });
+
     test('guards every cell but the password against being run as a formula, and the reader takes the guard off', () {
       final risky = Login(
         id: 'l9',

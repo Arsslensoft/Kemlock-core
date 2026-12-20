@@ -40,11 +40,22 @@ String _field(String? value, {bool exact = false}) {
 String _row(List<String?> fields, {int exact = -1}) =>
     [for (final (i, field) in fields.indexed) _field(field, exact: i == exact)].join(',');
 
+/// How many websites of the live [logins] [exportLoginsCsv] leaves out, for the export warning: a column of addresses can't say
+/// "never fill here", hold a pattern or a rule of a later version, and the reader would take such an address for a plain site
+/// to fill on. (A default rule, a base domain, a host, "starts with" and "exact" are written, as the address.)
+int csvLeftOutRules(List<Login> logins) => [
+  for (final login in liveItems(logins))
+    for (final rule in login.rules)
+      if (!rule.fillsOnHost) rule,
+].length;
+
 /// [logins] and [notes] as CSV. Every cell but the password is guarded against being run as a spreadsheet formula: a leading `'` goes
 /// before `=`, `+`, `-`, `@`, a tab or a carriage return, and the reader takes it off again. The password is written exactly as it is,
 /// so one that starts with such a character is as it was (the caller's warning says so). Each login has its linked code in `login_totp`
 /// (an otpauth:// link; Steam as `steam://`, and none for an HOTP code, which the field can't carry). A tag becomes the
-/// folder, the first of them, nested as `A/B`. Items in the Trash are left out of every export but a Kemlock JSON one that asks for them.
+/// folder, the first of them, nested as `A/B`. A website that doesn't fill on a host ("never", a regular expression, a rule of a later
+/// version) is left out of `login_uri`: written as an address it would turn into a site the login fills on (see [csvLeftOutRules]).
+/// Items in the Trash are left out of every export but a Kemlock JSON one that asks for them.
 String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<SecureNote> notes = const []}) {
   final byId = {for (final account in accounts) account.id: account};
   String? folder(List<String>? tags) => tags == null || tags.isEmpty ? null : tags.first.replaceAll(' / ', '/');
@@ -59,6 +70,10 @@ String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<Secu
         totp = null;
       }
     }
+    final sites = [
+      for (final rule in login.rules)
+        if (rule.fillsOnHost) rule.uri,
+    ].join('\n');
     lines.add(
       _row([
         folder(login.tags),
@@ -68,7 +83,7 @@ String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<Secu
         login.note,
         _fieldLines(login.fields),
         '0',
-        [for (final rule in login.rules) rule.uri].join('\n'),
+        sites,
         login.username,
         login.password,
         totp,
