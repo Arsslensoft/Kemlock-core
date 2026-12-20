@@ -874,11 +874,11 @@ List<Contact> _dropDuplicateContacts(List<Contact> contacts, Map<String, int> to
     }
     tombs[gone.id] = now;
   }
-  final kept = {for (final account in seen.values) account.id: account};
+  final keptById = {for (final account in seen.values) account.id: account};
   return (
     accounts: [
       for (final account in accounts)
-        if (!dropped.containsKey(account.id)) kept[account.id] ?? account,
+        if (!dropped.containsKey(account.id)) keptById[account.id] ?? account,
     ],
     replaced: dropped,
   );
