@@ -482,29 +482,29 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
   tombs.removeWhere((_, when) => when < at - tombstoneTtlMs);
 
   final deduplicated = _dropDuplicateAccounts(
-    _mergeEntries(local.accounts, remote?.accounts ?? const <OtpAccount>[], tombs, ceiling: ceiling, combine: _keepCounter),
+    _mergeEntries(local.accounts, _trashedNoLaterThan(remote?.accounts, ceiling), tombs, ceiling: ceiling, combine: _keepCounter),
     tombs,
     at,
   );
   final accounts = deduplicated.accounts;
-  final backupServices = _mergeEntries(local.backupServices, remote?.backupServices ?? const <BackupService>[], tombs, ceiling: ceiling);
-  final keys = _mergeEntries(local.keys, remote?.keys ?? const <VaultKey>[], tombs, ceiling: ceiling);
-  final notes = _mergeEntries(local.notes, remote?.notes ?? const <SecureNote>[], tombs, ceiling: ceiling);
-  final passkeys = _mergeEntries(local.passkeys, remote?.passkeys ?? const <Passkey>[], tombs, ceiling: ceiling);
-  final keyAccounts = _mergeEntries(local.keyAccounts, remote?.keyAccounts ?? const <KeyAccount>[], tombs, ceiling: ceiling);
+  final backupServices = _mergeEntries(local.backupServices, _trashedNoLaterThan(remote?.backupServices, ceiling), tombs, ceiling: ceiling);
+  final keys = _mergeEntries(local.keys, _trashedNoLaterThan(remote?.keys, ceiling), tombs, ceiling: ceiling);
+  final notes = _mergeEntries(local.notes, _trashedNoLaterThan(remote?.notes, ceiling), tombs, ceiling: ceiling);
+  final passkeys = _mergeEntries(local.passkeys, _trashedNoLaterThan(remote?.passkeys, ceiling), tombs, ceiling: ceiling);
+  final keyAccounts = _mergeEntries(local.keyAccounts, _trashedNoLaterThan(remote?.keyAccounts, ceiling), tombs, ceiling: ceiling);
   final contacts = _dropDuplicateContacts(
-    _mergeEntries(local.contacts, remote?.contacts ?? const <Contact>[], tombs, ceiling: ceiling, combine: _withBothKeys),
+    _mergeEntries(local.contacts, _trashedNoLaterThan(remote?.contacts, ceiling), tombs, ceiling: ceiling, combine: _withBothKeys),
     tombs,
     at,
   );
   final logins = _relinked(
-    _mergeEntries(local.logins, remote?.logins ?? const <Login>[], tombs, ceiling: ceiling, combine: _keepLosingPassword),
+    _mergeEntries(local.logins, _trashedNoLaterThan(remote?.logins, ceiling), tombs, ceiling: ceiling, combine: _keepLosingPassword),
     deduplicated.replaced,
     at,
   );
-  final cards = _mergeEntries(local.cards, remote?.cards ?? const <PaymentCard>[], tombs, ceiling: ceiling);
-  final identities = _mergeEntries(local.identities, remote?.identities ?? const <Identity>[], tombs, ceiling: ceiling);
-  final files = _mergeEntries(local.files, remote?.files ?? const <VaultFile>[], tombs, ceiling: ceiling);
+  final cards = _mergeEntries(local.cards, _trashedNoLaterThan(remote?.cards, ceiling), tombs, ceiling: ceiling);
+  final identities = _mergeEntries(local.identities, _trashedNoLaterThan(remote?.identities, ceiling), tombs, ceiling: ceiling);
+  final files = _mergeEntries(local.files, _trashedNoLaterThan(remote?.files, ceiling), tombs, ceiling: ceiling);
   final settings = _mergeEntries(
     local.settings,
     remote?.settings ?? const <ReportSettings>[],
@@ -723,6 +723,15 @@ OtpAccount _keepCounter(OtpAccount winner, OtpAccount other) {
   if (winner.type != OtpType.hotp) return winner;
   final counter = max(winner.counter ?? 0, other.counter ?? 0);
   return counter == (winner.counter ?? 0) ? winner : winner.copyWith(counter: counter);
+}
+
+/// [remote]'s items with a `trashedAt` past [ceiling] read as trashed at [ceiling]: a date far ahead would keep the item out of the
+/// purge for ever, as a change date past [ceiling] would win every later edit.
+List<T> _trashedNoLaterThan<T extends Trashable<T>>(List<T>? remote, int ceiling) {
+  return [
+    for (final item in remote ?? <T>[])
+      if (item.trashedAt case final at? when at > ceiling) item.withTrashedAt(ceiling) else item,
+  ];
 }
 
 List<T> _mergeEntries<T extends VaultEntry<T>>(

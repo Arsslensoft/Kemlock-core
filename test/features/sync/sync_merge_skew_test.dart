@@ -16,14 +16,23 @@ Login _login({String password = 'pw', required int updatedAt}) =>
 
 void main() {
   test('an item dated a year ahead is stored five minutes ahead, so an edit made now after it still wins later', () {
-    final remote = SyncDoc(logins: [_login(password: 'pinned', updatedAt: _now + _year)]);
+    final remote = SyncDoc(
+      logins: [_login(password: 'pinned', updatedAt: _now + _year)],
+    );
     final first = mergeScope(const Lists(), const [], remote, now: _now).doc;
     expect(first.logins.single.password, 'pinned');
     expect(first.logins.single.changedAt, _now + 5 * _minute);
 
     // An edit ten minutes later is newer than the clamped date, as it was not of the year-ahead one
     final later = _now + 10 * _minute;
-    final merged = mergeScope(Lists(logins: [_login(password: 'edited', updatedAt: later)]), const [], first, now: later).doc;
+    final merged = mergeScope(
+      Lists(
+        logins: [_login(password: 'edited', updatedAt: later)],
+      ),
+      const [],
+      first,
+      now: later,
+    ).doc;
     expect(merged.logins.single.password, 'edited');
   });
 
@@ -33,11 +42,31 @@ void main() {
   });
 
   test('a tombstone dated a year ahead is read as five minutes ahead, and a later edit outlives it', () {
-    final remote = SyncDoc(deleted: [Tombstone(id: 'l1', at: _now + _year)]);
-    final merged = mergeScope(Lists(logins: [_login(updatedAt: _now + 10 * _minute)]), const [], remote, now: _now + 10 * _minute).doc;
-    expect(merged.logins.single.id, 'l1', reason: 'edited after the (clamped) deletion');
-    final kept = mergeScope(Lists(logins: [_login(updatedAt: _now - _minute)]), const [], remote, now: _now).doc;
+    final remote = SyncDoc(
+      deleted: [Tombstone(id: 'l1', at: _now + _year)],
+    );
+    final edited = mergeScope(
+      Lists(logins: [_login(updatedAt: _now + 10 * _minute)]),
+      const [],
+      remote,
+      now: _now,
+    ).doc;
+    expect(edited.logins.single.id, 'l1', reason: 'edited after the (clamped) deletion');
+    final kept = mergeScope(
+      Lists(logins: [_login(updatedAt: _now - _minute)]),
+      const [],
+      remote,
+      now: _now,
+    ).doc;
     expect(kept.logins, isEmpty, reason: 'edited before it');
     expect(kept.deleted.single.at, _now + 5 * _minute);
+  });
+
+  test('a trashedAt a year ahead is read as five minutes ahead, so the item still leaves the Trash', () {
+    final remote = SyncDoc(logins: [_login(updatedAt: _now).withTrashedAt(_now + _year)]);
+    final merged = mergeScope(const Lists(), const [], remote, now: _now).doc;
+    expect(merged.logins.single.trashedAt, _now + 5 * _minute);
+    final inside = SyncDoc(logins: [_login(updatedAt: _now).withTrashedAt(_now + 4 * _minute)]);
+    expect(mergeScope(const Lists(), const [], inside, now: _now).doc.logins.single.trashedAt, _now + 4 * _minute);
   });
 }
