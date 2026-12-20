@@ -35,6 +35,10 @@ String? textOf(Object? value) {
   return text.isEmpty ? null : text;
 }
 
+/// [value] as a secret (a password, a PIN, a hidden field): a string exactly as it was written, with the space at its ends, since
+/// a password may have it; null for anything but a string or number, and for nothing.
+String? secretOf(Object? value) => value is String ? (value.isEmpty ? null : value) : textOf(value);
+
 /// [value] as a note: a string exactly as it was written, unless it is only space; null for anything else.
 String? noteOf(Object? value) => value is String && value.trim().isNotEmpty ? value : null;
 
@@ -84,10 +88,11 @@ String? isoDate(Object? value, {bool seconds = false}) {
   return match?.group(0);
 }
 
-/// A custom field, or null when it has no name or nothing in it. A [hidden] one is shown masked.
+/// A custom field, or null when it has no name or nothing in it. A [hidden] one is shown masked, and its value is kept as it was
+/// written ([secretOf]); any other is trimmed.
 CustomField? customField(String? name, Object? value, {bool hidden = false, bool checkbox = false}) {
   final label = name?.trim() ?? '';
-  final text = value is bool ? '$value' : textOf(value);
+  final text = value is bool ? '$value' : (hidden ? secretOf(value) : textOf(value));
   if (label.isEmpty || text == null) return null;
   return CustomField(
     name: label,

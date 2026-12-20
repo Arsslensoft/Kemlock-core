@@ -62,7 +62,8 @@ _Field _field(Map<String, Object?> raw) {
   } else if (inner is Map<String, Object?> || inner is List<Object?>) {
     text = null;
   } else {
-    text = textOf(inner);
+    // A concealed value is a secret, kept as it was written
+    text = kind == 'concealed' ? secretOf(inner) : textOf(inner);
   }
   return _Field(textOf(raw['id']) ?? '', textOf(raw['title']) ?? textOf(raw['name']) ?? '', kind, inner, text);
 }
@@ -121,6 +122,9 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
     case '001' || '005':
       String? designated(String name) =>
           textOf(loginFields.where((field) => field['designation'] == name).map((field) => field['value']).nonNulls.firstOrNull);
+      // A password is read raw: the space at its ends is part of it
+      String? designatedSecret(String name) =>
+          secretOf(loginFields.where((field) => field['designation'] == name).map((field) => field['value']).nonNulls.firstOrNull);
       final urls = [for (final url in _list(overview['urls'])) textOf(_map(url)['url']), textOf(overview['url'])];
       final totp = fields.where((field) => field.kind == 'totp' && field.text != null).firstOrNull;
       final extra = [
@@ -137,7 +141,7 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
       sink.addLogin(
         name: title,
         username: designated('username') ?? (category == '001' ? textOf(overview['subtitle']) : null),
-        password: designated('password') ?? (details['password'] is String ? details['password']! as String : null),
+        password: designatedSecret('password') ?? (details['password'] is String ? details['password']! as String : null),
         sites: websiteRules(urls),
         note: note,
         tags: tags,
