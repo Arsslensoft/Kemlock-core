@@ -15,6 +15,7 @@ import '../../../models/website_rule.dart';
 import '../../accounts/otpauth.dart';
 import '../importers.dart';
 import 'csv_table.dart' show looksSecret;
+import 'foreign_items.dart' show splitSiteRules;
 import 'import_extras.dart';
 
 /// The most rows a CSV file is read for, and the most text in one: a file over either is refused as not a CSV of logins.
@@ -253,7 +254,8 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
     final urls = _urls(address);
     final host = urls.isEmpty ? null : _hostOfUrl.firstMatch(urls.first)?.group(1);
     final loginName = title.isNotEmpty ? title : (host ?? (username.isNotEmpty ? username : '—'));
-    final rules = [for (final one in urls) WebsiteRule(one)];
+    final sites = splitSiteRules([for (final one in urls) WebsiteRule(one)]);
+    final rules = sites.rules;
     String? accountId;
     final code = _cell(row, totp);
     if (code.isNotEmpty) {
@@ -276,7 +278,7 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
         note: body.isEmpty ? null : body,
         tags: tags.isEmpty ? null : tags,
         pinned: _truthy(_cell(row, favorite)) ? true : null,
-        fields: _customFields(_cell(row, fieldsColumn, exact: true)),
+        fields: [..._customFields(_cell(row, fieldsColumn, exact: true)), ...sites.kept],
         accountId: accountId,
         source: Login.fromCsv,
         addedAt: at,

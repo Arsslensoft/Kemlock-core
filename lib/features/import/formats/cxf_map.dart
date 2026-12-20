@@ -29,6 +29,7 @@ import '../importers.dart';
 import 'cxf.dart';
 import 'cxf_passkey.dart';
 import 'cxf_ssh_key.dart';
+import 'foreign_items.dart' show splitSiteRules;
 import 'import_extras.dart';
 
 /// The most tags an imported item gets.
@@ -213,7 +214,8 @@ class _Mapper {
       for (final url in item.urls)
         if (url.trim().isNotEmpty) url.trim(),
     }.toList();
-    final rules = [for (final url in urls) WebsiteRule(url)];
+    final sites = splitSiteRules([for (final url in urls) WebsiteRule(url)]);
+    final rules = sites.rules;
     final name = title.isNotEmpty ? title : (urls.isNotEmpty ? urls.first : (auths.isEmpty ? '' : auths.first.valueOf('username') ?? ''));
 
     // The codes first, so the first login can be linked to the first of them
@@ -268,6 +270,7 @@ class _Mapper {
           passwordChangedAt: changedAt,
           source: document.exporterDisplayName,
           addedAt: addedAt,
+          fields: sites.kept,
         ),
       );
     }
