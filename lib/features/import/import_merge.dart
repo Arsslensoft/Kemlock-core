@@ -205,13 +205,16 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
 /// [ImportMode.merge], the vault's entries followed by the imported ones it
 /// doesn't have. Accounts match by their secret, so a held HOTP code takes
 /// the import's counter when that is higher, and services by id or by the
-/// same set of codes, whatever the service's name.
+/// same set of codes, whatever the service's name. An account of the import that the vault doesn't hold by its secret, but whose
+/// id a live account of the vault has (an older export of a code that was re-keyed since), is added under a new id from [newId]
+/// (a UUID by default), as [matchImport] does: two accounts must never share an id.
 ({List<OtpAccount> accounts, List<BackupService> backupServices}) mergeImport(
   ImportPreview preview, {
   required List<OtpAccount> accounts,
   required List<BackupService> services,
   required ImportMode mode,
   bool keepServices = false,
+  String Function()? newId,
 }) {
   if (mode == ImportMode.replace) {
     return (accounts: preview.accounts, backupServices: keepServices ? services : preview.backupServices);
@@ -226,11 +229,19 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
     }
   }
   final added = <OtpAccount>[];
+  final liveIds = {for (final account in liveItems(accounts)) account.id};
   for (final account in preview.accounts) {
     final secret = codeSecret(account);
     final at = secret == null ? null : index[secret];
     if (at == null) {
-      added.add(account);
+      if (liveIds.contains(account.id)) {
+        final fresh = account.copyWith(id: (newId ?? newUuid)());
+        liveIds.add(fresh.id);
+        added.add(fresh);
+      } else {
+        liveIds.add(account.id);
+        added.add(account);
+      }
     } else if (raisedCounter(held[at], account) case final counter?) {
       held[at] = held[at].copyWith(counter: counter);
     }
