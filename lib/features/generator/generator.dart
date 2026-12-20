@@ -128,7 +128,18 @@ String _withoutLookAlikes(String chars, bool avoid) =>
 /// The sets one character of each must be in the password, and the
 /// alphabet the rest is drawn from, for [choices] under [rules]. Rules that
 /// can't be met are left out, and [choices] made alone.
-({List<String> required, String alphabet, int length, int? maxConsecutive}) passwordPlan(PasswordChoices choices, [PasswordRules? rules]) {
+///
+/// A page's rules that leave an alphabet too narrow to be a password (fewer than 8 distinct characters, as `required: x;
+/// allowed: x` does) are left out as well, and [choices] are made at the length the page allows: its `maxlength` is always kept.
+/// [allowWeakRules] follows them anyway, for a caller that told the person the site only takes such a password.
+///
+/// `weak` is true when the page's rules shaped the plan and it has fewer than 64 bits (its length times the log of its
+/// alphabet's size), as a PIN of 6 digits or a password the page caps at 8 characters has: the caller can warn the person.
+({List<String> required, String alphabet, int length, int? maxConsecutive, bool weak}) passwordPlan(
+  PasswordChoices choices, [
+  PasswordRules? rules,
+  bool allowWeakRules = false,
+]) {
   final avoid = choices.avoidLookAlikes;
   final chosen = [
     _withoutLookAlikes(lowerChars, avoid),
@@ -141,6 +152,7 @@ String _withoutLookAlikes(String chars, bool avoid) =>
     alphabet: unionOf(chosen),
     length: choices.length.clamp(minPasswordLength, maxPasswordLength).toInt(),
     maxConsecutive: null as int?,
+    weak: false,
   );
   if (rules == null || rules.isEmpty) return plain;
 
@@ -168,17 +180,64 @@ String _withoutLookAlikes(String chars, bool avoid) =>
   final top = rules.maxLength ?? maxPasswordLength;
   final length = choices.length.clamp(min, max(min, top)).toInt();
   if (required.isEmpty || required.any((set) => set.isEmpty) || (rules.maxLength != null && rules.maxLength! < min) || length > top) {
-    return plain;
+    return _withinMaxLength(plain, chosen, rules.maxLength);
   }
-  return (required: required, alphabet: unionOf(required), length: length, maxConsecutive: rules.maxConsecutive);
+  final alphabet = unionOf(required);
+  final weak = _bits(length, alphabet) < _weakPasswordBits;
+  if (!allowWeakRules && alphabet.runes.toSet().length < _narrowAlphabet) {
+    // The page's character rules leave next to no choice: our own sets, at a length its numbers allow
+    final lowest = max(rules.minLength ?? 1, chosen.length);
+    final fitted = choices.length.clamp(lowest, max(lowest, top)).toInt();
+    final narrow = (
+      required: chosen,
+      alphabet: plain.alphabet,
+      length: fitted,
+      maxConsecutive: rules.maxConsecutive,
+      weak: _bits(fitted, plain.alphabet) < _weakPasswordBits,
+    );
+    // Our sets can outnumber the characters the page takes: its maxlength is still kept
+    return _withinMaxLength(narrow, chosen, rules.maxLength);
+  }
+  return (required: required, alphabet: alphabet, length: length, maxConsecutive: rules.maxConsecutive, weak: weak);
+}
+
+/// [plain], the plan of our own choices, held to the page's [maxLength] when it names one: rules this generator can't meet still leave
+/// the password a length the page takes. A length under the number of our sets takes only that many of them (a character of each, first).
+({List<String> required, String alphabet, int length, int? maxConsecutive, bool weak}) _withinMaxLength(
+  ({List<String> required, String alphabet, int length, int? maxConsecutive, bool weak}) plain,
+  List<String> chosen,
+  int? maxLength,
+) {
+  if (maxLength == null || maxLength >= plain.length) return plain;
+  final length = max(1, maxLength);
+  return (
+    required: chosen.length <= length ? chosen : chosen.take(length).toList(),
+    alphabet: plain.alphabet,
+    length: length,
+    maxConsecutive: plain.maxConsecutive,
+    weak: _bits(length, plain.alphabet) < _weakPasswordBits,
+  );
+}
+
+/// Fewer distinct characters than this (under 3 bits each) is no alphabet for a password. The 8 digits left when look-alikes are
+/// avoided are enough for a PIN.
+const _narrowAlphabet = 8;
+
+/// Below this many bits, a plan a site's rules shaped is weak (see [passwordPlan]).
+const _weakPasswordBits = 64;
+
+/// The bits of a password of [length] characters drawn from [alphabet].
+double _bits(int length, String alphabet) {
+  final size = alphabet.runes.toSet().length;
+  return size < 2 ? 0 : length * log(size) / ln2;
 }
 
 /// A random password: one character from each required set first, then
 /// characters from the whole alphabet to the length, then shuffled (Fisher–
 /// Yates), every draw from [source] by [pickBelow]. A character that would
-/// make a run longer than the rules allow is drawn again.
-String generatePassword(ByteSource source, PasswordChoices choices, [PasswordRules? rules]) {
-  final plan = passwordPlan(choices, rules);
+/// make a run longer than the rules allow is drawn again. [allowWeakRules] is [passwordPlan]'s.
+String generatePassword(ByteSource source, PasswordChoices choices, [PasswordRules? rules, bool allowWeakRules = false]) {
+  final plan = passwordPlan(choices, rules, allowWeakRules);
   final alphabet = plan.alphabet.runes.toList();
   final chars = <int>[];
   for (final set in plan.required) {

@@ -1,0 +1,131 @@
+@TestOn('vm')
+library;
+
+// A page names its password rules, so rules that would leave a password easy to guess are not followed, and a custom set can't carry
+// control or invisible characters.
+import 'package:kemlock_core/features/generator/generator.dart';
+import 'package:kemlock_core/features/generator/password_rules.dart';
+import 'package:test/test.dart';
+
+void main() {
+  const choices = PasswordChoices();
+
+  test('a rule that allows one character gives the plain plan, not a password of one character repeated', () {
+    final rules = PasswordRules.parse('required: [x]; allowed: [x]; minlength: 20');
+
+    final plan = passwordPlan(choices, rules);
+
+    expect(plan.alphabet.length, greaterThan(40));
+    expect(plan.length, 20);
+    expect(plan.weak, isFalse);
+    final password = generatePassword(SecureByteSource(), choices, rules);
+    expect(password.split('').toSet().length, greaterThan(4));
+  });
+
+  test('a narrow set under a page\'s maxlength is the plain plan at that length, and weak when it is short', () {
+    final rules = PasswordRules.parse('required: [x]; allowed: [x]; maxlength: 8');
+
+    final plan = passwordPlan(choices, rules);
+
+    expect(plan.alphabet.length, greaterThan(40));
+    expect(plan.length, 8);
+    expect(plan.weak, isTrue);
+    expect(generatePassword(SecureByteSource(), choices, rules), hasLength(8));
+  });
+
+  test('a narrow rule is followed when the caller allows it', () {
+    final rules = PasswordRules.parse('required: [x]; allowed: [x]; minlength: 20');
+
+    final plan = passwordPlan(choices, rules, true);
+
+    expect(plan.alphabet, 'x');
+    expect(plan.weak, isTrue);
+    expect(generatePassword(SecureByteSource(), choices, rules, true), 'x' * 20);
+  });
+
+  test('a page\'s maxlength is kept: at the default length, 8 characters of lower case are an 8 character password, and weak', () {
+    final rules = PasswordRules.parse('required: lower; allowed: lower; maxlength: 8');
+
+    final plan = passwordPlan(choices, rules);
+
+    expect(plan.length, 8);
+    expect(plan.alphabet, matches(RegExp(r'^[a-z]+$')));
+    expect(plan.weak, isTrue);
+  });
+
+  test('a PIN rule gives a PIN of the length the page takes, weak, not a long mixed password', () {
+    final rules = PasswordRules.parse('required: digit; allowed: digit; maxlength: 6');
+
+    final plan = passwordPlan(choices, rules);
+
+    expect(plan.length, 6);
+    expect(plan.alphabet, matches(RegExp(r'^[0-9]+$')));
+    expect(plan.weak, isTrue);
+    expect(generatePassword(SecureByteSource(), choices, rules), matches(RegExp(r'^[0-9]{6}$')));
+  });
+
+  test('rules that still leave a strong password are followed, and are not weak', () {
+    final lowercaseOnly = PasswordRules.parse('required: lower; allowed: lower; minlength: 20');
+    final plan = passwordPlan(choices, lowercaseOnly);
+    expect(plan.alphabet, matches(RegExp(r'^[a-z]+$')));
+    expect(plan.length, 20);
+    expect(plan.weak, isFalse);
+
+    final limited = PasswordRules.parse('minlength: 8; maxlength: 16; required: lower; required: upper; required: digit');
+    expect(passwordPlan(choices, limited).length, 16);
+    expect(passwordPlan(choices).weak, isFalse);
+  });
+
+  test('a custom set drops control and invisible characters', () {
+    final rules = PasswordRules.parse('required: [a\u0000\u0007b\u200bc\u007f\u00a0d\n]; required: lower');
+
+    expect(rules.required.first, 'abcd');
+  });
+
+  test('a maxlength is kept when the rules can not be met and the plain plan is given instead', () {
+    // A minimum above the maximum can't be met; the page's maximum is the one a form refuses a password over
+    final rules = PasswordRules.parse('minlength: 20; maxlength: 12');
+
+    final plan = passwordPlan(choices, rules);
+
+    expect(plan.length, 12);
+    expect(plan.weak, isFalse, reason: '12 characters of the whole alphabet are over 64 bits');
+    expect(generatePassword(SecureByteSource(), choices, rules), hasLength(12));
+  });
+
+  test('a maxlength under the number of our sets still gives a password of that length, weak', () {
+    final rules = PasswordRules.parse('minlength: 20; maxlength: 3');
+
+    final plan = passwordPlan(choices, rules);
+
+    expect(plan.length, 3);
+    expect(plan.required, hasLength(3));
+    expect(plan.weak, isTrue);
+    expect(generatePassword(SecureByteSource(), choices, rules), hasLength(3));
+  });
+
+  test('a page that names no maxlength keeps the plain length when its rules can not be met', () {
+    final rules = PasswordRules.parse('required: [x]; allowed: [x]; minlength: 20');
+
+    expect(passwordPlan(choices, rules).length, 20);
+    expect(passwordPlan(choices, PasswordRules.parse('maxlength: 64')).length, choices.length);
+  });
+
+  test('a narrow set under a maxlength smaller than the number of our sets still gives a password of that length', () {
+    final rules = PasswordRules.parse('required: [ab]; allowed: [ab]; maxlength: 2');
+
+    final plan = passwordPlan(choices, rules);
+
+    expect(plan.length, 2);
+    expect(plan.required, hasLength(2));
+    expect(plan.weak, isTrue);
+    expect(generatePassword(SecureByteSource(), choices, rules), hasLength(2));
+  });
+
+  test('a narrow set with a minimum above the maximum keeps the maximum', () {
+    final rules = PasswordRules.parse('required: [x]; allowed: [x]; minlength: 20; maxlength: 12');
+
+    expect(passwordPlan(choices, rules).length, 12);
+    expect(generatePassword(SecureByteSource(), choices, rules), hasLength(12));
+  });
+}
