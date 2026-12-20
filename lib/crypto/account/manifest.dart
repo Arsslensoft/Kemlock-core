@@ -109,10 +109,20 @@ final class Manifest {
   /// verified.
   Uint8List get digest => Uint8List.fromList(hash.sha256.convert(bytes).bytes);
 
-  /// The entry for [itemId], or null.
+  /// The entry for [itemId], or null. The entries are sorted by item id, so this is a binary search: a comparison of a large
+  /// space's answer with its manifest looks up every item.
   ManifestEntry? entryFor(List<int> itemId) {
-    for (final entry in entries) {
-      if (_compare(entry.itemId, itemId) == 0) return entry;
+    var low = 0;
+    var high = entries.length - 1;
+    while (low <= high) {
+      final middle = (low + high) >> 1;
+      final order = _compare(entries[middle].itemId, itemId);
+      if (order == 0) return entries[middle];
+      if (order < 0) {
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
     }
     return null;
   }

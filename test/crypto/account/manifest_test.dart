@@ -29,6 +29,30 @@ void main() {
     ],
   );
 
+  test('finds each of many entries, and none that is absent, whatever the order they were given in', () {
+    Uint8List id(int n) => Uint8List.fromList([...List.filled(14, 0x10), n >> 8, n & 0xff]);
+    final many = [
+      for (var n = 699; n >= 0; n--)
+        if (n % 7 != 3) n,
+    ];
+    final manifest = Manifest(
+      owner: owner,
+      counter: 1,
+      entries: [for (final n in many) ManifestEntry.forItem(itemId: id(n), revision: n + 1)],
+    );
+
+    for (var n = 0; n < 700; n++) {
+      final found = manifest.entryFor(id(n));
+      if (n % 7 == 3) {
+        expect(found, isNull, reason: '$n');
+      } else {
+        expect(found!.revision, n + 1, reason: '$n');
+      }
+    }
+    expect(manifest.entryFor(id(5000)), isNull);
+    expect(Manifest(owner: owner, counter: 1, entries: const []).entryFor(id(1)), isNull);
+  });
+
   test('is the label, owner, counter, count and the sorted entries, as crypto.md says', () {
     final manifest = build();
     final expected = <int>[
