@@ -703,6 +703,65 @@ void main() {
       expect(w.server.events, isNot(contains('resolve')));
     });
 
+    /// The head at revision 2 ('newer'), with the revision 1 content the phone [w.first] held listed beside it.
+    Future<({FakeKemlockServer server, KmClock clock, KmPhone first})> heldBeside() async {
+      final w = await head();
+      // The fake server updates an item in place: keep revision 1's bytes, not the item
+      final (ciphertext, itemKey) = (w.server.items[_b]!.ciphertext, w.server.items[_b]!.itemKey);
+      // Another phone moves the head on to revision 2; the server also lists the revision 1 content this phone held
+      final second = w.first.another();
+      await second.run();
+      second.lists = Lists(logins: [login(_b, password: 'newer', updatedAt: 3000)]);
+      w.clock.tick();
+      await second.run();
+      expect(w.server.items[_b]!.revision, 2);
+      w.server.addSibling(id: _b, kind: 'login', revision: 1, ciphertext: ciphertext, itemKey: itemKey);
+      return w;
+    }
+
+    test('a set whose only version is an older copy this phone held is resolved without merging the old copy back (M4)', () async {
+      final w = await heldBeside();
+
+      await w.first.run();
+
+      expect(w.first.lists.logins.single.password, 'newer', reason: 'the held copy is not merged back');
+      expect(w.server.items[_b]!.revision, 3, reason: 'the head is written as the next revision, so the server can drop the set');
+      expect(w.server.siblings.containsKey(_b), isFalse);
+      expect(_routes(w.server), contains('POST /kem/v1/items/$_b/siblings/resolve'));
+
+      await w.first.run();
+      expect(w.server.items[_b]!.revision, 3, reason: 'and the set is not looked at again on every sync');
+    });
+
+    test('a held older copy is left out of the merge of a set, and the other versions of it are merged', () async {
+      final w = await heldBeside();
+      await sibling(w.server, w.first, login(_b, password: 'other', updatedAt: 9000), revision: 1);
+
+      await w.first.run();
+
+      expect(w.first.lists.logins.single.password, 'other', reason: 'the version this phone never held is merged');
+      expect(w.server.items[_b]!.revision, 3);
+      expect(w.server.siblings.containsKey(_b), isFalse);
+    });
+
+    test('a set with an older version this phone did not hold is merged, as the server may keep one beside a head that moved on', () async {
+      final w = await head();
+      final second = w.first.another();
+      await second.run();
+      second.lists = Lists(logins: [login(_b, password: 'newer', updatedAt: 3000)]);
+      w.clock.tick();
+      await second.run();
+      expect(w.server.items[_b]!.revision, 2);
+      await sibling(w.server, w.first, login(_b, password: 'other', updatedAt: 9000), revision: 1);
+
+      final third = w.first.another();
+      await third.run();
+
+      expect(third.lists.logins.single.password, 'other');
+      expect(w.server.items[_b]!.revision, 3);
+      expect(w.server.siblings.containsKey(_b), isFalse);
+    });
+
     test('a set with a version of another kind is left alone', () async {
       final w = await head();
       await sibling(w.server, w.first, login(_b, password: 'other', updatedAt: 2000), kind: 'card');

@@ -298,7 +298,7 @@ class KmScopeSync {
     final seenAt = min(now, state.lastSyncAt ?? now);
     final siblings = await _pull(work, seenAt, now);
     await _checkManifest(work, stored, now);
-    final joined = await _mergeSiblings(work, siblings, now, seenAt);
+    final joined = await _mergeSiblings(work, stored, siblings, now, seenAt);
 
     final owner = crypto.owner;
     final localEntries = kmEntriesOf(local);
@@ -598,8 +598,15 @@ class KmScopeSync {
   /// is written as the next revision whatever the merge changed, as the server wants before it drops the siblings.
   ///
   /// A set is left for a version of this app that can read it when its head isn't a live, listed entry here, or a
-  /// version is another kind, another entry, or doesn't open.
-  Future<({Set<String> ids, List<Tombstone> tombstones})> _mergeSiblings(KmCache work, List<KmSiblingSet> sets, int now, int seenAt) async {
+  /// version is another kind, another entry, or doesn't open. A version that is a copy of an older revision this phone held is only
+  /// left out of the merge: it is what the head replaced, so one such version never keeps a set from being resolved.
+  Future<({Set<String> ids, List<Tombstone> tombstones})> _mergeSiblings(
+    KmCache work,
+    KmCache stored,
+    List<KmSiblingSet> sets,
+    int now,
+    int seenAt,
+  ) async {
     final ids = <String>{};
     final tombstones = <Tombstone>[];
     for (final set in sets) {
@@ -620,7 +627,16 @@ class KmScopeSync {
           readable = false;
           break;
         }
-        final opened = await _open(version, b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes), null);
+        final sum = b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes);
+        // A sibling may be of another revision than the head's: a resolution can name one of a higher revision, and a server
+        // that took a write at the head's revision before the head moved on holds a lower one. A lower one that is a copy this
+        // phone held is one the server kept, which a merge would bring back: that version alone is left out of the merge (the head
+        // replaced it, and the resolve below drops it), and the rest of the set is merged as usual
+        if (version.revision < head.revision) {
+          final held = stored.items[set.itemId];
+          if (held != null && held.revision == version.revision && held.hash == sum) continue;
+        }
+        final opened = await _open(version, sum, null);
         if (!opened.applied || opened.entryId != head.entryId) {
           readable = false;
           break;
