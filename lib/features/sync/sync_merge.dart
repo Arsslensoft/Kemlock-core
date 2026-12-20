@@ -41,6 +41,11 @@ import '../spaces/space_head_store.dart' show SpaceAnchors;
 
 const _dayMs = 24 * 60 * 60 * 1000;
 
+/// How far ahead of this device's clock another device's change or deletion date may be and still be believed: a bigger
+/// lead is a wrong clock or a hostile writer, and would out-date every later edit and deletion. Dates past it are read as
+/// this far ahead.
+const _maxClockSkewMs = 5 * 60 * 1000;
+
 /// How long a deletion is remembered for devices that haven't synced since: 180 days, in ms.
 const tombstoneTtlMs = 180 * 24 * 60 * 60 * 1000;
 
@@ -454,10 +459,11 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
     for (final item in local.settings) item.id,
     for (final item in remote?.settings ?? const <ReportSettings>[]) item.id,
   };
+  final ceiling = at + _maxClockSkewMs;
   final tombs = <String, int>{};
   for (final tomb in remoteTombs) {
     if (settingsIds.contains(tomb.id)) continue;
-    tombs[tomb.id] = max(tomb.at, tombs[tomb.id] ?? 0);
+    tombs[tomb.id] = max(min(tomb.at, ceiling), tombs[tomb.id] ?? 0);
   }
 
   final here = {...local.ids};
@@ -476,25 +482,31 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
   tombs.removeWhere((_, when) => when < at - tombstoneTtlMs);
 
   final accounts = _dropDuplicateAccounts(
-    _mergeEntries(local.accounts, remote?.accounts ?? const <OtpAccount>[], tombs, combine: _keepCounter),
+    _mergeEntries(local.accounts, remote?.accounts ?? const <OtpAccount>[], tombs, ceiling: ceiling, combine: _keepCounter),
     tombs,
     at,
   );
-  final backupServices = _mergeEntries(local.backupServices, remote?.backupServices ?? const <BackupService>[], tombs);
-  final keys = _mergeEntries(local.keys, remote?.keys ?? const <VaultKey>[], tombs);
-  final notes = _mergeEntries(local.notes, remote?.notes ?? const <SecureNote>[], tombs);
-  final passkeys = _mergeEntries(local.passkeys, remote?.passkeys ?? const <Passkey>[], tombs);
-  final keyAccounts = _mergeEntries(local.keyAccounts, remote?.keyAccounts ?? const <KeyAccount>[], tombs);
+  final backupServices = _mergeEntries(local.backupServices, remote?.backupServices ?? const <BackupService>[], tombs, ceiling: ceiling);
+  final keys = _mergeEntries(local.keys, remote?.keys ?? const <VaultKey>[], tombs, ceiling: ceiling);
+  final notes = _mergeEntries(local.notes, remote?.notes ?? const <SecureNote>[], tombs, ceiling: ceiling);
+  final passkeys = _mergeEntries(local.passkeys, remote?.passkeys ?? const <Passkey>[], tombs, ceiling: ceiling);
+  final keyAccounts = _mergeEntries(local.keyAccounts, remote?.keyAccounts ?? const <KeyAccount>[], tombs, ceiling: ceiling);
   final contacts = _dropDuplicateContacts(
-    _mergeEntries(local.contacts, remote?.contacts ?? const <Contact>[], tombs, combine: _withBothKeys),
+    _mergeEntries(local.contacts, remote?.contacts ?? const <Contact>[], tombs, ceiling: ceiling, combine: _withBothKeys),
     tombs,
     at,
   );
-  final logins = _mergeEntries(local.logins, remote?.logins ?? const <Login>[], tombs, combine: _keepLosingPassword);
-  final cards = _mergeEntries(local.cards, remote?.cards ?? const <PaymentCard>[], tombs);
-  final identities = _mergeEntries(local.identities, remote?.identities ?? const <Identity>[], tombs);
-  final files = _mergeEntries(local.files, remote?.files ?? const <VaultFile>[], tombs);
-  final settings = _mergeEntries(local.settings, remote?.settings ?? const <ReportSettings>[], tombs, combine: _mergeSettings);
+  final logins = _mergeEntries(local.logins, remote?.logins ?? const <Login>[], tombs, ceiling: ceiling, combine: _keepLosingPassword);
+  final cards = _mergeEntries(local.cards, remote?.cards ?? const <PaymentCard>[], tombs, ceiling: ceiling);
+  final identities = _mergeEntries(local.identities, remote?.identities ?? const <Identity>[], tombs, ceiling: ceiling);
+  final files = _mergeEntries(local.files, remote?.files ?? const <VaultFile>[], tombs, ceiling: ceiling);
+  final settings = _mergeEntries(
+    local.settings,
+    remote?.settings ?? const <ReportSettings>[],
+    tombs,
+    ceiling: ceiling,
+    combine: _mergeSettings,
+  );
 
   // A deletion the server already had keeps the keys this version doesn't know.
   final had = {for (final tomb in remoteTombs) tomb.id: tomb};
@@ -712,12 +724,14 @@ List<T> _mergeEntries<T extends VaultEntry<T>>(
   List<T> local,
   List<T> remote,
   Map<String, int> tombs, {
+  required int ceiling,
   T Function(T winner, T other)? combine,
 }) {
   final pick = combine ?? (T winner, T other) => winner;
   final merged = <String, T>{};
   for (final entry in remote) {
-    merged[entry.id] = entry;
+    // A change dated past [ceiling] would win every later edit and undo every later deletion
+    merged[entry.id] = entry.changedAt > ceiling ? entry.stamped(ceiling) : entry;
   }
   for (final entry in local) {
     final theirs = merged[entry.id];
