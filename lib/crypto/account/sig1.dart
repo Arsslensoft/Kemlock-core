@@ -22,6 +22,7 @@ import 'package:cryptography/cryptography.dart' as c;
 
 import '../bytes.dart';
 import '../ml_dsa.dart';
+import 'ed25519_scalar.dart';
 import 'encoding.dart';
 
 /// The contexts `crypto.md` names for `sig1`.
@@ -88,11 +89,13 @@ abstract final class Sig1 {
 
   /// Whether [signature] signs [message] in [context] under [publicKey]:
   /// true only when both the ML-DSA-65 and the Ed25519 half verify over the
-  /// same `m'`. A public key or signature of the wrong length is a
+  /// same `m'`, and the Ed25519 scalar is canonical. A public key or signature of the wrong length is a
   /// [MalformedException]; one that does not verify is false.
   static Future<bool> verify(Uint8List publicKey, List<int> message, Uint8List signature, {required String context}) async {
     requireLength(publicKey, publicKeyLength, 'a sig1 public key');
     requireLength(signature, signatureLength, 'a sig1 signature');
+    // The Ed25519 half must have a canonical S, as sig2's does: S and S + L would otherwise verify alike
+    if (!isCanonicalEd25519Scalar(Uint8List.sublistView(signature, _mlDsaSignature + 32, _mlDsaSignature + 64))) return false;
     final signed = _signedMessage(context, message);
     final mlDsaOk = MlDsa65.verify(
       Uint8List.sublistView(publicKey, 0, _mlDsaPublic),
