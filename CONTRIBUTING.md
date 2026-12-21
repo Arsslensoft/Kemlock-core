@@ -43,7 +43,7 @@ shows:
   (`fix(vault): ...`), since it becomes the commit's subject when the pull request is squashed,
   and a `feat` or a `fix` becomes a line of the release's notes. Write it in plain words.
 - **Dependencies**: nothing the change adds has a known serious vulnerability or a licence that
-  GPL-3.0-or-later cannot take in.
+  AGPL-3.0-only cannot take in.
 - **DCO**: every commit is signed off (below). `bash .github/scripts/check-dco.sh origin/main HEAD`
   runs it on your machine.
 - **Licences**: every package pub resolves, the development tools as well as what the apps build

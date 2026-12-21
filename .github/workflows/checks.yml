@@ -184,7 +184,7 @@ jobs:
         run: bash .github/scripts/check-dco.sh "$(git merge-base "${BASE}" "${HEAD}")" "${HEAD}"
 
   # The licence of every package pub resolves, the development tools as well as what the apps build
-  # with, against the list of GPL-3.0-or-later compatible ones. No account and no secret: the script
+  # with, against the list of AGPL-3.0-only compatible ones. No account and no secret: the script
   # reads the licence files of the downloaded packages
   licences:
     name: Licences
