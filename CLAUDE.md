@@ -3,7 +3,7 @@
 The pure-Dart core of Kemlock, a post-quantum encrypted authenticator and password manager. It holds
 the crypto (ML-KEM-1024, ML-DSA, scrypt, AES-GCM, OPAQUE, account crypto), the vault models and
 store, the sync engines (WebDAV, Kemlock Server), the one-way Move from Vaultwarden, OTP, the password generator and site
-matching. Public, GPL-3.0-or-later, `git@github.com:Arsslensoft/Kemlock-core.git`.
+matching. Public, AGPL-3.0-only, `git@github.com:Arsslensoft/Kemlock-core.git`.
 
 Two consumers depend on it as a git dependency pinned to a commit (it is not on pub.dev): the
 Flutter app (`git@github.com:Arsslensoft/Kemlock.git`, private, checked out next to this one as

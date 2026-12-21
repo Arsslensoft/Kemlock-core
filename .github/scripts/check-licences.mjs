@@ -1,6 +1,6 @@
 // Fails when a package pub resolves for this one, a dependency, a development tool or one of
 // theirs, has no licence file, a licence this script cannot tell, or one that is not on the list
-// below, which is what a GPL-3.0-or-later project may build with and ship. The development tools
+// below, which is what an AGPL-3.0-only project may build with and ship. The development tools
 // count: they build and test the package. For the Checks workflow's Licences job
 // (CONTRIBUTING.md); run it, after `dart pub get`, as `node .github/scripts/check-licences.mjs`.
 //
@@ -24,10 +24,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 
-/** What GPL-3.0-or-later software may use and ship alongside its own code. */
+/**
+ * What AGPL-3.0-only software may use and ship alongside its own code. GPL-3.0 and LGPL-3.0 code may
+ * be combined with it (section 13 of the GPLv3 and of the AGPLv3). GPL-2.0-only is left out: it cannot
+ * be combined with version 3 licences.
+ */
 const allowed = new Set(
   [
     '0BSD',
+    'AGPL-3.0-only',
+    'AGPL-3.0-or-later',
     'Apache-2.0',
     'BlueOak-1.0.0',
     'BSD-2-Clause',
@@ -129,7 +135,7 @@ function isAllowed(expression) {
  * The SPDX ids of the licences a licence file's text holds, told by their characteristic wording.
  * An empty list is a text this script does not know. A GPL, LGPL or AGPL text that is not a short
  * notice naming "any later version" is the `-only` kind, which the list takes for GPL-3.0 and
- * LGPL-3.0 and not for GPL-2.0, LGPL-2.1 or AGPL, so that a person decides those.
+ * LGPL-3.0 and AGPL-3.0 and not for GPL-2.0 or LGPL-2.1, so that a person decides those.
  */
 function classify(raw) {
   const text = raw

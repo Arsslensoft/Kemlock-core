@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="Licence: GPL-3.0-or-later" src="https://img.shields.io/badge/licence-GPL--3.0--or--later-blue"></a>
+  <a href="LICENSE"><img alt="Licence: AGPL-3.0-only" src="https://img.shields.io/badge/licence-AGPL--3.0--only-blue"></a>
   <a href="https://github.com/Arsslensoft/Kemlock-core/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Arsslensoft/Kemlock-core?display_name=tag&include_prereleases"></a>
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
   <br>
@@ -132,4 +132,4 @@ crypto lives here, so a report about it matters most. Every commit is signed off
 
 ## Licence
 
-Kemlock-core is free software under the [GNU General Public License v3.0 or later](LICENSE).
+Kemlock-core is free software under the [GNU Affero General Public License v3.0 only](LICENSE).
