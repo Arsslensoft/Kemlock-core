@@ -1,0 +1,52 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  // Dependabot updates the pub packages and the actions (.github/dependabot.yml). Renovate updates
+  // only the toolchain versions the workflows pin, which Dependabot cannot read, so the two never
+  // propose the same update (the owner's decision of 2026-12-21).
+  extends: ['config:best-practices'],
+  enabledManagers: ['custom.regex'],
+  // Commits through GitHub's API, so they carry its verified signature, which the auto-merge
+  // workflow checks for
+  platformCommit: 'enabled',
+  semanticCommits: 'enabled',
+  semanticCommitType: 'chore',
+  semanticCommitScope: 'deps',
+  // Renovate stops touching a branch someone pushed to; keep its own branches current instead
+  rebaseWhen: 'behind-base-branch',
+  labels: ['dependencies'],
+  customManagers: [
+    // The Node the checks and the release set up
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/workflows/[^/]+\\.ya?ml$/'],
+      matchStrings: ['node-version: (?<currentValue>\\d+\\.\\d+\\.\\d+)'],
+      depNameTemplate: 'node',
+      datasourceTemplate: 'node-version',
+      versioningTemplate: 'node',
+    },
+    // The Dart SDK the checks run with
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/workflows/[^/]+\\.ya?ml$/'],
+      matchStrings: ['sdk: (?<currentValue>\\d+\\.\\d+\\.\\d+)\\s'],
+      depNameTemplate: 'dart',
+      datasourceTemplate: 'dart-version',
+    },
+  ],
+  packageRules: [
+    {
+      // Whole updates: CI sets Node up from the version alone.
+      // .github/workflows/dependabot-auto-merge.yml approves and merges what carries automerge.
+      matchDepNames: ['node'],
+      groupName: 'Node.js',
+      addLabels: ['automerge'],
+    },
+    {
+      // The checks' Dart is the one in the app's Flutter (CONTRIBUTING.md), so it moves with the
+      // app, by hand: Renovate lists a new Dart on its dashboard issue and opens nothing until it
+      // is ticked there.
+      matchDepNames: ['dart'],
+      dependencyDashboardApproval: true,
+    },
+  ],
+}
