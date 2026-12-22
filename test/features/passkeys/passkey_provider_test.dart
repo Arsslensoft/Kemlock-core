@@ -42,7 +42,14 @@ void main() {
   const challenge = 'a2VtbG9jay1maXh0dXJlLWNoYWxsZW5nZQ';
   const origin = 'https://webauthn.io';
 
-  Map<String, Object?> creation({Map<String, Object?>? rp, Object? params, Object? exclude, Object? extensions, Object? userId}) => {
+  Map<String, Object?> creation({
+    Map<String, Object?>? rp,
+    Object? params,
+    Object? exclude,
+    Object? extensions,
+    Object? userId,
+    Object? authenticatorSelection,
+  }) => {
     'rp': rp ?? {'id': 'webauthn.io', 'name': 'WebAuthn.io'},
     'user': {'id': userId ?? 'dXNlci1maXh0dXJlLTE', 'name': 'fixture@example.org', 'displayName': 'Fixture User'},
     'challenge': challenge,
@@ -54,6 +61,7 @@ void main() {
         ],
     'excludeCredentials': ?exclude,
     'extensions': ?extensions,
+    'authenticatorSelection': ?authenticatorSelection,
   };
 
   group('the relying party', () {
@@ -140,7 +148,18 @@ void main() {
         Uint8List.fromList([0, 1, 2]),
       ]);
       expect(request.credProps, isTrue);
+      expect(request.userVerification, 'preferred');
       expect(request.acceptsEs256, isTrue);
+    });
+
+    test('reads authenticatorSelection.userVerification and defaults to preferred', () {
+      expect(CreationRequest.parse(creation()).userVerification, 'preferred');
+      expect(CreationRequest.parse(creation(authenticatorSelection: <String, Object?>{})).userVerification, 'preferred');
+      expect(CreationRequest.parse(creation(authenticatorSelection: {'userVerification': 'required'})).userVerification, 'required');
+      expect(CreationRequest.parse(creation(authenticatorSelection: {'userVerification': 'preferred'})).userVerification, 'preferred');
+      expect(CreationRequest.parse(creation(authenticatorSelection: {'userVerification': 'discouraged'})).userVerification, 'discouraged');
+      expect(CreationRequest.parse(creation(authenticatorSelection: {'userVerification': 'unknown'})).userVerification, 'preferred');
+      expect(CreationRequest.parse(creation(authenticatorSelection: 'not-a-map')).userVerification, 'preferred');
     });
 
     test('takes no list of algorithms as WebAuthn’s defaults, ES256 among them', () {
@@ -190,17 +209,19 @@ void main() {
   });
 
   group('a new passkey', () {
-    CreatedPasskey make({Map<String, Object?>? options, Iterable<Passkey> held = const [], String? topOrigin}) => createPasskey(
-      request: CreationRequest.parse(options ?? creation()),
-      rpId: 'webauthn.io',
-      origin: origin,
-      topOrigin: topOrigin,
-      now: 1763200000000,
-      held: held,
-      key: key,
-      credentialId: credentialId,
-      id: 'passkey-1',
-    );
+    CreatedPasskey make({Map<String, Object?>? options, Iterable<Passkey> held = const [], String? topOrigin, bool userVerified = true}) =>
+        createPasskey(
+          request: CreationRequest.parse(options ?? creation()),
+          rpId: 'webauthn.io',
+          origin: origin,
+          topOrigin: topOrigin,
+          now: 1763200000000,
+          held: held,
+          key: key,
+          credentialId: credentialId,
+          id: 'passkey-1',
+          userVerified: userVerified,
+        );
 
     test('is the record the phone keeps, ES256, with its key as PKCS#8 in base64', () async {
       final made = make().passkey;
@@ -307,6 +328,30 @@ void main() {
       expect(a.privateKey, isNot(b.privateKey));
       expect(a.id, isNot(b.id));
     });
+
+    test('sets the UV flag only when verified and refuses required UV when not verified', () {
+      final verified = make(options: creation(authenticatorSelection: {'userVerification': 'required'}), userVerified: true).response;
+      final verifiedInner = verified['response']! as Map<String, Object?>;
+      expect(unb64url(verifiedInner['authenticatorData']! as String), unb64(registration['authData']! as String));
+      expect(unb64url(verifiedInner['authenticatorData']! as String)[32] & userVerifiedFlag, userVerifiedFlag);
+
+      for (final requirement in ['preferred', 'discouraged']) {
+        final response = make(
+          options: creation(authenticatorSelection: {'userVerification': requirement}),
+          userVerified: false,
+        ).response;
+        final inner = response['response']! as Map<String, Object?>;
+        final authData = unb64url(inner['authenticatorData']! as String);
+        expect(authData[32], 0x59, reason: requirement);
+        expect(authData[32] & userVerifiedFlag, 0, reason: requirement);
+        expect(unb64url(inner['attestationObject']! as String), attestationObject(authData), reason: requirement);
+      }
+
+      expect(
+        () => make(options: creation(authenticatorSelection: {'userVerification': 'required'}), userVerified: false),
+        _fails(PasskeyFailure.notAllowed),
+      );
+    });
   });
 
   group('a sign-in', () {
@@ -349,6 +394,47 @@ void main() {
       final response = await assertPasskey(passkey: passkey, challenge: Uint8List.fromList([9]), origin: 'https://sub.webauthn.io');
       final authData = unb64url((response['response']! as Map<String, Object?>)['authenticatorData']! as String);
       expect(authData.sublist(0, 32), rpIdHash('webauthn.io'));
+    });
+
+    test('sets the UV flag only when verified and refuses required UV when not verified', () async {
+      final verified = await assertPasskey(
+        passkey: passkey,
+        challenge: unb64url(challenge),
+        origin: origin,
+        userVerified: true,
+        userVerification: 'required',
+      );
+      final verifiedInner = verified['response']! as Map<String, Object?>;
+      expect(unb64url(verifiedInner['authenticatorData']! as String), unb64(assertion['authData']! as String));
+      expect(unb64url(verifiedInner['authenticatorData']! as String)[32] & userVerifiedFlag, userVerifiedFlag);
+
+      for (final requirement in ['preferred', 'discouraged']) {
+        final response = await assertPasskey(
+          passkey: passkey,
+          challenge: unb64url(challenge),
+          origin: origin,
+          userVerified: false,
+          userVerification: requirement,
+        );
+        final inner = response['response']! as Map<String, Object?>;
+        final authData = unb64url(inner['authenticatorData']! as String);
+        expect(authData[32], 0x19, reason: requirement);
+        expect(authData[32] & userVerifiedFlag, 0, reason: requirement);
+        final hash = sha256.convert(unb64url(inner['clientDataJSON']! as String)).bytes;
+        final signed = Uint8List.fromList([...authData, ...hash]);
+        expect(es256Verify(unb64(credential['point']! as String), signed, unb64url(inner['signature']! as String)), isTrue);
+      }
+
+      await expectLater(
+        assertPasskey(
+          passkey: passkey,
+          challenge: unb64url(challenge),
+          origin: origin,
+          userVerified: false,
+          userVerification: 'required',
+        ),
+        _fails(PasskeyFailure.notAllowed),
+      );
     });
   });
 
@@ -402,6 +488,11 @@ void main() {
         Uint8List.fromList([0, 1, 2]),
       ]);
       expect(AssertionRequest.parse({'challenge': challenge}).rpId, isNull);
+      expect(AssertionRequest.parse({'challenge': challenge}).userVerification, 'preferred');
+      expect(AssertionRequest.parse({'challenge': challenge, 'userVerification': 'required'}).userVerification, 'required');
+      expect(AssertionRequest.parse({'challenge': challenge, 'userVerification': 'preferred'}).userVerification, 'preferred');
+      expect(AssertionRequest.parse({'challenge': challenge, 'userVerification': 'discouraged'}).userVerification, 'discouraged');
+      expect(AssertionRequest.parse({'challenge': challenge, 'userVerification': 'bogus'}).userVerification, 'preferred');
       expect(() => AssertionRequest.parse({}), _fails(PasskeyFailure.encoding));
     });
   });
