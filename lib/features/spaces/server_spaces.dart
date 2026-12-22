@@ -224,6 +224,9 @@ const _heldKey = 'serverHeld';
 /// phone can't open it (an old or marked key). So keep is never offered and a marked-key check sees no accepted revision.
 const _unacceptedKey = 'unaccepted';
 
+/// The key of an opaque item that didn't open with its collection key in hand, so no later run reads the space again for it.
+const _triedKey = 'triedKey';
+
 /// The keys of a server-held item's revision and ciphertext hash as the server holds it, which a manifest is checked
 /// against on the runs that don't read it again: the cached item's own stay those of the copy this phone accepted.
 const _heldRevisionKey = 'heldRevision';
@@ -1340,6 +1343,7 @@ class KmSpaceSync {
     final reopen = {
       ...work.unreadKnown(kmKnowsKind),
       ..._acceptableNow(work, chain),
+      ..._openableNow(work, chain, crypto.keyring),
       // A refused copy an older version recorded without its hash, which a manifest listing it couldn't be matched to
       for (final MapEntry(:key, :value) in work.items.entries)
         if (value.extra[_refusedKey] != null && value.extra[_refusedHashKey] == null && value.heldSince == null) key,
@@ -1396,6 +1400,35 @@ class KmSpaceSync {
               null)
         key,
   };
+
+  /// The listed items an earlier run couldn't open for want of their collection key, which [keyring] now holds: the grant, or
+  /// the key sealed to this member, came after. The server won't send them again, so the run reads the space once more.
+  Set<String> _openableNow(KmCache work, SpaceState chain, SpaceKeyring keyring) {
+    final ids = <String>{};
+    for (final MapEntry(:key, :value) in work.items.entries) {
+      final collection = value.extra[_collectionKey];
+      if (value.opaque &&
+          value.entry == null &&
+          !value.deleted &&
+          value.heldSince == null &&
+          value.extra[_unacceptedKey] != true &&
+          value.extra[_triedKey] != true &&
+          kmKnowsKind(value.kind) &&
+          collection is String &&
+          keyring.collectionKey(collection, value.keyVersion) != null &&
+          itemRefusal(
+                chain: chain,
+                collection: collection,
+                keyVersion: value.keyVersion,
+                revision: value.revision,
+                acceptedRevision: value.revision,
+              ) ==
+              null) {
+        ids.add(key);
+      }
+    }
+    return ids;
+  }
 
   Future<void> _apply(KmCache work, SpaceItemCrypto crypto, SpaceState chain, KmWireItem wire, int seenAt, Set<String> reopen) async {
     final existing = work.items[wire.id];
@@ -1528,7 +1561,7 @@ class KmSpaceSync {
       hash: sum,
       opaque: true,
       heldSince: existing?.heldSince,
-      extra: extra,
+      extra: {...extra, if (collection != null && crypto.keyring.collectionKey(collection, wire.keyVersion) != null) _triedKey: true},
     );
     if (collection == null || !wire.isKem1 || !kmKnowsKind(wire.kind)) {
       return opaque();

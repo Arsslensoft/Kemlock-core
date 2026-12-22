@@ -118,6 +118,12 @@ class _FakeSpaceServer {
 
   Owner get owner => Owner.space(space);
 
+  /// Set while the server has no copy of any collection key for the caller.
+  bool withholdCollectionKeys = false;
+
+  /// How many times the whole delta was asked for.
+  int fullReads = 0;
+
   int nextSeq() => ++_seqCounter;
 
   _StoredSpaceItem putSealed({
@@ -175,7 +181,7 @@ class _FakeSpaceServer {
       return _json({
         'me': {'sealedSpaceKey': b64urlEncode(seals.box(const KeyRef.space(), state.spaceKeyVersion, caller.id))},
         'collectionKeys': [
-          for (final collection in state.collections.values)
+          for (final collection in withholdCollectionKeys ? const <CollectionInfo>[] : state.collections.values)
             {
               'collection': collection.id,
               'keyVersion': collection.keyVersion,
@@ -186,6 +192,9 @@ class _FakeSpaceServer {
     }
     if (request.method == 'GET' && path == '/kem/v1/sync') {
       final since = int.tryParse(request.url.queryParameters['since'] ?? '');
+      if (since == null) {
+        fullReads++;
+      }
       return _json({
         'items': [
           for (final item in items.values)
@@ -686,6 +695,34 @@ void main() {
     // The server puts the old copy back while the manifest still lists revision 2
     rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1);
     await expectLater(rig.runSync(), throwsA(isA<SpaceSyncError>().having((e) => e.issue, 'issue', SpaceSyncIssue.older)));
+  });
+
+  test('an item left opaque for want of its collection key is read again once the key is here, a corrupt one is not', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x10c);
+    final corruptId = uuid(0x10d);
+    final itemId = kmItemId(entryId, rig.owner);
+    final corruptItem = kmItemId(corruptId, rig.owner);
+    final good = await rig.sealLogin(_login(entryId, name: 'Later', password: 'pw'), revision: 1);
+    final corrupt = await rig.sealLogin(_login(corruptId, name: 'Corrupt', password: 'x'), revision: 1, key: everyoneKeyV2);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: good);
+    rig.server.putSealed(id: corruptItem, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: corrupt);
+    rig.server.setManifest(alice, 1, [
+      ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: good.ciphertext),
+      ServerItemState.live(itemId: uuidBytes(corruptItem), revision: 1, ciphertext: corrupt.ciphertext),
+    ]);
+    rig.server.withholdCollectionKeys = true;
+    final without = await rig.runSync();
+    expect(without.doc.logins, isEmpty);
+
+    rig.server.withholdCollectionKeys = false;
+    final withKey = await rig.runSync();
+    expect(withKey.doc.logins.single.password, 'pw');
+    expect(rig.cache.items[corruptItem]!.opaque, isTrue);
+
+    final reads = rig.server.fullReads;
+    await rig.runSync();
+    expect(rig.server.fullReads, reads);
   });
 
   test('a listed item this phone cannot open yet is opaque, never fails the space, and opens once the chain allows', () async {
