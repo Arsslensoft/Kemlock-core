@@ -517,8 +517,9 @@ class KmFiles {
   }
 
   /// Fetches the files the notes and File items of [doc] name that this phone lacks, the smallest first. A file that
-  /// can't be fetched now, is larger than its item says, or doesn't open with its key is skipped and
-  /// tried again at the next run. Returns how many were stored; none, and nothing asked of the [store], when [fetchMissing] is off.
+  /// can't be fetched now, is larger than its item says, doesn't open with its key, or doesn't match its `sha256` is
+  /// skipped and tried again at the next run. Returns how many were stored; none, and nothing asked of the [store],
+  /// when [fetchMissing] is off.
   Future<int> download(SyncDoc doc, {required String Function(String entryId) itemIdOf}) async {
     if (!fetchMissing) {
       return 0;
@@ -549,12 +550,16 @@ class KmFiles {
         if (bytes.length != expected) {
           continue;
         }
-        // Checked by opening it with its own key and verifying its plaintext length before it is kept
+        // Checked by opening it with its own key and verifying its plaintext length and hash before it is kept
         final key = unb64(file.key);
         Uint8List? plain;
         try {
           plain = await kma1Decrypt(bytes, key);
           if (plain.length != file.size) {
+            continue;
+          }
+          final hash = normalSha256(file.sha256);
+          if (hash != null && hash != sha256Hex(plain)) {
             continue;
           }
         } finally {

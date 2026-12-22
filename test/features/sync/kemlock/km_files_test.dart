@@ -223,6 +223,38 @@ void main() {
     expect(store.files['photo-1'], photo.sealed);
   });
 
+  test('a download whose plaintext hash does not match the entry’s sha256 is refused and leaves the store untouched', () async {
+    final w = _world();
+    final photo = _attachment('photo-1', 1000);
+    final one = KmPhone(
+      w.server,
+      clock: w.clock,
+      fileStore: FakeFileStore()..files['photo-1'] = photo.sealed,
+      lists: Lists(
+        notes: [
+          _noteWith([photo.file]),
+        ],
+      ),
+    );
+    await one.run();
+    expect(one.lists.notes.single.files.single.sha256, isNotNull);
+
+    // Replace the server blob with different plaintext of the same size sealed under the same key so decryption and length pass
+    final file = w.server.files.values.single;
+    final original = await kma1Decrypt(photo.sealed, unb64(photo.file.key));
+    final swapped = Uint8List.fromList(original)..[0] ^= 1;
+    file.bytes = kma1EncryptSync(swapped, unb64(photo.file.key));
+
+    final store = FakeFileStore();
+    final two = one.another(fileStore: store);
+    await two.run();
+    expect(store.files, isEmpty, reason: 'hash mismatch refuses the file without writing');
+
+    file.bytes = photo.sealed;
+    await two.run();
+    expect(store.files['photo-1'], photo.sealed);
+  });
+
   test('the files of an attachment a note no longer names are deleted from the server', () async {
     final w = _world();
     final photo = _attachment('photo-1', 1000);
