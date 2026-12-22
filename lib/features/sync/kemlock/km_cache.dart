@@ -110,8 +110,9 @@ class KmCachedItem {
           extra: extra,
         );
 
-  /// The same item with [json] as its entry: what merging its siblings into it made, until the run writes it.
-  KmCachedItem withEntry(Map<String, Object?> json) => KmCachedItem(
+  /// The same item with [json] as its entry and [more] beside its other keys: what merging its siblings into it made, until
+  /// the run writes it.
+  KmCachedItem withEntry(Map<String, Object?> json, {Map<String, Object?> more = const {}}) => KmCachedItem(
     revision: revision,
     kind: kind,
     keyVersion: keyVersion,
@@ -121,7 +122,7 @@ class KmCachedItem {
     deletedAt: deletedAt,
     heldSince: heldSince,
     opaque: opaque,
-    extra: extra,
+    extra: {...extra, ...more},
   );
 
   Map<String, Object?> toJson() => {

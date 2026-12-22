@@ -664,12 +664,11 @@ void main() {
       expect(w.server.siblings[_b], hasLength(1), reason: 'still held beside the head');
 
       w.server.headSent.clear();
-      final third = w.first.another();
-      await third.run();
+      await second.run();
 
       expect(w.server.items[_b]!.revision, 3, reason: 'a newer version than the one that was sent');
       expect(w.server.siblings.containsKey(_b), isFalse, reason: 'the server lists no set once it is resolved');
-      expect(third.lists.logins.single.password, 'other');
+      expect(second.lists.logins.single.password, 'other');
     });
 
     test('an unverified deleted sibling older than the head\'s last edit is ignored and leaves the set unresolved', () async {
@@ -744,7 +743,7 @@ void main() {
       expect(w.server.siblings.containsKey(_b), isFalse);
     });
 
-    test('a lower-revision sibling on a fresh device is not merged into head (C-2)', () async {
+    test('a lower-revision sibling this phone never held is neither merged nor resolved away', () async {
       final w = await head();
       final second = w.first.another();
       await second.run();
@@ -752,22 +751,30 @@ void main() {
       w.clock.tick();
       await second.run();
       expect(w.server.items[_b]!.revision, 2);
-      await sibling(w.server, w.first, login(_b, password: 'replayed', updatedAt: 9000), revision: 1);
+      // A replica's genuine write at revision 1, or a replay: this phone can't tell, and a same-revision one beside it waits too
+      await sibling(w.server, w.first, login(_b, password: 'replica', updatedAt: 9000), revision: 1);
+      await sibling(w.server, w.first, login(_b, password: 'beside', updatedAt: 9500), revision: 2);
 
       final third = w.first.another();
       await third.run();
 
-      expect(third.lists.logins.single.password, 'newer', reason: 'lower-revision sibling must not merge on a fresh device');
+      expect(third.lists.logins.single.password, 'newer', reason: 'the set is not merged');
       expect(
         third.lists.logins.single.previousPasswords?.map((previous) => previous.password) ?? const <String>[],
-        isNot(contains('replayed')),
-        reason: 'replayed lower-revision password must not enter password history',
+        isNot(contains('replica')),
       );
-      expect(w.server.items[_b]!.revision, 3);
-      expect(w.server.siblings.containsKey(_b), isFalse);
+      expect(w.server.items[_b]!.revision, 2, reason: 'not written');
+      expect(w.server.siblings[_b], hasLength(2), reason: 'nothing is dropped');
+      expect(w.server.events, isNot(contains('resolve')));
+
+      final writes = w.server.events.where((event) => event == 'batch').length;
+      w.clock.tick();
+      await third.run();
+      expect(w.server.events.where((event) => event == 'batch').length, writes, reason: 'an unresolved set writes nothing');
+      expect(w.server.items[_b]!.revision, 2);
     });
 
-    test('a historical rev 1 sibling replayed alongside rev 3 when cached rev is 2 is not merged into head (C-2)', () async {
+    test('a rev 1 sibling beside rev 3 on a phone that last held rev 2 is left unresolved', () async {
       final w = await head(password: 'v1');
       final (rev1Ciphertext, rev1ItemKey) = (w.server.items[_b]!.ciphertext, w.server.items[_b]!.itemKey);
 
@@ -782,26 +789,19 @@ void main() {
       await w.first.run();
       expect(w.first.cache.items[_b]!.revision, 2);
 
-      // second advances to rev 3 without v1 in its history
       second.lists = Lists(logins: [login(_b, password: 'v3', updatedAt: 3000)]);
       w.clock.tick();
       await second.run();
       expect(w.server.items[_b]!.revision, 3);
 
-      // Malicious server replays rev 1 alongside rev 3
       w.server.addSibling(id: _b, kind: 'login', revision: 1, ciphertext: rev1Ciphertext, itemKey: rev1ItemKey);
 
       await w.first.run();
 
-      final merged = w.first.lists.logins.single;
-      expect(merged.password, 'v3', reason: 'head at rev 3 stays intact');
-      expect(
-        merged.previousPasswords?.map((previous) => previous.password) ?? const <String>[],
-        isNot(contains('v1')),
-        reason: 'historical rev 1 must not be merged back when cached rev is 2',
-      );
-      expect(w.server.items[_b]!.revision, 4);
-      expect(w.server.siblings.containsKey(_b), isFalse);
+      expect(w.first.lists.logins.single.password, 'v3', reason: 'head at rev 3 stays intact');
+      expect(w.server.items[_b]!.revision, 3);
+      expect(w.server.siblings[_b], hasLength(1));
+      expect(w.server.events, isNot(contains('resolve')));
     });
 
     test('a higher-revision sibling without manifest proof is not merged and leaves the set unresolved (C-2)', () async {

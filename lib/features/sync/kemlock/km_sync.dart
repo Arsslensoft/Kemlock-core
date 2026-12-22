@@ -102,6 +102,10 @@ const _attempts = 3;
 /// a manifest at the end of the run that wrote it, so a held item is normally listed by the next sync.
 const _heldLimit = Duration(hours: 24);
 
+/// The key of a cached item's ciphertext hashes of the siblings this phone merged into it, so one it couldn't resolve yet is
+/// known to be in the item already.
+const _mergedKey = 'mergedSiblings';
+
 /// The files a [KmScopeSync.pushEntry] of an engine with no store of its own can send: none. An entry that names files this phone
 /// can't read is written without them and says so in the result.
 class _NoFiles implements KmFileStore {
@@ -298,7 +302,7 @@ class KmScopeSync {
     final seenAt = min(now, state.lastSyncAt ?? now);
     final siblings = await _pull(work, seenAt, now);
     await _checkManifest(work, stored, now);
-    final joined = await _mergeSiblings(work, siblings, now);
+    final joined = await _mergeSiblings(work, stored, siblings, now);
 
     final owner = crypto.owner;
     final localEntries = kmEntriesOf(local);
@@ -595,18 +599,21 @@ class KmScopeSync {
   /// the cache's copy of the head, so the run's merge sees it as the server's copy, and the item is written as the next
   /// revision whatever the merge changed, as the server wants before it drops the siblings.
   ///
-  /// Only same-revision siblings represent a concurrent write against the manifest-verified head. Any lower-revision sibling
-  /// is a historical version already superseded by the head (or a server replay of an old revision): it is skipped without
-  /// decrypting or merging, while still letting the set resolve so stale siblings are dropped. A deleted sibling, a sibling
-  /// at a higher revision than the manifest-verified head, or one of another kind, another entry, or that doesn't open leaves
-  /// the whole set unresolved.
-  Future<Set<String>> _mergeSiblings(KmCache work, List<KmSiblingSet> sets, int now) async {
+  /// A lower-revision sibling is never merged: it may be a replay of an old revision. It is left out, and dropped by the
+  /// resolve, only when this phone can show it had it already: it is the copy the last run held ([stored], same revision and
+  /// hash), or one this phone merged before and couldn't resolve yet. Any other may be a genuine write a replica took, and
+  /// a resolve would delete it, so the whole set is left unmerged and unresolved. So is one with a deleted sibling, a
+  /// higher revision than the manifest-verified head, another kind or entry, or a version that doesn't open.
+  Future<Set<String>> _mergeSiblings(KmCache work, KmCache stored, List<KmSiblingSet> sets, int now) async {
     final ids = <String>{};
     for (final set in sets) {
       final head = work.items[set.itemId];
       if (head == null || !head.applied) {
         continue;
       }
+      final held = stored.items[set.itemId];
+      final before = head.extra[_mergedKey];
+      final merged = <String>[if (before is List<Object?>) ...before.whereType<String>()];
       var ours = (kind: head.kind, json: head.entry!);
       var readable = true;
       for (final version in set.versions) {
@@ -619,27 +626,27 @@ class KmScopeSync {
           readable = false;
           break;
         }
-        if (version.revision < head.revision) {
-          // Historical or replayed lower revision: never merge back into head, but let the set resolve so it is dropped
+        final sum = b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes);
+        if (version.revision < head.revision &&
+            ((held != null && held.revision == version.revision && held.hash == sum) || merged.contains(sum))) {
           continue;
         }
-        if (version.revision > head.revision) {
-          // Higher than the manifest-verified head without manifest proof: refuse and leave the set unresolved
+        if (version.revision != head.revision) {
           readable = false;
           break;
         }
-        final sum = b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes);
         final opened = await _open(version, sum, null);
         if (!opened.applied || opened.entryId != head.entryId) {
           readable = false;
           break;
         }
         ours = (kind: head.kind, json: await _joined(ours, (kind: head.kind, json: opened.entry!), now));
+        merged.add(sum);
       }
       if (!readable) {
         continue;
       }
-      work.items[set.itemId] = head.withEntry(ours.json);
+      work.items[set.itemId] = head.withEntry(ours.json, more: {if (merged.isNotEmpty) _mergedKey: merged});
       ids.add(set.itemId);
     }
     return ids;
@@ -916,6 +923,8 @@ class KmScopeSync {
                 hash: b64urlEncode(hash.sha256.convert(sent.ciphertext!).bytes),
                 entry: write.json,
                 entryId: write.json!['id'] as String,
+                // Kept through the write: a resolve that can't be done yet meets these siblings again
+                extra: {_mergedKey: ?cached?.extra[_mergedKey]},
               );
         // The server holds this revision's tags, or there are none to hold
         if (matching != null &&
