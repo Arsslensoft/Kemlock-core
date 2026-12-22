@@ -487,7 +487,7 @@ class KmSpaceSync {
                     Tombstone(id: value.entryId ?? idByUuid[key] ?? key, at: min(value.deletedAt ?? now, now)),
               ],
       );
-      final merged = mergeScope(await combineKeyCopies(local, remote), keepAll ? const [] : state.known, remote, now: now);
+      final merged = mergeScope(await combineKeyCopies(local, remote, now: now), keepAll ? const [] : state.known, remote, now: now);
       // An item new in this space names no file of the item it was made from: a server file belongs to one item
       final mergedDoc = kmWithoutForeignFiles(
         merged.doc,

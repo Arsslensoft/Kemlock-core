@@ -427,7 +427,14 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
       if (attempt < _attempts) continue;
       throw const SyncFileError(SyncFileProblem.older);
     }
-    final merged = mergeScope(await combineKeyCopies(local, remoteDoc), known, remoteDoc, now: at, anchors: anchors, deletedAt: deletedAt);
+    final merged = mergeScope(
+      await combineKeyCopies(local, remoteDoc, now: at),
+      known,
+      remoteDoc,
+      now: at,
+      anchors: anchors,
+      deletedAt: deletedAt,
+    );
     if (remoteDoc != null && sameDoc(merged.doc, remoteDoc) && _sameAnchors(merged.doc, remoteDoc)) {
       return (doc: merged.doc, known: merged.known, seq: count ?? seen);
     }

@@ -239,7 +239,13 @@ Future<BridgedRun> runBridged({
 Future<PersonalRun> readWebDavOnce(WebDav webDav, SyncTarget target, Lists local, ScopeState state, int now) async {
   final remote = await webDav.readFile(target.dav, target.file);
   final remoteDoc = remote == null ? null : await decryptSyncFile(remote.text, unb64(target.key));
-  final merged = mergeScope(await combineKeyCopies(local, remoteDoc), state.known, remoteDoc, now: now, deletedAt: state.deletedAt);
+  final merged = mergeScope(
+    await combineKeyCopies(local, remoteDoc, now: now),
+    state.known,
+    remoteDoc,
+    now: now,
+    deletedAt: state.deletedAt,
+  );
   return (doc: merged.doc, known: merged.known, state: state.extra, missing: const <NoteAttachment>[]);
 }
 

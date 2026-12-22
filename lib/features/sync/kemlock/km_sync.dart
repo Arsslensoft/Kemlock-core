@@ -322,7 +322,7 @@ class KmScopeSync {
             ],
     );
     final merged = mergeScope(
-      await combineKeyCopies(local, remote),
+      await combineKeyCopies(local, remote, now: now),
       keepAll ? const [] : state.known,
       remote,
       now: now,
@@ -656,7 +656,7 @@ class KmScopeSync {
   /// [ours] and [theirs], two versions of one entry, as one: `mergeScope`'s, with the key copies combined first.
   Future<Map<String, Object?>> _joined(KmEntry ours, KmEntry theirs, int now) async {
     final remote = kmDocOf([theirs]);
-    final merged = mergeScope(await combineKeyCopies(kmDocOf([ours]), remote), const [], remote, now: now);
+    final merged = mergeScope(await combineKeyCopies(kmDocOf([ours]), remote, now: now), const [], remote, now: now);
     final entries = kmEntriesOf(merged.doc);
     return entries.length == 1 ? entries.single.json : ours.json;
   }
