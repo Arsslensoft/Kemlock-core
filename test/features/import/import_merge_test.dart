@@ -89,6 +89,23 @@ void main() {
     expect(countImport(preview, accounts: const [], services: [codes], mode: ImportMode.merge).newServices, 2);
   });
 
+  test('counts two accounts of the import with one secret as the one it adds', () {
+    final preview = ImportPreview(
+      accounts: [
+        github,
+        github.copyWith(id: 'again', issuer: 'github.com'),
+      ],
+      backupServices: const [],
+    );
+
+    expect(mergeImport(preview, accounts: const [], services: const [], mode: ImportMode.merge).accounts, hasLength(1));
+    expect(countImport(preview, accounts: const [], services: const [], mode: ImportMode.merge), (
+      newAccounts: 1,
+      duplicates: 1,
+      newServices: 0,
+    ));
+  });
+
   test('replacing takes the import whole, or keeps the vault’s backup services when asked', () {
     final preview = ImportPreview(accounts: [gitlabAgain], backupServices: const []);
 

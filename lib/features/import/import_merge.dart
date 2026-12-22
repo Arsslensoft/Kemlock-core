@@ -193,7 +193,15 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
   required ImportMode mode,
 }) {
   final replace = mode == ImportMode.replace;
-  final newAccounts = replace ? preview.accounts.length : preview.accounts.where((a) => !isDuplicateAccount(a, accounts)).length;
+  // Two accounts of the import with one secret come in as one, as the merge adds them
+  final secrets = <String>{};
+  bool isNew(OtpAccount account) {
+    if (isDuplicateAccount(account, accounts)) return false;
+    final secret = codeSecret(account);
+    return secret == null || secrets.add(secret);
+  }
+
+  final newAccounts = replace ? preview.accounts.length : preview.accounts.where(isNew).length;
   final liveServices = liveItems(services);
   final newServices = replace ? preview.backupServices.length : preview.backupServices.where((s) => !_isHeldList(s, liveServices)).length;
   return (newAccounts: newAccounts, duplicates: preview.accounts.length - newAccounts, newServices: newServices);
