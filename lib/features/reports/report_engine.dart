@@ -27,7 +27,15 @@ import 'strength/strength.dart';
 ///
 /// [phase] is 2, which computes every kind and the score. The shared vector files that declare `"phase": 1` run with 1, which
 /// computes only the six phase 1 kinds and leaves the score null, as phase 1 did; a client never passes it.
-ReportResult report(ReportInput input, {required StrengthData strength, int phase = 2}) {
+///
+/// [known] gives the estimate of a login the caller has already made, from [estimateStrength] with its [reportUserInputs], as an
+/// estimate is by far the slowest part; null, or none for a login, makes it here.
+ReportResult report(
+  ReportInput input, {
+  required StrengthData strength,
+  int phase = 2,
+  StrengthResult? Function(ReportLogin login)? known,
+}) {
   final second = phase >= 2;
   final findings = <Finding>[];
   // Logins share a password when they share this key's HMAC of it: the key lives for this run only, so the digests mean nothing
@@ -51,7 +59,7 @@ ReportResult report(ReportInput input, {required StrengthData strength, int phas
       final digest = keyed(password);
       (groups[digest] ??= []).add(login.id);
       currentDigest[login.id] = digest;
-      final result = estimateStrength(password, userInputs: reportUserInputs(login), data: strength);
+      final result = known?.call(login) ?? estimateStrength(password, userInputs: reportUserInputs(login), data: strength);
       if (result.score < 3) {
         findings.add(
           Finding(kind: FindingKind.weak, itemIds: [login.id], detail: {'score': result.score, 'guessesLog10': result.guessesLog10}),

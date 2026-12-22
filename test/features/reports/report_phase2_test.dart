@@ -42,6 +42,23 @@ void main() {
       expect(report(input, strength: strength, phase: 2).score, result.score);
     });
 
+    test('a strength the caller knows is used, and one it does not is estimated', () {
+      final logins = [_login('l1', password: 'password1', changedAt: _now), _login('l2', password: 'qwerty', changedAt: _now)];
+      final weak = ReportInput(now: _now, logins: logins);
+      final asked = <String>[];
+      final good = estimateStrength('vG7#qLm2!xPz9wRt4&hKd', data: strength);
+      final result = report(
+        weak,
+        strength: strength,
+        known: (login) {
+          asked.add(login.id);
+          return login.id == 'l1' ? good : null;
+        },
+      );
+      expect(asked, ['l1', 'l2']);
+      expect(result.findings.where((f) => f.kind == FindingKind.weak).expand((f) => f.itemIds), ['l2']);
+    });
+
     test('1 computes the phase 1 kinds alone and leaves the score null', () {
       final result = report(input, strength: strength, phase: 1);
       expect(result.findings, isEmpty);
