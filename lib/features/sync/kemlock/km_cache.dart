@@ -15,10 +15,14 @@ library;
 import 'dart:math' show max, min;
 
 import '../../../crypto/account/encoding.dart';
+import '../../../crypto/account/manifest.dart';
 import '../../../crypto/account/manifest_compare.dart';
 import '../../../models/json.dart';
 import '../removal_guard.dart' show LostRun;
-import '../sync_merge.dart' show tombstoneTtlMs;
+import '../sync_merge.dart' show canonical, tombstoneTtlMs;
+
+/// The revision and ciphertext hash (empty for a tombstone) of a write this phone sent.
+typedef KmSent = ({int revision, String hash});
 
 /// One item as this phone holds it.
 class KmCachedItem {
@@ -175,7 +179,9 @@ class KmCache {
     List<LostRun>? lost,
     this.knew,
     this.extra = const {},
+    Map<String, KmSent>? sent,
   }) : items = items ?? {},
+       sent = sent ?? {},
        staged = staged ?? {},
        deleted = deleted ?? DeletedItems(),
        lost = lost ?? [];
@@ -187,7 +193,13 @@ class KmCache {
     try {
       final items = json['items'];
       final manifest = json['manifest'];
+      final sent = json['sent'];
       return KmCache(
+        sent: {
+          if (sent is Map<String, Object?>)
+            for (final MapEntry(:key, :value) in sent.entries)
+              if (value case [final int revision, final String hash]) key: (revision: revision, hash: hash),
+        },
         cursor: asOptionalString(json['cursor']),
         items: {
           if (items is Map<String, Object?>)
@@ -199,7 +211,7 @@ class KmCache {
         deleted: json['deleted'] == null ? null : DeletedItems.fromJson(json['deleted']),
         lost: _lost(json['lost']),
         knew: json['knew'] is List ? asStrings(json['knew']) : null,
-        extra: extraKeys(json, const {'cursor', 'items', 'manifest', 'deleted', 'lost', 'knew'}),
+        extra: extraKeys(json, const {'cursor', 'items', 'manifest', 'deleted', 'lost', 'knew', 'sent'}),
       );
     } on MalformedException {
       return KmCache();
@@ -233,8 +245,32 @@ class KmCache {
   /// Keys this version doesn't know, kept as they were.
   final Map<String, Object?> extra;
 
+  /// By item id, what this phone sent and no manifest is known to list yet. Stored before each batch, so a run cut short
+  /// between the batch and the manifest doesn't leave its own writes unlisted for good.
+  final Map<String, KmSent> sent;
+
+  /// Whether [item] of [id], which [listed] doesn't vouch for, is this phone's own and newer than what it lists: exactly what
+  /// this phone sent, or an entry it holds itself ([held], that entry's canonical JSON). Neither lets in what a server made
+  /// up, or an older copy.
+  bool isOwn(String id, KmCachedItem item, Manifest listed, {String? held}) {
+    final entry = listed.entryFor(uuidBytes(id));
+    if (entry != null && entry.revision >= item.revision) return false;
+    final record = sent[id];
+    if (record != null && record.revision == item.revision && record.hash == item.hash) return true;
+    return held != null && item.entry != null && canonical(item.entry) == held;
+  }
+
+  /// Forgets, at the end of a run, the writes [listed] vouches for and those the server never took or has replaced.
+  void forgetSent(Manifest? listed) => sent.removeWhere((id, record) {
+    final item = items[id];
+    if (item == null || item.revision != record.revision || item.hash != record.hash) return true;
+    final entry = listed?.entryFor(uuidBytes(id));
+    return entry != null && entry.revision >= record.revision;
+  });
+
   /// A copy a run can change without touching what is stored.
   KmCache copy() => KmCache(
+    sent: Map.of(sent),
     cursor: cursor,
     items: Map.of(items),
     staged: Map.of(staged),
@@ -265,6 +301,7 @@ class KmCache {
         for (final run in lost) [run.at, run.count],
       ],
     'knew': ?knew,
+    if (sent.isNotEmpty) 'sent': {for (final MapEntry(:key, :value) in sent.entries) key: [value.revision, value.hash]},
     ...extra,
   };
 }

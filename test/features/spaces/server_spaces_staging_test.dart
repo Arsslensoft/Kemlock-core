@@ -124,6 +124,9 @@ class _FakeSpaceServer {
   /// How many times the whole delta was asked for.
   int fullReads = 0;
 
+  /// Set while the server fails every manifest sent to it.
+  bool failManifests = false;
+
   int nextSeq() => ++_seqCounter;
 
   _StoredSpaceItem putSealed({
@@ -249,6 +252,9 @@ class _FakeSpaceServer {
       return _json({'manifest': b64urlEncode(current.bytes), 'signature': b64urlEncode(manifestSignature!), 'signer': manifestSigner!});
     }
     if (request.method == 'PUT' && path == '/kem/v1/manifests/${owner.toWire()}') {
+      if (failManifests) {
+        return http.Response('', 500);
+      }
       final body = jsonDecode(request.body) as Map<String, Object?>;
       manifest = Manifest.parse(b64urlDecode(body['manifest']! as String));
       manifestSignature = b64urlDecode(body['signature']! as String);
@@ -723,6 +729,26 @@ void main() {
     final reads = rig.server.fullReads;
     await rig.runSync();
     expect(rig.server.fullReads, reads);
+  });
+
+  test('a run that dies before the manifest leaves its writes for the next one to list, a day later too', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x10e);
+    final itemId = kmItemId(entryId, rig.owner);
+    await rig.runSync();
+    rig.local = Lists(
+      logins: [_login(entryId, name: 'Mine', password: 'pw')],
+    );
+    rig.server.failManifests = true;
+    await expectLater(rig.runSync(), throwsA(isA<KmError>()));
+    expect(rig.server.items[itemId]!.revision, 1);
+    rig.server.failManifests = false;
+
+    await rig.runSync(at: rig.nowMs + const Duration(hours: 25).inMilliseconds);
+
+    expect(rig.cache.items[itemId]!.heldSince, isNull);
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 1);
+    expect(rig.cache.sent, isEmpty);
   });
 
   test('a listed item this phone cannot open yet is opaque, never fails the space, and opens once the chain allows', () async {

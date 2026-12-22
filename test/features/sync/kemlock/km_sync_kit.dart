@@ -76,7 +76,8 @@ class KmPhone {
       anchors: anchors,
       loadCache: () async => KmCache.fromJson(stored == null ? null : jsonDecode(jsonEncode(stored))),
       saveCache: (cache) async {
-        if (failStore) throw StateError('the phone died before it stored anything');
+        // Not the note of what a batch is about to send, which on a first run holds no item
+        if (failStore && cache.items.isNotEmpty) throw StateError('the phone died before it stored anything');
         stored = jsonDecode(jsonEncode(cache.toJson()));
         stores++;
       },

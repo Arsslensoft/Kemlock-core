@@ -463,7 +463,8 @@ class KmSpaceSync {
       final work = stored.copy();
       final seenAt = min(now, state.lastSyncAt ?? now);
       await _pull(work, crypto, chain, seenAt);
-      await _checkManifest(work, stored, chain, now);
+      // Writes of this phone's that a run cut short never listed: listed now, so this run signs a manifest whatever else it does
+      final healed = await _checkManifest(work, stored, chain, now, local: local);
       // What the space says of its WebDAV copy: closed by the chain or by the Owner, or the move marker
       final bridge = bridgeSignalOf(chain, work.items, owner);
       if (joining && bridge == null) {
@@ -558,9 +559,10 @@ class KmSpaceSync {
         await files.deleteRemoved(kmCachedFileIds(stored), kmCachedFileIds(work));
       }
       work.items.removeWhere((_, item) => item.deleted && (item.deletedAt ?? now) < now - tombstoneTtlMs);
-      if (wrote && mayWriteItems(chain, me.id)) {
+      if ((wrote || healed) && mayWriteItems(chain, me.id)) {
         await _signManifest(work);
       }
+      work.forgetSent(_record(work)?.manifest);
 
       final at = DateTime.fromMillisecondsSinceEpoch(now);
       work.deleted = work.deleted
@@ -642,7 +644,7 @@ class KmSpaceSync {
       final stored = await loadCache();
       final work = stored.copy();
       await _pull(work, SpaceItemCrypto(space: space, keyring: old), chain, now);
-      await _checkManifest(work, stored, chain, now);
+      final healed = await _checkManifest(work, stored, chain, now);
       var baseline = work.copy();
 
       var rotated = <KeyRef>{};
@@ -824,9 +826,10 @@ class KmSpaceSync {
           break;
         }
       }
-      if (wrote && mayWriteItems(chain, me.id)) {
+      if ((wrote || healed) && mayWriteItems(chain, me.id)) {
         await _signManifest(work);
       }
+      work.forgetSent(_record(work)?.manifest);
       if (resealAgain && resealReport != null) {
         await _resealReport(resealReport);
       }
@@ -998,11 +1001,16 @@ class KmSpaceSync {
       final stored = await loadCache();
       final work = stored.copy();
       await _pull(work, crypto, chain, now);
-      await _checkManifest(work, stored, chain, now);
+      final healed = await _checkManifest(work, stored, chain, now);
       final entryId = closed ? kmBridgeClosedId : kmBridgeOpenId;
       final id = kmItemId(entryId, owner);
       final existing = work.items[id];
       if (existing != null && !existing.deleted) {
+        // A marker an earlier try sent and never listed is listed now, or other devices don't take it
+        if (healed && mayWriteItems(chain, me.id)) {
+          await _signManifest(work);
+          await saveCache(work);
+        }
         return;
       }
       final collection = chain.collections.keys.firstOrNull;
@@ -1627,7 +1635,15 @@ class KmSpaceSync {
   /// Sorts every envelope the server sent for the space, readable or not, against the space's signed manifest.
   /// Incoming copies live in [KmCache.staged] until the manifest lists them; an unlisted or server-held copy never
   /// replaces an accepted copy in [KmCache.items].
-  Future<void> _checkManifest(KmCache work, KmCache stored, SpaceState chain, int now) async {
+  ///
+  /// An item no manifest lists that is this phone's own ([KmCache.isOwn], [local] being its entries of the space) is listed:
+  /// returns whether any was, so the run signs a manifest that says so.
+  Future<bool> _checkManifest(KmCache work, KmCache stored, SpaceState chain, int now, {Lists local = const Lists()}) async {
+    late final held = {
+      for (final entry in kmEntriesOf(local))
+        if (kmEntryId(entry).isNotEmpty) kmItemId(kmEntryId(entry), owner): canonical(entry.json),
+    };
+    var healed = false;
     final fetched = await _fetchManifest();
     final answer = <ServerItemState>[];
     for (final id in {...work.items.keys, ...work.staged.keys}) {
@@ -1674,6 +1690,11 @@ class KmSpaceSync {
         work.items[id] = existing;
       }
       final serverHeld = staged != null ? staged.extra[_heldKey] == true : existing?.extra[_heldKey] == true;
+      final copy = staged ?? existing;
+      if (verdict == ItemVerdict.unlisted && !serverHeld && copy != null && work.isOwn(id, copy, check.manifest, held: held[id])) {
+        verdict = ItemVerdict.expected;
+        healed = true;
+      }
       switch (verdict) {
         case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected:
           throw SpaceSyncError(SpaceSyncIssue.older, detail: '${verdict.name} item $id');
@@ -1704,6 +1725,18 @@ class KmSpaceSync {
         throw SpaceSyncError(SpaceSyncIssue.older, detail: 'item $key unlisted since $since');
       }
     }
+    return healed;
+  }
+
+  /// Stores what is about to be sent ([KmCache.sent]) beside what the last run stored, and only that: a run cut short after
+  /// the batch then knows its own writes.
+  Future<void> _remember(KmCache work, Iterable<Kem1Item> items) async {
+    for (final item in items) {
+      work.sent[item.id] = (revision: item.revision, hash: item.deleted ? '' : b64urlEncode(hash.sha256.convert(item.ciphertext!).bytes));
+    }
+    final kept = await loadCache();
+    kept.sent.addAll(work.sent);
+    await saveCache(kept);
   }
 
   /// The revision and ciphertext hash (empty for a tombstone) of what the server holds of an item: of the copy just read,
@@ -1921,6 +1954,7 @@ class KmSpaceSync {
       final chunk = writes.sublist(start, min(start + KmApi.batchSize, writes.length));
       final sealed = [for (final write in chunk) await _seal(write, crypto, keyring)];
       final sentById = {for (final entry in sealed) entry.item.id: entry.item};
+      await _remember(work, sentById.values);
       final answer = await connection.call(
         (token) => _api.call(
           'POST',

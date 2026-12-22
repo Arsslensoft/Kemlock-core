@@ -252,7 +252,13 @@ class KmScopeSync {
     }
     final files = this.files ?? KmFiles(store: const _NoFiles(), connection: connection, server: server, fetchMissing: false);
     final result = await kmPushItemWithFiles(
-      server: KmMoveServer(connection: connection, server: server, crypto: crypto, tags: _matching?.tags),
+      server: KmMoveServer(
+        connection: connection,
+        server: server,
+        crypto: crypto,
+        tags: _matching?.tags,
+        beforeSend: (items) => _remember(work, items),
+      ),
       files: files,
       entry: next,
       revision: cached?.revision,
@@ -274,6 +280,7 @@ class KmScopeSync {
       cached,
     );
     await _signManifest(work);
+    work.forgetSent(_record(work)?.manifest);
     work.items.removeWhere((_, item) => item.deleted && (item.deletedAt ?? now) < now - tombstoneTtlMs);
     final at = DateTime.fromMillisecondsSinceEpoch(now);
     work.deleted = work.deleted
@@ -307,7 +314,8 @@ class KmScopeSync {
     // A deletion first seen now happened after the last sync that didn't see it
     final seenAt = min(now, state.lastSyncAt ?? now);
     final siblings = await _pull(work, seenAt, now);
-    await _checkManifest(work, stored, now);
+    // Writes of this phone's that a run cut short never listed: listed now, so this run signs a manifest whatever else it does
+    final healed = await _checkManifest(work, stored, now, local: local);
     final joined = await _mergeSiblings(work, stored, siblings, now);
 
     final owner = crypto.owner;
@@ -387,7 +395,8 @@ class KmScopeSync {
     wrote = await _syncAnchors(work, now) || wrote;
     // A deletion is kept as long as the server keeps tombstones
     work.items.removeWhere((_, item) => item.deleted && (item.deletedAt ?? now) < now - tombstoneTtlMs);
-    if (wrote) await _signManifest(work);
+    if (wrote || healed) await _signManifest(work);
+    work.forgetSent(_record(work)?.manifest);
 
     final at = DateTime.fromMillisecondsSinceEpoch(now);
     work.deleted = work.deleted
@@ -720,7 +729,15 @@ class KmScopeSync {
   /// the ids this phone saw deleted. A rolled-back, missing or resurrected item, a manifest whose
   /// signature or counter fails, and an item left unlisted for over a day stop the run as older data.
   /// An item no manifest lists is held, and one a manifest lists again is let in.
-  Future<void> _checkManifest(KmCache work, KmCache stored, int now) async {
+  ///
+  /// An item no manifest lists that is this phone's own ([KmCache.isOwn], [local] being its entries) is listed: returns whether
+  /// any was, so the run signs a manifest that says so.
+  Future<bool> _checkManifest(KmCache work, KmCache stored, int now, {Lists local = const Lists()}) async {
+    late final held = {
+      for (final entry in kmEntriesOf(local))
+        if (kmEntryId(entry).isNotEmpty) kmItemId(kmEntryId(entry), crypto.owner): canonical(entry.json),
+    };
+    var healed = false;
     final fetched = await connection.call((token) => _api.manifest(server, token, crypto.owner.toWire()));
     final record = _record(stored);
     Manifest? candidate;
@@ -765,7 +782,13 @@ class KmScopeSync {
         case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected:
           throw KmSyncError(KmSyncIssue.older, detail: '${finding.verdict.name} item $id');
         case ItemVerdict.unlisted:
-          work.items[id] = work.items[id]!.held(now);
+          final item = work.items[id]!;
+          if (work.isOwn(id, item, current, held: held[id])) {
+            work.items[id] = item.listed();
+            healed = true;
+          } else {
+            work.items[id] = item.held(now);
+          }
         case ItemVerdict.expected || ItemVerdict.sibling:
           work.items[id] = work.items[id]!.listed();
       }
@@ -777,6 +800,18 @@ class KmScopeSync {
         throw KmSyncError(KmSyncIssue.older, detail: 'item $key unlisted since $since');
       }
     }
+    return healed;
+  }
+
+  /// Stores what is about to be sent ([KmCache.sent]) beside what the last run stored, and only that: a run cut short after
+  /// the batch then knows its own writes.
+  Future<void> _remember(KmCache work, Iterable<Kem1Item> items) async {
+    for (final item in items) {
+      work.sent[item.id] = (revision: item.revision, hash: item.deleted ? '' : b64urlEncode(hash.sha256.convert(item.ciphertext!).bytes));
+    }
+    final kept = await loadCache();
+    kept.sent.addAll(work.sent);
+    await saveCache(kept);
   }
 
   ManifestRecord? _record(KmCache cache) {
@@ -924,6 +959,7 @@ class KmScopeSync {
       // Only a login's `cred` tags go beside its write, and none while matching is off; a write with none clears the
       // item's tags on the server
       final tags = kmWriteTags(matching?.tags, [for (final write in chunk) (itemId: write.id, kind: write.kind, json: write.json)]);
+      await _remember(work, sentById.values);
       final answer = await connection.call((token) => _api.batchTagged(server, token, sealed, tags: tags));
       if (answer.items.length != chunk.length) {
         throw const KmError(KmProblem.server, message: 'batch answer item count mismatch');

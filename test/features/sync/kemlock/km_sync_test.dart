@@ -48,7 +48,8 @@ void main() {
       expect(result.known, unorderedEquals([_a, _b]));
       expect(phone.cache.cursor, isNotNull);
       expect(phone.cache.items[_a]!.entry?['issuer'], _a);
-      expect(phone.stores, 1);
+      expect(phone.stores, 2, reason: 'what was about to be sent, then the cache');
+      expect(phone.cache.sent, isEmpty);
     });
 
     test('is taken by another phone of the account, whole', () async {
@@ -290,7 +291,7 @@ void main() {
 
       await expectLater(phone.run(), throwsA(isA<KmError>()));
       expect(w.server.items, hasLength(500), reason: 'the first batch was stored, the second refused');
-      expect(phone.stored, isNull, reason: 'a run that dies stores nothing');
+      expect(phone.cache.items, isEmpty, reason: 'a run that dies stores only what it was sending');
 
       w.server.respond = null;
       w.server.events.clear();
@@ -371,7 +372,7 @@ void main() {
       phone.failStore = true;
 
       await expectLater(phone.run(), throwsA(isA<StateError>()));
-      expect(phone.stored, isNull);
+      expect(phone.cache.items, isEmpty);
       expect(w.server.items, hasLength(2), reason: 'the writes went up');
 
       phone.failStore = false;
@@ -381,6 +382,95 @@ void main() {
       expect(w.server.items.values.map((item) => item.revision), [1, 1], reason: 'no entry written twice');
       expect(w.server.events, ['sync'], reason: 'the delta brought the phone’s own items back, and nothing differed');
       expect(phone.cache.cursor, isNotNull);
+    });
+
+    /// A phone that synced one entry, added another and died between the batch and the manifest.
+    Future<({FakeKemlockServer server, KmClock clock, KmPhone phone})> diedUnlisted() async {
+      final w = _world();
+      final phone = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [acct(_a)]),
+      );
+      await phone.run();
+      phone.lists = Lists(accounts: [acct(_a), acct(_b)]);
+      w.server.respond = (request) async => request.method == 'PUT' && request.url.path.contains('/manifests/')
+          ? http.Response('', 500)
+          : w.server.handle(request);
+      await expectLater(phone.run(), throwsA(isA<KmError>()));
+      w.server.respond = null;
+      expect(w.server.items, hasLength(2), reason: 'the batch went');
+      return (server: w.server, clock: w.clock, phone: phone);
+    }
+
+    for (final wait in [Duration.zero, const Duration(hours: 25)]) {
+      test('dies before the manifest: the next run, ${wait.inHours} h later, lists its own writes for every phone', () async {
+        final w = await diedUnlisted();
+        w.clock.ms += wait.inMilliseconds;
+
+        await w.phone.run();
+
+        expect(w.phone.cache.items[_b]!.heldSince, isNull);
+        expect(w.phone.cache.sent, isEmpty);
+        final other = w.phone.another();
+        await other.run();
+        expect(other.ids, [_a, _b]);
+      });
+    }
+
+    test('dies before the manifest, and another phone syncs in between: the writer still lists them', () async {
+      final w = await diedUnlisted();
+      final other = w.phone.another(lists: Lists(accounts: [acct(_c)]));
+      await other.run();
+      expect(other.ids, [_a, _c], reason: 'held: that phone never had it');
+
+      await w.phone.run();
+      await other.run();
+
+      expect(w.phone.ids, [_a, _b, _c]);
+      expect(other.ids, [_a, _b, _c]);
+    });
+
+    test('a cache from before writes were remembered lists what it still holds itself', () async {
+      final w = await diedUnlisted();
+      (w.phone.stored! as Map<String, Object?>).remove('sent');
+      w.clock.ms += const Duration(hours: 25).inMilliseconds;
+
+      await w.phone.run();
+
+      expect(w.phone.cache.items[_b]!.heldSince, isNull);
+    });
+
+    test('what this phone neither sent nor holds stays unlisted, and is refused after a day', () async {
+      final w = await diedUnlisted();
+      final sealed = await w.phone.crypto.sealItem(
+        itemId: _c,
+        revision: 1,
+        kind: 'otp',
+        plaintext: Uint8List.fromList(utf8.encode(jsonEncode(acct(_c).toJson()))),
+      );
+      w.server.write(id: _c, kind: 'otp', revision: 1, ciphertext: sealed.ciphertext, itemKey: sealed.itemKey);
+
+      await w.phone.run();
+
+      expect(w.phone.cache.items[_b]!.heldSince, isNull);
+      expect(w.phone.cache.items[_c]!.heldSince, isNotNull);
+      expect(w.phone.ids, [_a, _b]);
+      w.clock.ms += const Duration(hours: 25).inMilliseconds;
+      await expectLater(w.phone.run(), throwsA(isA<KmSyncError>()));
+    });
+
+    test('a write that died and was listed since is refused when served again', () async {
+      final w = await diedUnlisted();
+      final (oldCiphertext, oldKey) = (w.server.items[_b]!.ciphertext!, w.server.items[_b]!.itemKey!);
+      await w.phone.run();
+      w.phone.lists = Lists(accounts: [acct(_a), acct(_b, label: 'edited', updatedAt: w.clock.ms + 1)]);
+      await w.phone.run();
+      expect(w.server.items[_b]!.revision, 2);
+
+      w.server.write(id: _b, kind: 'otp', revision: 1, ciphertext: oldCiphertext, itemKey: oldKey);
+
+      await expectLater(w.phone.run(), throwsA(isA<KmSyncError>()));
     });
 
     test('dropped midway through the delta: the next run reads again from the old cursor and loses nothing', () async {
