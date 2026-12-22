@@ -234,6 +234,12 @@ const _heldHashKey = 'heldHash';
 /// replacement can tell that the server holds a newer one, which it must name held and not write over.
 const _refusedKey = 'refusedRevision';
 
+/// The key of the refused copy's ciphertext hash, and of the mark that the manifest lists that copy (another member signed
+/// it before the key it was written with was marked): the server is then not behind the manifest, and this phone signs the
+/// same entry.
+const _refusedHashKey = 'refusedHash';
+const _refusedListedKey = 'refusedListed';
+
 class _Write {
   _Write({required this.id, required this.kind, required this.collection, required this.revision, this.expected, this.json});
 
@@ -529,7 +535,10 @@ class KmSpaceSync {
           doc,
           now: now,
           itemIdOf: (id) => kmItemId(id, owner),
-          onServer: (itemId) => work.items[itemId]?.applied ?? false,
+          onServer: (itemId) {
+            final item = work.items[itemId];
+            return item != null && item.applied && !_refusedNewer(item);
+          },
         );
         if (stamped != null) {
           final before = kmFileIdsOf(doc, itemIdOf: (id) => kmItemId(id, owner));
@@ -664,7 +673,7 @@ class KmSpaceSync {
           };
           final held = [
             for (final MapEntry(:key, :value) in work.items.entries)
-              if (!value.deleted && (!value.applied || _refused(value)) && replaced.contains(value.extra[_collectionKey])) key,
+              if ((_refused(value) || (!value.deleted && !value.applied)) && replaced.contains(value.extra[_collectionKey])) key,
           ];
           try {
             await _appendAtHome(built.request(signed, held: held));
@@ -728,6 +737,7 @@ class KmSpaceSync {
           for (final MapEntry(:key, :value) in work.items.entries)
             if (value.applied &&
                 !named.contains(key) &&
+                !_refusedNewer(value) &&
                 _staleUnder(chain, value) &&
                 keyring.currentVersion(value.extra[_collectionKey] as String) == chain.collections[value.extra[_collectionKey]]!.keyVersion)
               key,
@@ -856,6 +866,12 @@ class KmSpaceSync {
   bool _refused(KmCachedItem item) {
     final refused = item.extra[_refusedKey];
     return refused is int && refused >= item.revision;
+  }
+
+  /// Whether that revision is newer than the accepted one, which this phone then can't write over.
+  bool _refusedNewer(KmCachedItem item) {
+    final refused = item.extra[_refusedKey];
+    return refused is int && refused > item.revision;
   }
 
   /// Whether [item] is under a key version older than its collection's current one.
@@ -1321,7 +1337,13 @@ class KmSpaceSync {
     var since = work.cursor;
     var full = false;
     // Items an older version kept opaque, of a kind this one reads, are opened by one full read: the server wouldn't send them again
-    final reopen = {...work.unreadKnown(kmKnowsKind), ..._acceptableNow(work, chain)};
+    final reopen = {
+      ...work.unreadKnown(kmKnowsKind),
+      ..._acceptableNow(work, chain),
+      // A refused copy an older version recorded without its hash, which a manifest listing it couldn't be matched to
+      for (final MapEntry(:key, :value) in work.items.entries)
+        if (value.extra[_refusedKey] != null && value.extra[_refusedHashKey] == null && value.heldSince == null) key,
+    };
     if (reopen.isNotEmpty) {
       since = null;
       work.cursor = null;
@@ -1389,6 +1411,15 @@ class KmSpaceSync {
           wire.held == (accepted.extra[_heldKey] == true) &&
           accepted.heldSince == null &&
           !reopen.contains(wire.id)) {
+        // Served again after a refused copy: the manifest is checked against this one, so a server going back to it is seen
+        if (accepted.extra[_refusedKey] != null) {
+          work.staged[wire.id] = accepted.withExtra(
+            Map.of(accepted.extra)
+              ..remove(_refusedKey)
+              ..remove(_refusedHashKey)
+              ..remove(_refusedListedKey),
+          );
+        }
         return;
       }
     }
@@ -1478,7 +1509,7 @@ class KmSpaceSync {
           deletedAt: kept.deletedAt,
           heldSince: kept.heldSince,
           opaque: kept.opaque,
-          extra: {...kept.extra, _refusedKey: wire.revision},
+          extra: {...kept.extra, _refusedKey: wire.revision, _refusedHashKey: sum},
         );
       }
       return;
@@ -1597,11 +1628,22 @@ class KmSpaceSync {
     for (final finding in check.findings) {
       final id = uuidText(finding.itemId);
       final staged = work.staged[id];
-      final existing = work.items[id];
+      var existing = work.items[id];
+      var verdict = finding.verdict;
+      // The manifest may list the copy this phone refused: the server is not behind it, and the accepted copy stays cached
+      if (staged == null && existing != null) {
+        final listed = _listsRefused(check.manifest.entryFor(finding.itemId), existing);
+        if (listed && (verdict == ItemVerdict.rolledBack || verdict == ItemVerdict.unlisted)) {
+          verdict = ItemVerdict.expected;
+        }
+        final extra = Map<String, Object?>.of(existing.extra)..remove(_refusedListedKey);
+        existing = existing.withExtra({...extra, if (listed) _refusedListedKey: true});
+        work.items[id] = existing;
+      }
       final serverHeld = staged != null ? staged.extra[_heldKey] == true : existing?.extra[_heldKey] == true;
-      switch (finding.verdict) {
+      switch (verdict) {
         case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected:
-          throw SpaceSyncError(SpaceSyncIssue.older, detail: '${finding.verdict.name} item $id');
+          throw SpaceSyncError(SpaceSyncIssue.older, detail: '${verdict.name} item $id');
         case ItemVerdict.unlisted:
           // A server-held item needs no second read: its release is a new revision, which the server sends
           if (!serverHeld) {
@@ -1641,6 +1683,31 @@ class KmSpaceSync {
     final revision = item.extra[_heldRevisionKey];
     final sum = item.extra[_heldHashKey];
     return revision is int && sum is String ? (revision: revision, sum: sum) : (revision: item.revision, sum: item.hash);
+  }
+
+  /// Whether [entry] lists the copy of [item] that this phone refused.
+  bool _listsRefused(ManifestEntry? entry, KmCachedItem item) =>
+      entry != null &&
+      !entry.deleted &&
+      entry.revision == item.extra[_refusedKey] &&
+      b64urlEncode(entry.ciphertextHash) == item.extra[_refusedHashKey];
+
+  /// What a manifest this phone signs says of [item], or null when it leaves it out.
+  ServerItemState? _listing(String id, KmCachedItem item, Manifest? previous) {
+    if (item.heldSince == null) {
+      final refused = item.extra[_refusedListedKey] == true;
+      final sum = refused ? item.extra[_refusedHashKey]! as String : item.hash;
+      return ServerItemState(
+        itemId: uuidBytes(id),
+        revision: refused ? item.extra[_refusedKey]! as int : item.revision,
+        ciphertextHash: sum.isEmpty ? Uint8List(32) : b64urlDecode(sum),
+        deleted: sum.isEmpty,
+      );
+    }
+    final listed = item.extra[_heldKey] == true ? previous?.entryFor(uuidBytes(id)) : null;
+    return listed == null
+        ? null
+        : ServerItemState(itemId: listed.itemId, revision: listed.revision, ciphertextHash: listed.ciphertextHash, deleted: listed.deleted);
   }
 
   void _holdUnlisted(
@@ -1707,24 +1774,7 @@ class KmSpaceSync {
     final manifest = buildSpaceManifest(
       owner: owner,
       counter: (record?.counter ?? 0) + 1,
-      items: [
-        for (final MapEntry(:key, :value) in work.items.entries)
-          if (value.heldSince == null)
-            ServerItemState(
-              itemId: uuidBytes(key),
-              revision: value.revision,
-              ciphertextHash: value.deleted ? Uint8List(32) : b64urlDecode(value.hash),
-              deleted: value.deleted,
-            )
-          else if (value.extra[_heldKey] == true)
-            if (previous?.entryFor(uuidBytes(key)) case final listed?)
-              ServerItemState(
-                itemId: listed.itemId,
-                revision: listed.revision,
-                ciphertextHash: listed.ciphertextHash,
-                deleted: listed.deleted,
-              ),
-      ],
+      items: [for (final MapEntry(:key, :value) in work.items.entries) ?_listing(key, value, previous)],
     );
     final signature = await manifestCrypto.sign(manifest, account.sig1PrivateKey);
     try {
@@ -1771,7 +1821,8 @@ class KmSpaceSync {
       liveIds.add(id);
       final uuid = kmItemId(id, owner);
       final cached = work.items[uuid];
-      if (cached != null && (cached.opaque || cached.heldSince != null)) {
+      // An edit of an item whose newer copy was refused stays here: writing it would be a stale write on every run
+      if (cached != null && (cached.opaque || cached.heldSince != null || _refusedNewer(cached))) {
         continue;
       }
       final collection = collections[id] ?? (cached?.extra[_collectionKey] as String?) ?? fallback;
@@ -1803,7 +1854,7 @@ class KmSpaceSync {
       }
       final uuid = kmItemId(tomb.id, owner);
       final cached = work.items[uuid];
-      if (cached == null || !cached.applied) {
+      if (cached == null || !cached.applied || _refusedNewer(cached)) {
         continue;
       }
       final collection = cached.extra[_collectionKey] as String?;

@@ -641,6 +641,53 @@ void main() {
     expect(afterManifest.entry?['password'], 'good-password');
   });
 
+  test('a refused newer copy the manifest lists neither wedges the space nor hides a server going back', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x10a);
+    final itemId = kmItemId(entryId, rig.owner);
+    final rev1 = await rig.sealLogin(_login(entryId, name: 'Vault', password: 'pw-1'), revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1);
+    rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: rev1.ciphertext)]);
+    await rig.runSync();
+
+    // Another device writes and signs revision 2, and Bob is removed before this phone reads it
+    final rev2 = await rig.sealLogin(_login(entryId, name: 'Vault', password: 'pw-2', updatedAt: 2000), revision: 2);
+    final stored2 = rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: rev2);
+    final listed2 = ServerItemState.live(itemId: uuidBytes(itemId), revision: 2, ciphertext: rev2.ciphertext);
+    rig.server.setManifest(alice, 2, [listed2]);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    final refused = await rig.runSync();
+    expect(refused.doc.logins.single.password, 'pw-1');
+    expect(rig.cache.items[itemId]!.revision, 1);
+    expect(rig.cache.items[itemId]!.heldSince, isNull);
+    final later = await rig.runSync(at: rig.nowMs + const Duration(hours: 25).inMilliseconds);
+    expect(later.doc.logins.single.password, 'pw-1');
+
+    rig.chain.keys(alice, [const KeyRef.space(), KeyRef.collection(everyone)]);
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs + 1000, readNames: (_, _) async => const {});
+    expect(outcome.rewritten, 0);
+    expect(rig.server.items[itemId]!.revision, 2);
+
+    // A write of another entry signs a manifest, which keeps the entry of the refused copy
+    final otherId = uuid(0x10b);
+    rig.local = Lists(
+      logins: [
+        ...rig.local.logins,
+        _login(otherId, name: 'Other', password: 'other'),
+      ],
+    );
+    await rig.runSync();
+    expect(rig.server.items[kmItemId(otherId, rig.owner)], isNotNull);
+    final kept = rig.server.manifest!.entryFor(uuidBytes(itemId))!;
+    expect(kept.revision, 2);
+    expect(b64urlEncode(kept.ciphertextHash), stored2.ciphertextHashB64);
+
+    // The server puts the old copy back while the manifest still lists revision 2
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1);
+    await expectLater(rig.runSync(), throwsA(isA<SpaceSyncError>().having((e) => e.issue, 'issue', SpaceSyncIssue.older)));
+  });
+
   test('a listed item this phone cannot open yet is opaque, never fails the space, and opens once the chain allows', () async {
     final rig = await newRig();
     final earlyId = uuid(0x121);
