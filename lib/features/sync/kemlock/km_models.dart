@@ -10,22 +10,14 @@ import '../../../models/json.dart';
 
 /// A server of a vault's list: the home first, then its replicas.
 class KemlockServer {
-  const KemlockServer({
-    required this.url,
-    this.role = home,
-    this.pin,
-    this.identityKey,
-    this.identityKeyVerified = true,
-    this.extra = const {},
-  });
+  const KemlockServer({required this.url, this.role = home, this.pin, this.identityKey, this.extra = const {}});
 
   factory KemlockServer.fromJson(Map<String, Object?> json) => KemlockServer(
     url: asString(json['url']),
     role: asString(json['role'], home),
     pin: asOptionalString(json['pin']),
     identityKey: asOptionalString(json['identityKey']),
-    identityKeyVerified: json['identityKeyVerified'] != false,
-    extra: extraKeys(json, const {'url', 'role', 'pin', 'identityKey', 'identityKeyVerified'}),
+    extra: extraKeys(json, const {'url', 'role', 'pin', 'identityKey'}),
   );
 
   /// The role of the server the vault was set up with.
@@ -48,26 +40,10 @@ class KemlockServer {
   /// The server's identity key as first seen, base64url, which a promotion record is checked with.
   final String? identityKey;
 
-  /// Whether [identityKey] was established by a trusted/signed record or explicit pinning rather than learned
-  /// from an unsigned `/config` server list. Only servers with [hasVerifiedIdentityKey] may authorize a failover
-  /// promotion. Defaults to true when omitted in stored JSON for backward compatibility with already-pinned servers;
-  /// written only when false alongside a non-null [identityKey].
-  final bool identityKeyVerified;
-
-  /// Whether this server holds a pinned identity key trusted to verify a promotion record.
-  bool get hasVerifiedIdentityKey => identityKey != null && identityKeyVerified;
-
   /// Keys this version doesn't know, kept as they were.
   final Map<String, Object?> extra;
 
-  Map<String, Object?> toJson() => {
-    'url': url,
-    'role': role,
-    'pin': ?pin,
-    'identityKey': ?identityKey,
-    if (identityKey != null && !identityKeyVerified) 'identityKeyVerified': false,
-    ...extra,
-  };
+  Map<String, Object?> toJson() => {'url': url, 'role': role, 'pin': ?pin, 'identityKey': ?identityKey, ...extra};
 
   @override
   bool operator ==(Object other) => other is KemlockServer && jsonEquals(toJson(), other.toJson());

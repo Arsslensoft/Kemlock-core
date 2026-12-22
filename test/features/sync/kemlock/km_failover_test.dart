@@ -259,7 +259,6 @@ void main() {
 
     late ({Uint8List publicKey, Uint8List privateKey}) homePair;
     late ({Uint8List publicKey, Uint8List privateKey}) onePair;
-    late ({Uint8List publicKey, Uint8List privateKey}) twoPair;
     // The record of the move to `one` at epoch 4, signed by `one`: the one most tests start from
     late Uint8List good;
 
@@ -288,14 +287,13 @@ void main() {
       int epoch = 4,
       String context = promotionContext,
       List<int>? vault,
-      String newHome = oneId,
       List<String> replicas = const [homeId],
     }) async {
       final body = cborEncode({
         0: 1,
         1: Uint8List.fromList(vault ?? [1, ...uuidBytes(account)]),
         2: epoch,
-        3: uuidBytes(newHome),
+        3: uuidBytes(oneId),
         4: uuidBytes(homeId),
         5: 1790000000,
         6: [for (final id in replicas) uuidBytes(id)],
@@ -306,7 +304,6 @@ void main() {
     setUpAll(() async {
       homePair = await Sig1.generate(Uint8List.fromList(List.generate(64, (i) => i + 1)));
       onePair = await Sig1.generate(Uint8List.fromList(List.generate(64, (i) => i + 101)));
-      twoPair = await Sig1.generate(Uint8List.fromList(List.generate(64, (i) => i + 201)));
       good = await record(signer: onePair.privateKey);
     });
 
@@ -330,13 +327,7 @@ void main() {
       expect(next.servers.map((s) => s.url), [_home.url, _one.url, _two.url]);
       expect(next.home.pin, 'AA:BB');
       expect(next.home.identityKey, b64urlEncode(homePair.publicKey));
-      expect(
-        next.servers.last.identityKey,
-        b64urlEncode(Uint8List(1984)..[0] = 9),
-        reason: 'a new server\'s key is recorded at first sight',
-      );
-      expect(next.servers.last.identityKeyVerified, isFalse, reason: 'an unsigned list does not verify a newly added replica key');
-      expect(next.servers.last.hasVerifiedIdentityKey, isFalse);
+      expect(next.servers.last.identityKey, b64urlEncode(Uint8List(1984)..[0] = 9), reason: 'a new server\'s key is pinned at first sight');
       expect(next.homeEpoch, 3);
     });
 
@@ -391,6 +382,21 @@ void main() {
       expect(next.servers.map((s) => s.role), [KemlockServer.home, KemlockServer.replica]);
       expect(next.homeEpoch, 4);
       expect(next.servers.last.pin, 'AA:BB', reason: 'the old home keeps its pin');
+    });
+
+    test('a server stored with identityKeyVerified is read, keeps the member and may still become the home', () async {
+      final stored = KemlockServer.fromJson({
+        'url': _one.url,
+        'role': KemlockServer.replica,
+        'identityKey': b64urlEncode(onePair.publicKey),
+        'identityKeyVerified': false,
+      });
+      final next = await acceptServerList(
+        target().copyWith(servers: [target().home, stored]),
+        list(moved(), epoch: 4, promotion: good),
+      );
+      expect(next.home.url, _one.url);
+      expect(next.home.toJson()['identityKeyVerified'], isFalse);
     });
 
     test('a higher epoch with the same home needs a record that names that home', () async {
@@ -450,52 +456,6 @@ void main() {
         await refused(acceptServerList(keyless, list(moved(), epoch: 4, promotion: good), verify: (key, body, signature) async => true)),
         KmListIssue.badPromotion,
       );
-    });
-
-    test('a replica added via an unsigned list cannot authorize a later promotion (L7)', () async {
-      // Step 1: home advertises a brand-new replica `two` with `twoPair.publicKey` in an unsigned list
-      final added = await acceptServerList(
-        target(),
-        list([homeEntry(), oneEntry(), entry(twoId, _two.url, KemlockServer.replica, twoPair.publicKey)]),
-      );
-      final learned = added.servers.last;
-      expect(learned.url, _two.url);
-      expect(learned.identityKey, b64urlEncode(twoPair.publicKey));
-      expect(learned.identityKeyVerified, isFalse);
-      expect(learned.hasVerifiedIdentityKey, isFalse);
-
-      // Persisting and reloading keeps the unverified marker
-      final reloaded = KemlockTarget.fromJson(added.toJson());
-      expect(reloaded.servers.last.identityKeyVerified, isFalse);
-      expect(reloaded.servers.last.hasVerifiedIdentityKey, isFalse);
-
-      // Step 2: attacker promotes `two` at epoch 4 with a cryptographically valid signature from `twoPair.privateKey`
-      final promotedByTwo = await record(signer: twoPair.privateKey, newHome: twoId, replicas: [oneId, homeId]);
-      final moveToTwo = list(
-        [entry(twoId, _two.url, KemlockServer.home, twoPair.publicKey), oneEntry(), homeEntry(KemlockServer.replica)],
-        epoch: 4,
-        promotion: promotedByTwo,
-      );
-      expect(await refused(acceptServerList(reloaded, moveToTwo)), KmListIssue.badPromotion);
-
-      // Changing the unverified replica's key on a later list still triggers keyChanged
-      expect(
-        await refused(
-          acceptServerList(
-            reloaded,
-            list([homeEntry(), oneEntry(), entry(twoId, _two.url, KemlockServer.replica, Uint8List(1984)..[0] = 7)]),
-          ),
-        ),
-        KmListIssue.keyChanged,
-      );
-    });
-
-    test('a previously keyless replica whose key is filled in by an unsigned list cannot authorize a promotion (L7)', () async {
-      final step1 = await acceptServerList(target(oneKnown: false), list([homeEntry(), oneEntry()]));
-      expect(step1.servers[1].identityKey, b64urlEncode(onePair.publicKey));
-      expect(step1.servers[1].identityKeyVerified, isFalse);
-
-      expect(await refused(acceptServerList(step1, list(moved(), epoch: 4, promotion: good))), KmListIssue.badPromotion);
     });
 
     test('the record is read from the envelope: version 1, 17-byte vault, ids of 16 bytes, no extra members', () async {

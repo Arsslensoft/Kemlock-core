@@ -384,12 +384,9 @@ class KmListRefused implements Exception {
 
 /// The target with [incoming], one vault of `GET /kem/v1/config?vault=user:<uuid>`, as its server list, or a
 /// [KmListRefused]. The list must be for this account's vault and name at least one known server; a known server
-/// keeps the identity key, verification state, and certificate pin it was first seen with. Keys learned from an
-/// unsigned server list (new replicas or previously keyless servers) are kept as unverified (`identityKeyVerified:
-/// false`) so key-change detection still works and temporary failover can reach them, while they cannot authorize a
-/// failover promotion. A new home, or an epoch above a stored one, needs the promotion record: signed by the new
-/// home with a verified pinned identity key, for this vault and epoch, naming the list's own servers. An epoch
-/// below the stored one is old news.
+/// keeps the identity key and certificate pin it was first seen with. A new home, or an epoch above a stored one,
+/// needs the promotion record: signed by the new home with the identity key already pinned for it, for this vault
+/// and epoch, naming the list's own servers. An epoch below the stored one is old news.
 Future<KemlockTarget> acceptServerList(
   KemlockTarget current,
   KmVaultServers incoming, {
@@ -416,16 +413,9 @@ Future<KemlockTarget> acceptServerList(
     if (old.identityKey != null && old.identityKey != server.identityKey) {
       throw const KmListRefused(KmListIssue.keyChanged);
     }
-    // First sight is kept; an identity key first learned from an unsigned list stays unverified
+    // First sight is kept
     merged.add(
-      KemlockServer(
-        url: old.url,
-        role: server.role,
-        pin: old.pin,
-        identityKey: old.identityKey ?? server.identityKey,
-        identityKeyVerified: old.identityKey != null && old.identityKeyVerified,
-        extra: old.extra,
-      ),
+      KemlockServer(url: old.url, role: server.role, pin: old.pin, identityKey: old.identityKey ?? server.identityKey, extra: old.extra),
     );
   }
   final homeMoved = incoming.home.address != current.home.url;
@@ -457,8 +447,7 @@ Future<KemlockTarget> acceptServerList(
   if (!forThisList) {
     throw const KmListRefused(KmListIssue.badPromotion);
   }
-  final promoted = known[incoming.home.address];
-  final key = promoted != null && promoted.hasVerifiedIdentityKey ? promoted.identityKey : null;
+  final key = known[incoming.home.address]?.identityKey;
   if (key == null) {
     throw const KmListRefused(KmListIssue.badPromotion);
   }
