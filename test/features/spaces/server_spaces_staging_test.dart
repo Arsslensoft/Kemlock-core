@@ -595,6 +595,45 @@ void main() {
     );
   });
 
+  test('same-revision swap on a marked key is refused and leaves cache unchanged', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x107);
+    final itemId = kmItemId(entryId, rig.owner);
+    final good = _login(entryId, name: 'Vault', password: 'good-password', updatedAt: 1000);
+    final rev1 = await rig.sealLogin(good, revision: 1);
+    final stored1 = rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1);
+    rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: rev1.ciphertext)]);
+
+    final first = await rig.runSync();
+    expect(first.doc.logins.single.password, 'good-password');
+    expect(rig.cache.items[itemId]!.hash, stored1.ciphertextHashB64);
+
+    // Removing Bob marks the space and collection keys
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    // Server swaps revision 1 with a different ciphertext on the marked key
+    final evil = _login(entryId, name: 'Vault', password: 'swapped-password', updatedAt: 2000);
+    final swapped = await rig.sealLogin(evil, revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: swapped);
+
+    final second = await rig.runSync();
+    final cached = rig.cache.items[itemId]!;
+    expect(cached.revision, 1);
+    expect(cached.hash, stored1.ciphertextHashB64);
+    expect(cached.entry?['password'], 'good-password');
+    expect(cached.extra['refusedRevision'], 1);
+    expect(second.doc.logins.single.password, 'good-password');
+
+    // Even if a manifest lists the swapped ciphertext while the key is marked, itemRefusal keeps it out of the cache
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: swapped);
+    rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: swapped.ciphertext)]);
+    await rig.runSync();
+    final afterManifest = rig.cache.items[itemId]!;
+    expect(afterManifest.revision, 1);
+    expect(afterManifest.hash, stored1.ciphertextHashB64);
+    expect(afterManifest.entry?['password'], 'good-password');
+  });
+
   test('a listed newer revision is accepted into the cache as before', () async {
     final rig = await newRig();
     final entryId = uuid(0x105);

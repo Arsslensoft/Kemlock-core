@@ -178,14 +178,17 @@ Owner _spaceOwner(String id) {
 /// Why a live item revision isn't accepted, or null when it is (the spec's "Items"): its collection is deleted or
 /// unknown to the chain; its `keyVersion` isn't the collection's current one, older or newer; or the collection's key,
 /// or the space key, is marked and the revision is newer than the one already accepted ([acceptedRevision], null when
-/// none is), until the `keys` record that replaces the marked key. So a removed member's write under a key they kept is
-/// never accepted, and the member who replaces the key re-wraps only what was accepted.
+/// none is), or is at [acceptedRevision] with a ciphertext hash ([wireHash]) that differs from [acceptedHash], until
+/// the `keys` record that replaces the marked key. So a removed member's write under a key they kept is never accepted,
+/// and the member who replaces the key re-wraps only what was accepted.
 String? itemRefusal({
   required SpaceState chain,
   required String? collection,
   required int keyVersion,
   required int revision,
   int? acceptedRevision,
+  String? acceptedHash,
+  String? wireHash,
 }) {
   final info = collection == null ? null : chain.collections[collection];
   if (info == null) {
@@ -194,8 +197,13 @@ String? itemRefusal({
   if (keyVersion != info.keyVersion) {
     return 'key version $keyVersion, where the collection is at ${info.keyVersion}';
   }
-  if ((chain.spaceKeyMarked || info.marked) && (acceptedRevision == null || revision > acceptedRevision)) {
-    return 'the key is marked, so nothing newer is accepted';
+  if (chain.spaceKeyMarked || info.marked) {
+    if (acceptedRevision == null || revision > acceptedRevision) {
+      return 'the key is marked, so nothing newer is accepted';
+    }
+    if (revision == acceptedRevision && acceptedHash != null && wireHash != null && wireHash != acceptedHash) {
+      return 'the key is marked, so a changed copy at the same revision is not accepted';
+    }
   }
   return null;
 }
@@ -801,10 +809,10 @@ class KmSpaceSync {
     }
   }
 
-  /// Whether the server holds a revision of [item] that this phone refused and that is newer than the accepted one.
+  /// Whether the server holds a revision of [item] that this phone refused (newer than, or swapped at, the accepted one).
   bool _refused(KmCachedItem item) {
     final refused = item.extra[_refusedKey];
-    return refused is int && refused > item.revision;
+    return refused is int && refused >= item.revision;
   }
 
   /// Whether [item] is under a key version older than its collection's current one.
@@ -1379,6 +1387,8 @@ class KmSpaceSync {
           keyVersion: wire.keyVersion,
           revision: wire.revision,
           acceptedRevision: accepted?.revision,
+          acceptedHash: accepted?.hash,
+          wireHash: sum,
         ) !=
         null) {
       // Held and shown, as an unlisted item is: the accepted revision stays, and a new one is kept apart
