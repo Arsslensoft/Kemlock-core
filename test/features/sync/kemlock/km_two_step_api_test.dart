@@ -97,7 +97,7 @@ void main() {
     await api.totpConfirm('123456', proof: const KmFreshProof.password({'loginState': 'LS', 'finalization': 'Zmlu'}));
     await api.totpConfirm('123456', proof: const KmFreshProof.webauthn({'id': 'cred-1'}));
     await api.totpConfirm('123456');
-    await api.totpOff(' 888 ');
+    await api.totpOff(const KmFreshProof.code(' 888 '));
 
     final confirms = seen.where((s) => s.path == '/account/two-factor/totp/confirm').toList();
     expect(confirms[0].body, {'code': '123456', 'proof': '999'});
@@ -139,7 +139,7 @@ void main() {
       ' 654321 ',
       proof: const KmFreshProof.password({'loginState': 'LS', 'finalization': 'Zmlu'}),
     );
-    await api.emailOff('111');
+    await api.emailOff(const KmFreshProof.code('111'));
 
     expect(seen[0].path, '/account/two-factor/proof');
     expect(seen[1].body, {'address': 'me@example.com'});
@@ -162,9 +162,48 @@ void main() {
     expect(keys.keys.single.slot, 1);
     expect(keys.keys.single.name, 'YubiKey 5');
 
-    await api.securityKeyRemove(1, ' 222 ');
+    await api.securityKeyRemove(1, const KmFreshProof.code(' 222 '));
     expect(seen.last.path, '/account/two-factor/webauthn/1');
     expect(seen.last.body, {'proof': '222'});
+  });
+
+  test('two-step removals accept any fresh proof kind and reject a blank proof before sending', () async {
+    await api.totpOff(const KmFreshProof.webauthn({'id': 'cred-1'}));
+    expect(seen.last.method, 'DELETE');
+    expect(seen.last.path, '/account/two-factor/totp');
+    expect(seen.last.body, {
+      'proof': {
+        'webauthn': {'id': 'cred-1'},
+      },
+    });
+
+    await api.emailOff(const KmFreshProof.webauthn({'id': 'cred-2'}));
+    expect(seen.last.method, 'DELETE');
+    expect(seen.last.path, '/account/two-factor/email');
+    expect(seen.last.body, {
+      'proof': {
+        'webauthn': {'id': 'cred-2'},
+      },
+    });
+
+    await api.securityKeyRemove(2, KmFreshProof.later(() => const KmFreshProof.webauthn({'id': 'cred-3'})));
+    expect(seen.last.method, 'DELETE');
+    expect(seen.last.path, '/account/two-factor/webauthn/2');
+    expect(seen.last.body, {
+      'proof': {
+        'webauthn': {'id': 'cred-3'},
+      },
+    });
+
+    final before = seen.length;
+    for (final call in [
+      () => api.totpOff(const KmFreshProof.code('  ')),
+      () => api.emailOff(const KmFreshProof.code('  ')),
+      () => api.securityKeyRemove(1, const KmFreshProof.code('  ')),
+    ]) {
+      await expectLater(call(), throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.proofNeeded)));
+    }
+    expect(seen, hasLength(before));
   });
 
   test('the recovery code takes a proof of a step that is on, or the password proved again when none is (M3)', () async {
