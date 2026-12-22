@@ -153,6 +153,7 @@ class KmCache {
   KmCache({
     this.cursor,
     Map<String, KmCachedItem>? items,
+    Map<String, KmCachedItem>? staged,
     this.manifest,
     this.manifestSignature,
     DeletedItems? deleted,
@@ -160,6 +161,7 @@ class KmCache {
     this.knew,
     this.extra = const {},
   }) : items = items ?? {},
+       staged = staged ?? {},
        deleted = deleted ?? DeletedItems(),
        lost = lost ?? [];
 
@@ -195,6 +197,10 @@ class KmCache {
   /// By item id, a UUID.
   final Map<String, KmCachedItem> items;
 
+  /// Incoming copies decrypted during a pull and not yet listed by a verified manifest: never serialized to
+  /// disk, never merged, and never read by a signed write.
+  final Map<String, KmCachedItem> staged;
+
   /// The highest signed manifest this phone verified, its exact bytes, and the signature over them.
   List<int>? manifest;
   List<int>? manifestSignature;
@@ -216,6 +222,7 @@ class KmCache {
   KmCache copy() => KmCache(
     cursor: cursor,
     items: Map.of(items),
+    staged: Map.of(staged),
     manifest: manifest,
     manifestSignature: manifestSignature,
     deleted: DeletedItems.fromJson(deleted.toJson()),

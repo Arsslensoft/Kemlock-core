@@ -1,0 +1,623 @@
+@TestOn('vm')
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:kemlock_core/crypto/account/encoding.dart';
+import 'package:kemlock_core/crypto/account/kem1.dart';
+import 'package:kemlock_core/crypto/account/kx1.dart';
+import 'package:kemlock_core/crypto/account/manifest.dart';
+import 'package:kemlock_core/crypto/account/manifest_compare.dart';
+import 'package:kemlock_core/crypto/bytes.dart' show constantTimeEquals;
+import 'package:kemlock_core/features/spaces/server_spaces.dart';
+import 'package:kemlock_core/features/spaces/space_chain.dart';
+import 'package:kemlock_core/features/spaces/space_keys.dart';
+import 'package:kemlock_core/features/spaces/space_manifest.dart';
+import 'package:kemlock_core/features/spaces/space_seals.dart';
+import 'package:kemlock_core/features/spaces/space_state.dart';
+import 'package:kemlock_core/features/spaces/space_verify.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_account.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_cache.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_kinds.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_session.dart';
+import 'package:kemlock_core/features/sync/sync.dart';
+import 'package:kemlock_core/features/sync/sync_merge.dart';
+import 'package:kemlock_core/models/login.dart';
+import 'package:test/test.dart';
+
+import 'chain_kit.dart';
+
+Uint8List _seq(int n, int start) => Uint8List.fromList(List.generate(n, (i) => (start + i) & 0xff));
+
+class _FakeSpaceManifestCrypto implements SpaceManifestCrypto {
+  _FakeSpaceManifestCrypto(this.publicKeyByPrivate);
+
+  final Map<String, Uint8List> publicKeyByPrivate;
+
+  @override
+  Future<Uint8List> sign(Manifest manifest, Uint8List sig1PrivateKey) async {
+    final publicKey = publicKeyByPrivate[b64urlEncode(sig1PrivateKey)] ?? sig1PrivateKey;
+    return fakeSignature(publicKey, 'manifest', manifest.bytes);
+  }
+
+  @override
+  Future<Manifest> verify(Uint8List bytes, Uint8List signature, Uint8List signerPublicKey) async {
+    if (!constantTimeEquals(signature, fakeSignature(signerPublicKey, 'manifest', bytes))) {
+      throw const CorruptedException('bad manifest signature');
+    }
+    return Manifest.parse(bytes);
+  }
+}
+
+class _StoredSpaceItem {
+  _StoredSpaceItem({
+    required this.id,
+    required this.owner,
+    required this.kind,
+    required this.collectionId,
+    required this.revision,
+    required this.keyVersion,
+    required this.seq,
+    this.ciphertext,
+    this.itemKey,
+    this.held = false,
+  });
+
+  final String id;
+  final String owner;
+  final String kind;
+  final String collectionId;
+  int revision;
+  int keyVersion;
+  int seq;
+  Uint8List? ciphertext;
+  Uint8List? itemKey;
+  bool held;
+
+  bool get deleted => ciphertext == null;
+
+  String get ciphertextHashB64 => deleted ? '' : b64urlEncode(sha256.convert(ciphertext!).bytes);
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'owner': owner,
+    'kind': kind,
+    'format': 'kem1',
+    'revision': revision,
+    'keyVersion': keyVersion,
+    'deleted': deleted,
+    if (ciphertext != null) 'ciphertext': b64urlEncode(ciphertext!),
+    if (itemKey != null) 'itemKey': b64urlEncode(itemKey!),
+    'collectionId': collectionId,
+    'held': held,
+  };
+}
+
+class _FakeSpaceServer {
+  _FakeSpaceServer({required this.space, required this.chain, required this.seals, required this.caller});
+
+  static final url = Uri.parse('https://kem.example.com');
+
+  final String space;
+  final ChainBuilder chain;
+  final SealRegistry seals;
+  final Person caller;
+
+  final items = <String, _StoredSpaceItem>{};
+  final batchWrites = <Map<String, Object?>>[];
+  Manifest? manifest;
+  Uint8List? manifestSignature;
+  String? manifestSigner;
+  int _seqCounter = 0;
+
+  Owner get owner => Owner.space(space);
+
+  int nextSeq() => ++_seqCounter;
+
+  _StoredSpaceItem putSealed({
+    required String id,
+    required String kind,
+    required String collectionId,
+    required int revision,
+    required SpaceSealedItem sealed,
+    bool held = false,
+  }) => items[id] = _StoredSpaceItem(
+    id: id,
+    owner: owner.toWire(),
+    kind: kind,
+    collectionId: collectionId,
+    revision: revision,
+    keyVersion: sealed.keyVersion,
+    seq: nextSeq(),
+    ciphertext: sealed.ciphertext,
+    itemKey: sealed.itemKey,
+    held: held,
+  );
+
+  void setManifest(Person signer, int counter, List<ServerItemState> entries) {
+    final built = buildSpaceManifest(owner: owner, counter: counter, items: entries);
+    manifest = built;
+    manifestSignature = fakeSignature(signer.bundle.sig1PublicKey, 'manifest', built.bytes);
+    manifestSigner = signer.id;
+  }
+
+  MockClient get client => MockClient(_handle);
+
+  Future<http.Response> _handle(http.Request request) async {
+    final path = request.url.path;
+    final spacePrefix = '/kem/v1/spaces/$space';
+    if (request.method == 'GET' && path == '$spacePrefix/chain') {
+      return _json([for (final entry in chain.entries) entry.toJson()]);
+    }
+    if (request.method == 'GET' && path.startsWith('$spacePrefix/chain/') && path.endsWith('/seals')) {
+      final parts = path.split('/');
+      final seq = int.parse(parts[parts.length - 2]);
+      final hashes = chain.sealLog[seq] ?? const <ChainSealHash>[];
+      return _json([
+        for (final item in hashes)
+          {
+            'bundleVersion': item.bundleVersion,
+            'key': item.key.wire,
+            'member': item.member,
+            'sealHash': b64urlEncode(item.sealHash),
+            'version': item.version,
+          },
+      ]);
+    }
+    if (request.method == 'GET' && path == spacePrefix) {
+      final state = chain.state;
+      return _json({
+        'me': {'sealedSpaceKey': b64urlEncode(seals.box(const KeyRef.space(), state.spaceKeyVersion, caller.id))},
+        'collectionKeys': [
+          for (final collection in state.collections.values)
+            {
+              'collection': collection.id,
+              'keyVersion': collection.keyVersion,
+              'sealed': b64urlEncode(seals.box(KeyRef.collection(collection.id), collection.keyVersion, caller.id)),
+            },
+        ],
+      });
+    }
+    if (request.method == 'GET' && path == '/kem/v1/sync') {
+      final since = int.tryParse(request.url.queryParameters['since'] ?? '');
+      return _json({
+        'items': [
+          for (final item in items.values)
+            if (since == null || item.seq > since) item.toJson(),
+        ],
+        'cursor': '$_seqCounter',
+        'more': false,
+      });
+    }
+    if (request.method == 'POST' && path == '/kem/v1/items:batch') {
+      final body = jsonDecode(request.body) as Map<String, Object?>;
+      final writes = (body['writes']! as List<Object?>).cast<Map<String, Object?>>();
+      final stored = <_StoredSpaceItem>[];
+      for (final write in writes) {
+        final expected = write['expectedRevision'] as int?;
+        final raw = write['item']! as Map<String, Object?>;
+        final id = raw['id']! as String;
+        final existing = items[id];
+        if (existing?.revision != expected) {
+          return http.Response(
+            jsonEncode({'type': 'urn:kemlock:problem:stale-revision', 'itemId': id, 'currentRevision': existing?.revision}),
+            409,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        final deleted = raw['deleted'] == true;
+        final next = _StoredSpaceItem(
+          id: id,
+          owner: raw['owner']! as String,
+          kind: raw['kind']! as String,
+          collectionId: raw['collectionId']! as String,
+          revision: raw['revision']! as int,
+          keyVersion: raw['keyVersion']! as int,
+          seq: nextSeq(),
+          ciphertext: deleted ? null : b64urlDecode(raw['ciphertext']! as String),
+          itemKey: deleted ? null : b64urlDecode(raw['itemKey']! as String),
+          held: false,
+        );
+        items[id] = next;
+        stored.add(next);
+        batchWrites.add(write);
+      }
+      return _json({
+        'items': [for (final item in stored) item.toJson()],
+      });
+    }
+    if (request.method == 'GET' && path == '/kem/v1/manifests/${owner.toWire()}') {
+      final current = manifest;
+      if (current == null) {
+        return http.Response('', 404);
+      }
+      return _json({'manifest': b64urlEncode(current.bytes), 'signature': b64urlEncode(manifestSignature!), 'signer': manifestSigner!});
+    }
+    if (request.method == 'PUT' && path == '/kem/v1/manifests/${owner.toWire()}') {
+      final body = jsonDecode(request.body) as Map<String, Object?>;
+      manifest = Manifest.parse(b64urlDecode(body['manifest']! as String));
+      manifestSignature = b64urlDecode(body['signature']! as String);
+      manifestSigner = caller.id;
+      return _json({});
+    }
+    return http.Response('unexpected ${request.method} $path', 404);
+  }
+
+  http.Response _json(Object body) => http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json'});
+}
+
+class _SpaceRig {
+  _SpaceRig({
+    required this.space,
+    required this.collection,
+    required this.alice,
+    required this.bob,
+    required this.aliceKx1Private,
+    required this.aliceSig1Private,
+    required this.seals,
+    required this.spaceKey,
+    required this.collectionKey,
+  }) : chain = ChainBuilder(space, seals: seals) {
+    chain
+      ..create(alice, collection: collection)
+      ..invite(alice, bob, grants: {collection: CollectionPermission.view})
+      ..confirm(alice, bob)
+      ..seal(alice, [const KeyRef.space(), KeyRef.collection(collection)]);
+    server = _FakeSpaceServer(space: space, chain: chain, seals: seals, caller: alice);
+    final account = KmAccount(
+      accountId: alice.id,
+      keyVersion: alice.keyVersion,
+      rootKey: Uint8List(32),
+      kx1PrivateKey: Uint8List.fromList(aliceKx1Private),
+      sig1PrivateKey: Uint8List.fromList(aliceSig1Private),
+      kx1PublicKey: alice.bundle.kx1PublicKey,
+      sig1PublicKey: alice.bundle.sig1PublicKey,
+    );
+    final connection = KmConnection(
+      api: KmApi(server.client),
+      server: _FakeSpaceServer.url,
+      session: KmSession(
+        userId: alice.id,
+        deviceId: uuid(0xd1),
+        tokens: KmTokens(access: 'token', refresh: 'refresh', accessExpiresAt: 1 << 50, refreshExpiresAt: 1 << 50),
+      ),
+      save: (_) async {},
+    );
+    sync = KmSpaceSync(
+      connection: connection,
+      server: _FakeSpaceServer.url,
+      account: account,
+      space: space,
+      loadCache: () async => KmCache.fromJson(storedCache == null ? null : jsonDecode(jsonEncode(storedCache))),
+      saveCache: (cache) async => storedCache = jsonDecode(jsonEncode(cache.toJson())),
+      loadAnchor: (_) async => anchor,
+      loadCompared: (_) async => compared,
+      saveAnchor: (_, next, {bool afterFence = false, bool compared = false}) async {
+        anchor = next;
+        if (compared) {
+          this.compared = true;
+        }
+      },
+      chainCrypto: const FakeChainCrypto(),
+      manifestCrypto: _FakeSpaceManifestCrypto({b64urlEncode(aliceSig1Private): alice.bundle.sig1PublicKey}),
+      signRecord: (entry, _) async => SignedChainEntry(entry, fakeSignature(alice.bundle.sig1PublicKey, 'space-chain', entry.bytes)),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(nowMs),
+    );
+  }
+
+  final String space;
+  final String collection;
+  final Person alice;
+  final Person bob;
+  final Uint8List aliceKx1Private;
+  final Uint8List aliceSig1Private;
+  final SealRegistry seals;
+  final Uint8List spaceKey;
+  final Uint8List collectionKey;
+  final ChainBuilder chain;
+  late final _FakeSpaceServer server;
+  late final KmSpaceSync sync;
+
+  Object? storedCache;
+  ChainAnchor? anchor;
+  bool compared = false;
+  int nowMs = DateTime.utc(2026, 12, 1, 12).millisecondsSinceEpoch;
+  Lists local = const Lists();
+  ScopeState state = const ScopeState(known: []);
+
+  Owner get owner => Owner.space(space);
+
+  KmCache get cache => KmCache.fromJson(storedCache);
+
+  Future<void> trustSpace() => sync.rememberCreated(chain.entries.first);
+
+  Future<SpaceSyncResult> runSync({int? at}) async {
+    if (at != null) {
+      nowMs = at;
+    } else {
+      nowMs += 60000;
+    }
+    final result = await sync.sync(local, state, now: nowMs);
+    local = result.doc;
+    state = ScopeState(known: result.known, lastSyncAt: nowMs, extra: result.state);
+    return result;
+  }
+
+  SpaceItemCrypto _itemCrypto() => SpaceItemCrypto(
+    space: space,
+    keyring: SpaceKeyring.fromKeys(
+      space: space,
+      member: alice.id,
+      spaceKeyVersion: 1,
+      spaceKey: Uint8List.fromList(spaceKey),
+      collectionKeys: {
+        collection: {1: Uint8List.fromList(collectionKey)},
+      },
+    ),
+  );
+
+  Future<SpaceSealedItem> sealLogin(Login login, {required int revision}) async {
+    final crypto = _itemCrypto();
+    try {
+      return await crypto.sealItem(
+        itemId: kmItemId(login.id, owner),
+        revision: revision,
+        kind: KmKind.login,
+        collection: collection,
+        plaintext: Uint8List.fromList(utf8.encode(jsonEncode(login.toJson()))),
+      );
+    } finally {
+      crypto.keyring.dispose();
+    }
+  }
+
+  Future<Map<String, Object?>> openServerItem(_StoredSpaceItem stored) async {
+    final crypto = _itemCrypto();
+    try {
+      final item = Kem1Item(
+        id: stored.id,
+        owner: owner,
+        kind: stored.kind,
+        revision: stored.revision,
+        keyVersion: stored.keyVersion,
+        ciphertext: stored.ciphertext,
+        itemKey: stored.itemKey,
+      );
+      return jsonDecode(utf8.decode(await crypto.openItem(item, stored.collectionId))) as Map<String, Object?>;
+    } finally {
+      crypto.keyring.dispose();
+    }
+  }
+}
+
+Login _login(String id, {required String name, required String password, int updatedAt = 1000}) =>
+    Login(id: id, name: name, username: 'alice', password: password, addedAt: 1000, updatedAt: updatedAt);
+
+void main() {
+  final space = uuid(0x5a);
+  final everyone = uuid(0xe0);
+  final spaceKey = _seq(32, 11);
+  final everyoneKey = _seq(32, 42);
+  late Person alice;
+  late Person bob;
+  late Uint8List aliceKx1Priv;
+  late Uint8List aliceSig1Priv;
+  late SealRegistry seals;
+
+  setUpAll(() async {
+    aliceKx1Priv = _seq(96, 17);
+    final bobKx1Priv = _seq(96, 29);
+    aliceSig1Priv = _seq(64, 53);
+    alice = Person(1, kx1PublicKey: await Kx1.publicKeyOf(aliceKx1Priv));
+    bob = Person(2, kx1PublicKey: await Kx1.publicKeyOf(bobKx1Priv));
+    seals = SealRegistry(space, keyOf: (ref, version) => Uint8List.fromList(ref.isSpace ? spaceKey : everyoneKey));
+    await seals.prepare(keys: [const KeyRef.space(), KeyRef.collection(everyone)], versions: [1], people: [alice, bob]);
+  });
+
+  Future<_SpaceRig> newRig() async {
+    final rig = _SpaceRig(
+      space: space,
+      collection: everyone,
+      alice: alice,
+      bob: bob,
+      aliceKx1Private: aliceKx1Priv,
+      aliceSig1Private: aliceSig1Priv,
+      seals: seals,
+      spaceKey: spaceKey,
+      collectionKey: everyoneKey,
+    );
+    await rig.trustSpace();
+    return rig;
+  }
+
+  test('newer revision on an unmarked key that is unlisted keeps the old accepted entry in cache', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x101);
+    final itemId = kmItemId(entryId, rig.owner);
+    final good = _login(entryId, name: 'Bank', password: 'good-password', updatedAt: 1000);
+    final rev1 = await rig.sealLogin(good, revision: 1);
+    final stored1 = rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1);
+    rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: rev1.ciphertext)]);
+
+    final first = await rig.runSync();
+    expect(first.doc.logins.single.password, 'good-password');
+    expect(rig.cache.items[itemId]!.revision, 1);
+    expect(rig.cache.items[itemId]!.hash, stored1.ciphertextHashB64);
+
+    // View-only member (or server) puts an unlisted revision 2 on an unmarked key
+    final evil = _login(entryId, name: 'Bank', password: 'evil-password', updatedAt: 2000);
+    final rev2 = await rig.sealLogin(evil, revision: 2);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: rev2);
+
+    final second = await rig.runSync();
+    final cached = rig.cache.items[itemId]!;
+    expect(cached.revision, 1);
+    expect(cached.hash, stored1.ciphertextHashB64);
+    expect(cached.entry?['password'], 'good-password');
+    expect(cached.heldSince, isNotNull);
+    expect(second.doc.logins.single.password, 'good-password');
+
+    // Past 24 hours unlisted, the space sync still fails as older data
+    final pastLimit = rig.nowMs + const Duration(hours: 25).inMilliseconds;
+    await expectLater(rig.runSync(at: pastLimit), throwsA(isA<SpaceSyncError>().having((e) => e.issue, 'issue', SpaceSyncIssue.older)));
+  });
+
+  test('unflagged same-revision swap, then flagged held, then keepHeld re-signs the last listed copy at revision+1', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x102);
+    final itemId = kmItemId(entryId, rig.owner);
+    final good = _login(entryId, name: 'Payroll', password: 'listed-secret', updatedAt: 1000);
+    final rev1 = await rig.sealLogin(good, revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1);
+    rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: rev1.ciphertext)]);
+
+    await rig.runSync();
+    expect(rig.cache.items[itemId]!.entry?['password'], 'listed-secret');
+
+    // Server serves an unflagged swap at the same revision 1
+    final evil = _login(entryId, name: 'Evil', password: 'poisoned-secret', updatedAt: 2000);
+    final swapped = await rig.sealLogin(evil, revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: swapped, held: false);
+
+    await rig.runSync();
+    expect(rig.cache.items[itemId]!.entry?['password'], 'listed-secret');
+    expect(rig.cache.items[itemId]!.heldSince, isNotNull);
+
+    // Server now flags that same revision 1 as held
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: swapped, held: true);
+
+    final heldList = await rig.sync.heldItems(now: rig.nowMs + 1000);
+    expect(heldList, hasLength(1));
+    expect(heldList.single.id, itemId);
+    expect(heldList.single.revision, 1);
+    expect(heldList.single.name, 'Payroll');
+    expect(heldList.single.canKeep, isTrue);
+
+    await rig.sync.keepHeld(itemId, now: rig.nowMs + 2000);
+
+    final onServer = rig.server.items[itemId]!;
+    expect(onServer.revision, 2);
+    expect(onServer.held, isFalse);
+    final plain = await rig.openServerItem(onServer);
+    expect(plain['name'], 'Payroll');
+    expect(plain['password'], 'listed-secret');
+
+    final entry = rig.server.manifest!.entryFor(uuidBytes(itemId))!;
+    expect(entry.revision, 2);
+    expect(b64urlEncode(entry.ciphertextHash), onServer.ciphertextHashB64);
+  });
+
+  test('unflagged newer-revision swap, then flagged held, then keepHeld re-signs the last listed copy at revision+1', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x103);
+    final itemId = kmItemId(entryId, rig.owner);
+    final good = _login(entryId, name: 'Treasury', password: 'listed-treasury', updatedAt: 1000);
+    final rev1 = await rig.sealLogin(good, revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1);
+    rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: rev1.ciphertext)]);
+
+    await rig.runSync();
+
+    // Unflagged newer revision 2, unlisted, then flagged held at revision 2
+    final evil = _login(entryId, name: 'Fake', password: 'attacker-password', updatedAt: 2000);
+    final rev2 = await rig.sealLogin(evil, revision: 2);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: rev2, held: false);
+    await rig.runSync();
+    expect(rig.cache.items[itemId]!.entry?['password'], 'listed-treasury');
+
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: rev2, held: true);
+    await rig.sync.keepHeld(itemId, now: rig.nowMs + 2000);
+
+    final onServer = rig.server.items[itemId]!;
+    expect(onServer.revision, 3);
+    final plain = await rig.openServerItem(onServer);
+    expect(plain['name'], 'Treasury');
+    expect(plain['password'], 'listed-treasury');
+
+    final entry = rig.server.manifest!.entryFor(uuidBytes(itemId))!;
+    expect(entry.revision, 3);
+    expect(b64urlEncode(entry.ciphertextHash), onServer.ciphertextHashB64);
+  });
+
+  test('new never-listed held item has canKeep false and cannot be kept', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x104);
+    final itemId = kmItemId(entryId, rig.owner);
+    final injected = _login(entryId, name: 'Injected', password: 'injected-pw', updatedAt: 1000);
+    final rev1 = await rig.sealLogin(injected, revision: 1);
+
+    // First served unflagged and unlisted, then flagged held: still never accepted
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1, held: false);
+    await rig.runSync();
+    expect(rig.cache.items[itemId]!.entry, isNull);
+
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1, held: true);
+
+    final heldList = await rig.sync.heldItems(now: rig.nowMs + 1000);
+    expect(heldList, hasLength(1));
+    expect(heldList.single.id, itemId);
+    expect(heldList.single.name, isNull);
+    expect(heldList.single.canKeep, isFalse);
+
+    await expectLater(
+      rig.sync.keepHeld(itemId, now: rig.nowMs + 2000),
+      throwsA(isA<HeldItemError>().having((e) => e.problem, 'problem', HeldItemProblem.cantKeep)),
+    );
+
+    // Delete still releases a never-listed held item
+    await rig.sync.deleteHeld(itemId, now: rig.nowMs + 3000);
+    expect(rig.server.items[itemId]!.deleted, isTrue);
+    expect(rig.server.items[itemId]!.revision, 2);
+  });
+
+  test('new item that arrives directly flagged held also has canKeep false', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x106);
+    final itemId = kmItemId(entryId, rig.owner);
+    final injected = _login(entryId, name: 'DirectHeld', password: 'pw', updatedAt: 1000);
+    final rev1 = await rig.sealLogin(injected, revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1, held: true);
+
+    final heldList = await rig.sync.heldItems(now: rig.nowMs + 1000);
+    expect(heldList, hasLength(1));
+    expect(heldList.single.id, itemId);
+    expect(heldList.single.name, isNull);
+    expect(heldList.single.canKeep, isFalse);
+
+    await expectLater(
+      rig.sync.keepHeld(itemId, now: rig.nowMs + 2000),
+      throwsA(isA<HeldItemError>().having((e) => e.problem, 'problem', HeldItemProblem.cantKeep)),
+    );
+  });
+
+  test('a listed newer revision is accepted into the cache as before', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x105);
+    final itemId = kmItemId(entryId, rig.owner);
+    final v1 = _login(entryId, name: 'Mail', password: 'pw-1', updatedAt: 1000);
+    final rev1 = await rig.sealLogin(v1, revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1);
+    rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: rev1.ciphertext)]);
+
+    final first = await rig.runSync();
+    expect(first.doc.logins.single.password, 'pw-1');
+
+    final v2 = _login(entryId, name: 'Mail', password: 'pw-2', updatedAt: 2000);
+    final rev2 = await rig.sealLogin(v2, revision: 2);
+    final stored2 = rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: rev2);
+    rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 2, ciphertext: rev2.ciphertext)]);
+
+    final second = await rig.runSync();
+    final cached = rig.cache.items[itemId]!;
+    expect(cached.revision, 2);
+    expect(cached.hash, stored2.ciphertextHashB64);
+    expect(cached.entry?['password'], 'pw-2');
+    expect(cached.heldSince, isNull);
+    expect(second.doc.logins.single.password, 'pw-2');
+  });
+}
