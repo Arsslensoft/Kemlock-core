@@ -184,6 +184,10 @@ final class MergeChoices {
       final Passkey passkey => passkey.copyWith(
         rpName: text.containsKey('service') ? text['service'] ?? unset : keep,
         userName: value('username', passkey.userName) ?? '',
+        signCount: items.fold<int>(passkey.signCount, (best, item) {
+          final count = (item.item as Passkey).signCount;
+          return count > best ? count : best;
+        }),
       ),
       final PaymentCard card => card.copyWith(
         name: value('name', card.name) ?? '',

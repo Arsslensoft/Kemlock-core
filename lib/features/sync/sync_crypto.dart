@@ -20,6 +20,7 @@ import '../../models/json.dart';
 import '../../vault/vault_export.dart' show formatAppName;
 import '../../vault/vault_store.dart' show DeriveKey, deriveVaultKey, scryptN, scryptP, scryptR;
 import '../accounts/service_names.dart' show jsTrim;
+import 'sync.dart' show kemlockScope, kemlockSpacesScope, personalScope, vaultwardenScope;
 import 'sync_merge.dart';
 
 /// [length] random bytes. The default is [randomBytes]; tests pass a fixed
@@ -77,22 +78,29 @@ enum SyncFileProblem {
   /// scope (`SyncDoc.seq`).
   older,
 
-  /// The file this device saw in the scope is gone from the folder. A fresh start would bring back what the other devices
-  /// deleted, so the sync stops until the person is asked (`syncScope`'s `allowMissingFile`).
+  /// The file this device saw in the scope is gone from the folder, or one with no count is in its place
+  /// ([SyncFileError.uncounted]). A fresh start, or a merge of that file, could bring back what the other devices deleted, so
+  /// the sync stops until the person is asked (`syncScope`'s `allowMissingFile`).
   missing,
 }
 
 /// A sync file that can't be read, and why.
 class SyncFileError implements Exception {
-  const SyncFileError(this.problem);
+  const SyncFileError(this.problem, {this.uncounted = false});
 
   final SyncFileProblem problem;
+
+  /// With [SyncFileProblem.missing]: the folder has a file, but one without the count this device saw, as an older version of
+  /// the app writes when it makes the file again, or as a server replaying an old file hands back. A host may word its
+  /// question for it; `allowMissingFile` then merges that file.
+  final bool uncounted;
 
   String get message => switch (problem) {
     SyncFileProblem.format => 'Not a Kemlock sync file.',
     SyncFileProblem.key => 'Wrong sync passphrase or key.',
     SyncFileProblem.older => 'The sync file is older than one this device already synced.',
-    SyncFileProblem.missing => 'The sync file this device synced before is gone.',
+    SyncFileProblem.missing =>
+      uncounted ? 'The sync file was made again without its count.' : 'The sync file this device synced before is gone.',
   };
 
   @override
@@ -303,14 +311,17 @@ Future<String> sealInvite(SpaceInvite invite, String code, {DeriveKey derive = d
 bool isInvite(String text) => jsTrim(text).startsWith(_invitePrefix);
 
 /// Whether [id] can be a shared space's id: letters, digits, `-` and `_`, 64
-/// at most, and neither of the names the vault's own entries sync under
-/// (`personalScope` and `vaultwardenScope`).
+/// at most, and none of the names the vault's own entries and server spaces
+/// sync under ([personalScope], [vaultwardenScope], [kemlockScope], and
+/// [kemlockSpacesScope]).
 ///
 /// What each scope last saw is kept by scope id, the vault's own and the
-/// spaces' in one map. A space called `personal` would read the vault's own
-/// list as its own, write every id in it into the space's file as deleted,
-/// and make the vault forget what it had synced.
-bool isSpaceId(String id) => _spaceId.hasMatch(id) && id != 'personal' && id != 'vaultwarden';
+/// spaces' in one map. A space called `personal` (or `kemlock`, or
+/// `kemlock-spaces`) would collide with the vault's own scope state, write
+/// every id in it into the space's file as deleted, and make the vault
+/// forget what it had synced.
+bool isSpaceId(String id) =>
+    _spaceId.hasMatch(id) && id != personalScope && id != vaultwardenScope && id != kemlockScope && id != kemlockSpacesScope;
 
 final _spaceId = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 final _spaceFileName = RegExp(r'^backmycodes-space-[a-z0-9-]+\.json$');

@@ -3,14 +3,16 @@
 /// in test/fixtures/passkeys:
 ///
 /// - registration: authenticator data with the flags user present, user
-///   verified, backup eligible, backup state and attested credential data
-///   (0x5D), a signature counter of 0, Kemlock's AAGUID, the credential id
-///   and the ES256 public key as a COSE key; and the attestation object
+///   verified (when verified), backup eligible, backup state and attested
+///   credential data (0x5D when verified, 0x59 otherwise), a signature
+///   counter of 0, Kemlock's AAGUID, the credential id and the ES256
+///   public key as a COSE key; and the attestation object
 ///   `{"fmt": "none", "attStmt": {}, "authData": …}` in CTAP2 canonical CBOR;
-/// - assertion: authenticator data with user present, user verified,
-///   backup eligible and backup state (0x1D) and a counter of 0, and the
-///   bytes signed: that authenticator data followed by the client data's
-///   SHA-256.
+/// - assertion: authenticator data with user present, user verified (when
+///   verified), backup eligible and backup state (0x1D when verified, 0x19
+///   otherwise) and the 32-bit big-endian signature counter (0 when not
+///   tracked), and the bytes signed: that authenticator data followed by the
+///   client data's SHA-256.
 library;
 
 import 'dart:convert';
@@ -28,11 +30,14 @@ final Uint8List kemlockAaguidBytes = Uint8List.fromList([
   for (var i = 0; i < 32; i += 2) int.parse(kemlockAaguid.replaceAll('-', '').substring(i, i + 2), radix: 16),
 ]);
 
+/// The User Verified (UV) flag bit in authenticator data.
+const userVerifiedFlag = 0x04;
+
 /// The flags of a registration's authenticator data: UP, UV, BE, BS, AT.
-const registrationFlags = 0x01 | 0x04 | 0x08 | 0x10 | 0x40;
+const registrationFlags = 0x01 | userVerifiedFlag | 0x08 | 0x10 | 0x40;
 
 /// The flags of an assertion's authenticator data: UP, UV, BE, BS.
-const assertionFlags = 0x01 | 0x04 | 0x08 | 0x10;
+const assertionFlags = 0x01 | userVerifiedFlag | 0x08 | 0x10;
 
 /// SHA-256 of the relying party's id, as authenticator data begins.
 Uint8List rpIdHash(String rpId) => Uint8List.fromList(sha256.convert(utf8.encode(rpId)).bytes);
@@ -50,11 +55,17 @@ Uint8List coseEs256Key(Uint8List point) {
   ]);
 }
 
-/// A registration's authenticator data for a new passkey.
-Uint8List registrationAuthData({required String rpId, required Uint8List credentialId, required Uint8List point}) {
+/// A registration's authenticator data for a new passkey. Sets the UV flag (0x04) only when [userVerified] is true.
+Uint8List registrationAuthData({
+  required String rpId,
+  required Uint8List credentialId,
+  required Uint8List point,
+  bool userVerified = true,
+}) {
+  final flags = userVerified ? registrationFlags : registrationFlags & ~userVerifiedFlag;
   final out = BytesBuilder(copy: false)
     ..add(rpIdHash(rpId))
-    ..addByte(registrationFlags)
+    ..addByte(flags)
     ..add(Uint8List(4))
     ..add(kemlockAaguidBytes)
     ..add([credentialId.length >> 8, credentialId.length & 0xff])
@@ -70,8 +81,22 @@ Uint8List attestationObject(Uint8List authData) => Cbor.map([
   (Cbor.text('authData'), Cbor.bytes(authData)),
 ]);
 
-/// An assertion's authenticator data.
-Uint8List assertionAuthData(String rpId) => Uint8List.fromList([...rpIdHash(rpId), assertionFlags, 0, 0, 0, 0]);
+/// An assertion's authenticator data. Sets the UV flag (0x04) only when [userVerified] is true, and writes
+/// [signCount] as a big-endian 32-bit unsigned integer.
+Uint8List assertionAuthData(String rpId, {bool userVerified = true, int signCount = 0}) {
+  if (signCount < 0 || signCount > 0xffffffff) {
+    throw RangeError.range(signCount, 0, 0xffffffff, 'signCount');
+  }
+  final flags = userVerified ? assertionFlags : assertionFlags & ~userVerifiedFlag;
+  return Uint8List.fromList([
+    ...rpIdHash(rpId),
+    flags,
+    (signCount >>> 24) & 0xff,
+    (signCount >>> 16) & 0xff,
+    (signCount >>> 8) & 0xff,
+    signCount & 0xff,
+  ]);
+}
 
 /// What an assertion signs: its authenticator data, then the client data's hash.
 Uint8List assertionSignedBytes(Uint8List authData, Uint8List clientDataHash) => Uint8List.fromList([...authData, ...clientDataHash]);

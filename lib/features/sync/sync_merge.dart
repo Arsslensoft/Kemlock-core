@@ -46,6 +46,9 @@ const _dayMs = 24 * 60 * 60 * 1000;
 /// this far ahead.
 const _maxClockSkewMs = 5 * 60 * 1000;
 
+/// The furthest epoch ms ahead of [now] (the current clock by default) that another device's timestamp is believed.
+int _skewCeiling(int? now) => (now ?? DateTime.now().millisecondsSinceEpoch) + _maxClockSkewMs;
+
 /// How long a deletion is remembered for devices that haven't synced since: 180 days, in ms.
 const tombstoneTtlMs = 180 * 24 * 60 * 60 * 1000;
 
@@ -349,15 +352,17 @@ Lists scopeLists(Lists lists, String? scope) => Lists(
 /// the one [mergeScope] would keep is the winner: when both are PGP keys
 /// of one primary key, the winner gets the halves of [mergePgpKeys] of the
 /// two, the winner preferred, and an `updatedAt` one millisecond after its
-/// own, so it wins the merge. Two phones that combine the same pair on
-/// their own then make the same entry, stamp and all, and a phone with an
-/// older Kemlock, which keeps the later copy whole, takes it. A winner
-/// whose halves do not read gives way to the other copy the same way.
-/// Keys of other kinds, and of two primary keys, merge as before. Every
-/// other list of [local] comes back as it was: a contact's two copies are
-/// joined in [mergeScope] by [crypto.unionPublicKeys], never here, so no
-/// key is combined two ways in one run.
-Future<Lists> combineKeyCopies(Lists local, SyncDoc? remote) async {
+/// own (clamped to [now] + [_maxClockSkewMs] so a future-dated copy can't
+/// out-date later edits or block trash expiry), so it wins the merge. Two
+/// phones that combine the same pair on their own then make the same entry,
+/// stamp and all, and a phone with an older Kemlock, which keeps the later
+/// copy whole, takes it. A winner whose halves do not read gives way to the
+/// other copy the same way. Keys of other kinds, and of two primary keys,
+/// merge as before. Every other list of [local] comes back as it was: a
+/// contact's two copies are joined in [mergeScope] by [crypto.unionPublicKeys],
+/// never here, so no key is combined two ways in one run.
+Future<Lists> combineKeyCopies(Lists local, SyncDoc? remote, {int? now}) async {
+  final ceiling = _skewCeiling(now);
   final theirs = {for (final key in remote?.keys ?? const <VaultKey>[]) key.id: key};
   final keys = <VaultKey>[];
   var changed = false;
@@ -367,8 +372,11 @@ Future<Lists> combineKeyCopies(Lists local, SyncDoc? remote) async {
       keys.add(key);
       continue;
     }
-    final (winner, loser) = key.changedAt >= other.changedAt ? (key, other) : (other, key);
-    final combined = await _combineKey(winner, loser);
+    final otherClamped = other.trashedAt != null && other.trashedAt! > ceiling ? other.withTrashedAt(ceiling) : other;
+    final localAt = min(key.changedAt, ceiling);
+    final remoteAt = min(otherClamped.changedAt, ceiling);
+    final (winner, loser) = localAt >= remoteAt ? (key, otherClamped) : (otherClamped, key);
+    final combined = await _combineKey(winner, loser, ceiling: ceiling);
     // The winner as it is: this side's, or the other's, which the merge takes anyway
     final kept = identical(combined, winner) ? key : combined;
     changed |= !identical(kept, key);
@@ -393,7 +401,7 @@ Future<Lists> combineKeyCopies(Lists local, SyncDoc? remote) async {
 
 /// The copy of a PGP key sync keeps, given the [winner] [mergeScope] would
 /// keep and the [other] copy; [winner] itself when combining adds nothing.
-Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
+Future<VaultKey> _combineKey(VaultKey winner, VaultKey other, {required int ceiling}) async {
   Uint8List? read(VaultKey key) {
     try {
       final bytes = unb64(key.privateKey);
@@ -406,15 +414,16 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
     }
   }
 
+  final stampedAt = min(min(winner.changedAt, ceiling) + 1, ceiling);
   final mine = read(winner);
   final theirs = read(other);
-  if (mine == null) return theirs == null ? winner : other.stamped(winner.changedAt + 1);
+  if (mine == null) return theirs == null ? winner : other.stamped(stampedAt);
   if (theirs == null || keyIdentity(winner) != keyIdentity(other)) return winner;
   try {
     final merged = await crypto.mergePgpKeys(mine, theirs, preferA: true);
     if (const ListEquality<int>().equals(merged, mine)) return winner;
     final public = (await crypto.readPrivateKey(merged)).public!;
-    return grownPgpKey(winner, merged, public)?.stamped(winner.changedAt + 1) ?? winner;
+    return grownPgpKey(winner, merged, public)?.stamped(stampedAt) ?? winner;
   } on crypto.KeyFormatException {
     return winner;
   } on ArgumentError {
@@ -459,7 +468,7 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
     for (final item in local.settings) item.id,
     for (final item in remote?.settings ?? const <ReportSettings>[]) item.id,
   };
-  final ceiling = at + _maxClockSkewMs;
+  final ceiling = _skewCeiling(at);
   final tombs = <String, int>{};
   for (final tomb in remoteTombs) {
     if (settingsIds.contains(tomb.id)) continue;
@@ -490,7 +499,13 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other) async {
   final backupServices = _mergeEntries(local.backupServices, _trashedNoLaterThan(remote?.backupServices, ceiling), tombs, ceiling: ceiling);
   final keys = _mergeEntries(local.keys, _trashedNoLaterThan(remote?.keys, ceiling), tombs, ceiling: ceiling);
   final notes = _mergeEntries(local.notes, _trashedNoLaterThan(remote?.notes, ceiling), tombs, ceiling: ceiling);
-  final passkeys = _mergeEntries(local.passkeys, _trashedNoLaterThan(remote?.passkeys, ceiling), tombs, ceiling: ceiling);
+  final passkeys = _mergeEntries(
+    local.passkeys,
+    _trashedNoLaterThan(remote?.passkeys, ceiling),
+    tombs,
+    ceiling: ceiling,
+    combine: _keepSignCount,
+  );
   final keyAccounts = _mergeEntries(local.keyAccounts, _trashedNoLaterThan(remote?.keyAccounts, ceiling), tombs, ceiling: ceiling);
   final contacts = _dropDuplicateContacts(
     _mergeEntries(local.contacts, _trashedNoLaterThan(remote?.contacts, ceiling), tombs, ceiling: ceiling, combine: _withBothKeys),
@@ -723,6 +738,12 @@ OtpAccount _keepCounter(OtpAccount winner, OtpAccount other) {
   if (winner.type != OtpType.hotp) return winner;
   final counter = max(winner.counter ?? 0, other.counter ?? 0);
   return counter == (winner.counter ?? 0) ? winner : winner.copyWith(counter: counter);
+}
+
+/// WebAuthn signature counters must never regress, so the higher counter survives whichever copy wins.
+Passkey _keepSignCount(Passkey winner, Passkey other) {
+  final signCount = max(winner.signCount, other.signCount);
+  return signCount == winner.signCount ? winner : winner.copyWith(signCount: signCount);
 }
 
 /// [remote]'s items with a `trashedAt` past [ceiling] read as trashed at [ceiling]: a date far ahead would keep the item out of the

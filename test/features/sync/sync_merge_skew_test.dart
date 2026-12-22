@@ -3,9 +3,16 @@ library;
 
 // A change or a deletion another device dates far ahead of this device's clock (a wrong clock, or a hostile writer of a shared
 // file) must not win every later edit and undo every later deletion: dates past five minutes ahead are read as that far ahead.
+import 'package:kemlock_core/crypto/bytes.dart';
+import 'package:kemlock_core/crypto/keys/keys.dart' as crypto;
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/login.dart';
+import 'package:kemlock_core/models/trash.dart';
+import 'package:kemlock_core/models/vault_key.dart';
+import 'package:kemlock_core/vault/trash.dart';
 import 'package:test/test.dart';
+
+import '../keys/pgp_kit.dart';
 
 const _now = 1_800_000_000_000;
 const _minute = 60 * 1000;
@@ -68,5 +75,35 @@ void main() {
     expect(merged.logins.single.trashedAt, _now + 5 * _minute);
     final inside = SyncDoc(logins: [_login(updatedAt: _now).withTrashedAt(_now + 4 * _minute)]);
     expect(mergeScope(const Lists(), const [], inside, now: _now).doc.logins.single.trashedAt, _now + 4 * _minute);
+  });
+
+  test('a remote PGP key dated a year ahead is clamped when combined, and TrashLists.purgeExpired still purges', () async {
+    final base = await pgpVaultKey(updatedAt: _now - _minute);
+    final at = DateTime.utc(2026, 11, 20, 12);
+    Future<VaultKey> changed(crypto.PgpChange change, int updatedAt) async {
+      final made = await crypto.makeKey(crypto.PgpChangeRequest(unb64(base.privateKey), change, now: at));
+      return base.withHalves(privateKey: b64(made.private), publicKey: b64(made.public!), protected: false).copyWith(updatedAt: updatedAt);
+    }
+
+    final local = await changed(const crypto.AddPgpUserId(name: 'Ada', email: 'ada@work.example'), _now);
+    final remoteKey = await changed(
+      const crypto.AddPgpSubkey(type: crypto.PgpKeyType.ed25519, use: crypto.PgpSubkeyUse.encrypt),
+      _now + _year,
+    );
+    final remote = SyncDoc(keys: [remoteKey]);
+
+    final combined = await combineKeyCopies(Lists(keys: [local]), remote, now: _now);
+    expect(combined.keys.single.changedAt, _now + 5 * _minute);
+
+    final merged = mergeScope(combined, [local.id], remote, now: _now).doc;
+    final key = merged.keys.single;
+    expect(key.changedAt, _now + 5 * _minute);
+    final info = crypto.readPgpKeyInfo(unb64(key.publicKey!));
+    expect(info.userIds, hasLength(2));
+    expect(info.subkeys, hasLength(3));
+
+    final expired = _login(updatedAt: _now - trashRetentionMs - _minute).movedToTrash(_now - trashRetentionMs - _minute);
+    final purge = TrashLists(logins: [expired], keys: [key]).purgeExpired(_now + 10 * _minute);
+    expect(purge.removed, {'l1'});
   });
 }

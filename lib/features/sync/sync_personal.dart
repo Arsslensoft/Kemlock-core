@@ -31,6 +31,7 @@ Future<PersonalRun> runWebDavScope({
   void Function(DavAccount dav, List<NoteAttachment> files)? fetchFiles,
   Object? anchors,
   bool allowMissingFile = false,
+  String? scope,
 }) async {
   // The count of the newest file seen, so an older one handed back is refused
   final seen = seenSeq(state.extra);
@@ -48,9 +49,10 @@ Future<PersonalRun> runWebDavScope({
     );
     return (doc: result.doc, known: result.known, state: withSeenSeq(state.extra, result.seq), missing: const <NoteAttachment>[]);
   }
+  final scopedFiles = scope == null ? files : files.forScope(scope);
   final removed = removedFiles(state.extra, local);
   // Before the document, so it never names a file the folder lacks
-  await files.upload(target.dav, local);
+  await scopedFiles.upload(target.dav, local);
   final result = await syncScope(
     webDav,
     target,
@@ -62,8 +64,8 @@ Future<PersonalRun> runWebDavScope({
     deletedAt: state.deletedAt,
     allowMissingFile: allowMissingFile,
   );
-  final failed = removed.isEmpty ? const <String>[] : await files.deleteRemoved(target.dav, removed, result.doc);
-  final wanted = await files.missing(result.doc);
+  final failed = removed.isEmpty ? const <String>[] : await scopedFiles.deleteRemoved(target.dav, removed, result.doc);
+  final wanted = await scopedFiles.missing(result.doc);
   if (wanted.isNotEmpty) fetchFiles?.call(target.dav, wanted);
   final named = [for (final file in attachmentsOf(result.doc)) file.id];
   final next = {...state.extra}

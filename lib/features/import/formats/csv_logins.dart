@@ -236,11 +236,22 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
     final tags = _tags(_cell(row, folder));
     // LastPass keeps a secure note as a row whose address is http://sn; Bitwarden and NordPass say so in a type column
     if (kind == 'note' || kind == 'securenote' || kind == 'secure note' || address == 'http://sn') {
-      if (title.isEmpty && body.isEmpty) {
+      final fields = _customFields(_cell(row, fieldsColumn, exact: true));
+      if (title.isEmpty && body.isEmpty && fields.isEmpty) {
         skipped++;
         continue;
       }
-      notes.add(SecureNote(id: makeId(), title: title.isEmpty ? '—' : title, text: body, tags: tags.isEmpty ? null : tags, addedAt: at));
+      notes.add(
+        SecureNote(
+          id: makeId(),
+          title: title.isEmpty ? '—' : title,
+          text: body,
+          tags: tags.isEmpty ? null : tags,
+          pinned: _truthy(_cell(row, favorite)) ? true : null,
+          fields: fields,
+          addedAt: at,
+        ),
+      );
       continue;
     }
     if (kind.isNotEmpty && kind != 'login' && kind != 'password') {

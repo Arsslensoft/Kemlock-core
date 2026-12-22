@@ -32,8 +32,23 @@ void main() {
     ..grant(alice, finance, 'group:$team', CollectionPermission.edit)
     ..seal(alice, [financeKey]);
 
-  String? refusal(SpaceState chain, String? collection, int keyVersion, int revision, {int? accepted}) =>
-      itemRefusal(chain: chain, collection: collection, keyVersion: keyVersion, revision: revision, acceptedRevision: accepted);
+  String? refusal(
+    SpaceState chain,
+    String? collection,
+    int keyVersion,
+    int revision, {
+    int? accepted,
+    String? acceptedHash,
+    String? wireHash,
+  }) => itemRefusal(
+    chain: chain,
+    collection: collection,
+    keyVersion: keyVersion,
+    revision: revision,
+    acceptedRevision: accepted,
+    acceptedHash: acceptedHash,
+    wireHash: wireHash,
+  );
 
   test('a revision under the collection\'s current key version is accepted', () {
     final state = withFinance().state;
@@ -80,5 +95,16 @@ void main() {
     final replaced = (marked..keys(alice, [financeKey])).state;
     expect(refusal(replaced, finance, 2, 5, accepted: 4), isNull);
     expect(refusal(replaced, finance, 1, 5, accepted: 4), contains('key version 1'));
+  });
+
+  test('a same-revision item with a different hash is refused on a marked key', () {
+    final markedCollection = (withFinance()..ungrant(alice, finance, 'group:$team', replace: [financeKey])).state;
+    expect(refusal(markedCollection, finance, 1, 4, accepted: 4, acceptedHash: 'hash-a', wireHash: 'hash-a'), isNull);
+    expect(refusal(markedCollection, finance, 1, 4, accepted: 4, acceptedHash: 'hash-a', wireHash: 'hash-b'), contains('marked'));
+    expect(refusal(markedCollection, everyone, 1, 4, accepted: 4, acceptedHash: 'hash-a', wireHash: 'hash-b'), isNull);
+
+    final markedSpace = (withFinance()..remove(alice, bob, replace: [everyoneKey, financeKey, spaceKey])).state;
+    expect(refusal(markedSpace, everyone, 1, 4, accepted: 4, acceptedHash: 'hash-a', wireHash: 'hash-a'), isNull);
+    expect(refusal(markedSpace, everyone, 1, 4, accepted: 4, acceptedHash: 'hash-a', wireHash: 'hash-b'), contains('marked'));
   });
 }

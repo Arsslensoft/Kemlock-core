@@ -42,7 +42,7 @@ typedef KmCopyResult = ({KmMoveRecord record, List<String> skipped});
 /// server's copy is never overwritten by a guess.
 Future<Map<String, Object?>> kmMergeEntry(KmEntry local, KmEntry remote, int now) async {
   final remoteDoc = kmDocOf([remote]);
-  final merged = mergeScope(await combineKeyCopies(kmDocOf([local]), remoteDoc), const [], remoteDoc, now: now);
+  final merged = mergeScope(await combineKeyCopies(kmDocOf([local]), remoteDoc, now: now), const [], remoteDoc, now: now);
   final entries = kmEntriesOf(merged.doc);
   return entries.length == 1 ? entries.single.json : remote.json;
 }

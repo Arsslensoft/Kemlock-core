@@ -149,4 +149,30 @@ void main() {
     expect(passwordPlan(choices, rules).length, 12);
     expect(generatePassword(SecureByteSource(), choices, rules), hasLength(12));
   });
+
+  test('minlength and maxlength outside 1..maxPasswordLength are ignored as absent, giving the default length', () {
+    final huge = PasswordRules.parse('minlength: 100000000; maxlength: 100000000');
+    expect((huge.minLength, huge.maxLength), (null, null));
+    expect(passwordPlan(choices, huge).length, defaultPasswordLength);
+    expect(generatePassword(SecureByteSource(), choices, huge), hasLength(defaultPasswordLength));
+
+    final zero = PasswordRules.parse('minlength: 0; maxlength: -5');
+    expect((zero.minLength, zero.maxLength), (null, null));
+    expect(passwordPlan(choices, zero).length, defaultPasswordLength);
+
+    final over = PasswordRules.parse('minlength: 65; maxlength: 16; required: lower');
+    expect((over.minLength, over.maxLength), (null, 16));
+    expect(passwordPlan(choices, over).length, 16);
+
+    // Directly constructed rules outside the range are ignored the same way
+    const direct = PasswordRules(minLength: 100000000, maxLength: 100000000);
+    expect(passwordPlan(choices, direct).length, defaultPasswordLength);
+    expect(generatePassword(SecureByteSource(), choices, direct), hasLength(defaultPasswordLength));
+
+    // A direct rule whose minlength is still above maxlength falls back to the plain generator
+    const inverted = PasswordRules(minLength: 30, maxLength: 12, allowed: lowerChars);
+    final plan = passwordPlan(choices, inverted);
+    expect(plan.length, defaultPasswordLength);
+    expect(plan.alphabet.length, greaterThan(40));
+  });
 }

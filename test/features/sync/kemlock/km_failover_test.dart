@@ -384,6 +384,18 @@ void main() {
       expect(next.servers.last.pin, 'AA:BB', reason: 'the old home keeps its pin');
     });
 
+    test('a server stored with identityKeyVerified is read, keeps the member and may still become the home', () async {
+      final stored = KemlockServer.fromJson({
+        'url': _one.url,
+        'role': KemlockServer.replica,
+        'identityKey': b64urlEncode(onePair.publicKey),
+        'identityKeyVerified': false,
+      });
+      final next = await acceptServerList(target().copyWith(servers: [target().home, stored]), list(moved(), epoch: 4, promotion: good));
+      expect(next.home.url, _one.url);
+      expect(next.home.toJson()['identityKeyVerified'], isFalse);
+    });
+
     test('a higher epoch with the same home needs a record that names that home', () async {
       final bumped = list([homeEntry(), oneEntry()], epoch: 4);
       expect(await refused(acceptServerList(target(), bumped)), KmListIssue.noPromotion);

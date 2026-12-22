@@ -34,11 +34,12 @@ const _item = {
 http.Response _json(Object? body, [int status = 200, Map<String, String> headers = const {}]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json', ...headers});
 
-http.Response _problem(int status, String slug, [Map<String, Object?> extra = const {}]) => http.Response(
-  jsonEncode({'type': 'urn:kemlock:problem:$slug', 'status': status, ...extra}),
-  status,
-  headers: {'content-type': 'application/problem+json'},
-);
+http.Response _problem(int status, String slug, [Map<String, Object?> extra = const {}, Map<String, String> headers = const {}]) =>
+    http.Response(
+      jsonEncode({'type': 'urn:kemlock:problem:$slug', 'status': status, ...extra}),
+      status,
+      headers: {'content-type': 'application/problem+json', ...headers},
+    );
 
 KmApi _api(Future<http.Response> Function(http.Request request) handler, {List<http.Request>? seen}) => KmApi(
   MockClient((request) async {
@@ -502,12 +503,18 @@ void main() {
       expect(connection.session.tokens.access, 'a2');
     });
 
-    test('renews once when the server refuses the token, then tries again', () async {
+    test('renews once when the server refuses the token with invalid_token, then tries again', () async {
       var calls = 0;
+      var refreshes = 0;
       final api = _api((request) async {
-        if (request.url.path.endsWith('/auth/token')) return _json(tokens(2));
+        if (request.url.path.endsWith('/auth/token')) {
+          refreshes++;
+          return _json(tokens(2));
+        }
         calls++;
-        return calls == 1 ? _problem(401, 'unauthorized') : _json({'items': [], 'cursor': 'c', 'more': false});
+        return calls == 1
+            ? _problem(401, 'unauthorized', const {}, {'WWW-Authenticate': 'DPoP error="invalid_token"'})
+            : _json({'items': [], 'cursor': 'c', 'more': false});
       });
       final connection = KmConnection(
         api: api,
@@ -519,7 +526,90 @@ void main() {
       final page = await connection.call((token) => api.sync(_server, token));
 
       expect(page, isNotNull);
+      expect(refreshes, 1);
       expect(calls, 2);
+    });
+
+    test('a 401 without WWW-Authenticate DPoP invalid_token is not renewed or replayed', () async {
+      for (final headers in <Map<String, String>>[
+        const {},
+        const {'WWW-Authenticate': 'DPoP error="invalid_dpop_proof", algs="ES256 EdDSA"'},
+        const {'WWW-Authenticate': 'DPoP algs="ES256 EdDSA"'},
+        const {'WWW-Authenticate': 'Bearer error="invalid_token"'},
+      ]) {
+        var calls = 0;
+        var refreshes = 0;
+        final api = _api((request) async {
+          if (request.url.path.endsWith('/auth/token')) {
+            refreshes++;
+            return _json(tokens(2));
+          }
+          calls++;
+          return _problem(401, 'unauthorized', const {}, headers);
+        });
+        final connection = KmConnection(
+          api: api,
+          server: _server,
+          session: session(expires: DateTime.now().millisecondsSinceEpoch + 3600000),
+          save: (_) async {},
+        );
+
+        await expectLater(
+          connection.call((token) => api.sync(_server, token)),
+          throwsA(
+            isA<KmError>()
+                .having((e) => e.problem, 'problem', KmProblem.auth)
+                .having((e) => e.status, 'status', 401)
+                .having((e) => e.invalidToken, 'invalidToken', isFalse),
+          ),
+          reason: '$headers',
+        );
+        expect(refreshes, 0, reason: '$headers');
+        expect(calls, 1, reason: '$headers');
+      }
+    });
+
+    test('a 401 on a body carrying a webauthn or code proof is not replayed even with invalid_token', () async {
+      for (final body in <Map<String, Object?>>[
+        {
+          'proof': {
+            'webauthn': {'id': 'cred-1'},
+          },
+        },
+        {
+          'proof': {'code': '123456'},
+        },
+        {'proof': '123456'},
+      ]) {
+        expect(kmCarriesLoginState(body), isTrue, reason: '$body');
+        var calls = 0;
+        var refreshes = 0;
+        final api = _api((request) async {
+          if (request.url.path.endsWith('/auth/token')) {
+            refreshes++;
+            return _json(tokens(2));
+          }
+          calls++;
+          return _problem(401, 'unauthorized', const {}, {'WWW-Authenticate': 'DPoP error="invalid_token"'});
+        });
+        final connection = KmConnection(
+          api: api,
+          server: _server,
+          session: session(expires: DateTime.now().millisecondsSinceEpoch + 3600000),
+          save: (_) async {},
+        );
+
+        await expectLater(
+          connection.call(
+            (token) => api.call('DELETE', _server, '/account/two-factor/totp', token: token, body: body),
+            replay: !kmCarriesLoginState(body),
+          ),
+          throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.auth).having((e) => e.status, 'status', 401)),
+          reason: '$body',
+        );
+        expect(refreshes, 0, reason: '$body');
+        expect(calls, 1, reason: '$body');
+      }
     });
 
     test('a refresh token the server refuses is a session that ended', () async {
@@ -540,6 +630,46 @@ void main() {
         connection.call((token) => api.sync(_server, token)),
         throwsA(isA<KmError>().having((e) => e.reason, 'reason', 'refresh-reuse')),
       );
+    });
+
+    test('replaceTokens saves and updates the in-memory session serialized with an in-flight renewal', () async {
+      final refreshStarted = Completer<void>();
+      final releaseRefresh = Completer<void>();
+      final saved = <KmSession>[];
+      final seenAuth = <String?>[];
+      final api = _api((request) async {
+        if (request.url.path.endsWith('/auth/token')) {
+          refreshStarted.complete();
+          await releaseRefresh.future;
+          return _problem(401, 'unauthorized');
+        }
+        seenAuth.add(request.headers['Authorization']);
+        return _json({'items': [], 'cursor': 'c', 'more': false});
+      });
+      final connection = KmConnection(api: api, server: _server, session: session(), save: (s) async => saved.add(s));
+
+      final expiredCall = connection.call((token) => api.sync(_server, token));
+      await refreshStarted.future;
+
+      final replacement = KmTokens(
+        access: 'fresh-access',
+        refresh: 'fresh-refresh',
+        accessExpiresAt: DateTime.now().millisecondsSinceEpoch + 3600000,
+        refreshExpiresAt: 1 << 50,
+      );
+      final replacing = connection.replaceTokens(replacement);
+      final expectation = expectLater(expiredCall, throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.sessionEnded)));
+      releaseRefresh.complete();
+
+      await expectation;
+      await replacing;
+
+      expect(saved.single.tokens.access, 'fresh-access');
+      expect(connection.session.tokens.access, 'fresh-access');
+      expect(connection.session.tokens.refresh, 'fresh-refresh');
+
+      await connection.call((token) => api.sync(_server, token));
+      expect(seenAuth, ['DPoP fresh-access']);
     });
   });
 }

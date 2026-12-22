@@ -595,7 +595,7 @@ class KmAccountChanges {
     final tokens = answer['tokens'];
     if (tokens is Map<String, Object?>) {
       final kept = KmTokens.fromResponse(tokens, clock().millisecondsSinceEpoch);
-      await connection.save(connection.session.withTokens(kept));
+      await connection.replaceTokens(kept);
     }
   }
 

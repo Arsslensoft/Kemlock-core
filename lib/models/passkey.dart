@@ -6,6 +6,15 @@ import 'trash.dart';
 /// passkey Kemlock makes or keeps.
 const coseEs256 = -7;
 
+/// The largest WebAuthn signature counter (unsigned 32-bit integer).
+const maxPasskeySignCount = 0xffffffff;
+
+int _readSignCount(Object? value) {
+  final count = asInt(value);
+  if (count == null || count <= 0) return 0;
+  return count > maxPasskeySignCount ? maxPasskeySignCount : count;
+}
+
 /// A passkey: a P-256 key pair a site or an app registered for one of its
 /// users, which signs that user in. Keys it doesn't know are kept in
 /// [extra] and written back.
@@ -23,6 +32,7 @@ class Passkey implements Trashable<Passkey> {
     this.userDisplayName,
     required this.privateKey,
     this.algorithm = coseEs256,
+    this.signCount = 0,
     this.label,
     this.note,
     this.tags,
@@ -44,6 +54,7 @@ class Passkey implements Trashable<Passkey> {
     userDisplayName: asOptionalString(json['userDisplayName']),
     privateKey: asString(json['privateKey']),
     algorithm: asInt(json['algorithm']) ?? coseEs256,
+    signCount: _readSignCount(json['signCount']),
     label: asOptionalString(json['label']),
     note: asOptionalString(json['note']),
     tags: json['tags'] is List ? (json['tags']! as List<Object?>).whereType<String>().toList() : null,
@@ -65,6 +76,7 @@ class Passkey implements Trashable<Passkey> {
     'userDisplayName',
     'privateKey',
     'algorithm',
+    'signCount',
     'label',
     'note',
     'tags',
@@ -98,6 +110,12 @@ class Passkey implements Trashable<Passkey> {
 
   /// The COSE algorithm, [coseEs256].
   final int algorithm;
+
+  /// The WebAuthn signature counter (`0` when not tracked, omitted from JSON while `0`).
+  final int signCount;
+
+  /// The counter to write in the next assertion: stays `0` when not tracked, otherwise increments up to [maxPasskeySignCount].
+  int get nextSignCount => signCount <= 0 ? 0 : (signCount >= maxPasskeySignCount ? maxPasskeySignCount : signCount + 1);
 
   /// A name the person gave the passkey, shown instead of the site's.
   final String? label;
@@ -145,6 +163,7 @@ class Passkey implements Trashable<Passkey> {
     'userDisplayName': ?userDisplayName,
     'privateKey': privateKey,
     'algorithm': algorithm,
+    if (signCount > 0) 'signCount': signCount,
     'label': ?label,
     'note': ?note,
     'tags': ?tags,
@@ -163,6 +182,7 @@ class Passkey implements Trashable<Passkey> {
     Object? rpName = keep,
     String? userName,
     Object? userDisplayName = keep,
+    int? signCount,
     Object? label = keep,
     Object? note = keep,
     Object? tags = keep,
@@ -181,6 +201,7 @@ class Passkey implements Trashable<Passkey> {
     userDisplayName: pick(userDisplayName, this.userDisplayName),
     privateKey: privateKey,
     algorithm: algorithm,
+    signCount: signCount ?? this.signCount,
     label: pick(label, this.label),
     note: pick(note, this.note),
     tags: pick(tags, this.tags),

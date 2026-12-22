@@ -50,13 +50,14 @@ KeyAccount _onKey(String id, {String name = 'work', int? updatedAt}) => KeyAccou
   updatedAt: updatedAt,
 );
 
-Passkey _passkey(String id, {String name = 'Work', int? updatedAt}) => Passkey(
+Passkey _passkey(String id, {String name = 'Work', int? updatedAt, int signCount = 0}) => Passkey(
   id: id,
   credentialId: 'cred-$id',
   rpId: 'example.com',
   userHandle: 'aGFuZGxl',
   userName: 'me',
   privateKey: 'KEY$id',
+  signCount: signCount,
   label: name,
   addedAt: 100,
   updatedAt: updatedAt,
@@ -208,7 +209,12 @@ void main() {
     /// One sync of [local] against [remote], as the sync code runs it.
     Future<({SyncDoc doc, List<String> known})> sync(VaultKey local, VaultKey? remote) async {
       final doc = remote == null ? null : _doc(Lists(keys: [remote]));
-      return mergeScope(await combineKeyCopies(Lists(keys: [local]), doc), [local.id], doc, now: now);
+      return mergeScope(
+        await combineKeyCopies(Lists(keys: [local]), doc, now: now),
+        [local.id],
+        doc,
+        now: now,
+      );
     }
 
     setUpAll(() async => key = await pgpVaultKey(updatedAt: 100));
@@ -653,6 +659,38 @@ void main() {
       expect(read.extra, isEmpty);
       expect(sameDoc(read, doc), isTrue);
       expect(sameDoc(read, SyncDoc(contacts: [_contact('c1')], deleted: doc.deleted)), isFalse);
+    });
+  });
+
+  group('passkey signature counters', () {
+    test('keeps the higher signCount when local wins with a newer updatedAt', () {
+      final local = _passkey('p1', name: 'Renamed', updatedAt: now - 5, signCount: 10);
+      final remote = _passkey('p1', name: 'Old', updatedAt: now - 100, signCount: 42);
+
+      final merged = mergeScope(
+        Lists(passkeys: [local]),
+        ['p1'],
+        _doc(Lists(passkeys: [remote])),
+        now: now,
+      ).doc.passkeys.single;
+
+      expect(merged.label, 'Renamed');
+      expect(merged.signCount, 42);
+    });
+
+    test('keeps the higher signCount when remote wins with a newer updatedAt', () {
+      final local = _passkey('p1', name: 'Old', updatedAt: now - 100, signCount: 42);
+      final remote = _passkey('p1', name: 'Renamed', updatedAt: now - 5, signCount: 10);
+
+      final merged = mergeScope(
+        Lists(passkeys: [local]),
+        ['p1'],
+        _doc(Lists(passkeys: [remote])),
+        now: now,
+      ).doc.passkeys.single;
+
+      expect(merged.label, 'Renamed');
+      expect(merged.signCount, 42);
     });
   });
 }

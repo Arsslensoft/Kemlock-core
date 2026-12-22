@@ -140,6 +140,31 @@ void main() {
     expect(saved, isEmpty);
   });
 
+  test('after changing the password with signOutOthers, the next call sends the new access token', () async {
+    final authHeaders = <String?>[];
+    Future<http.Response> handler(http.Request request, Object? body) async {
+      if (request.url.path.endsWith('/account/profile')) {
+        authHeaders.add(request.headers['Authorization']);
+      }
+      return server(request, body);
+    }
+
+    final live = KmAccountChanges(
+      connection: testConnection(handler, seen, saved: saved),
+      opaque: FakeKmOpaque(),
+      pins: pins,
+      argon2: cheapArgon2,
+    );
+
+    await live.changePassword(profile: _profile(), account: testAccount(), current: 'old password 12', next: 'new password 34');
+    expect(live.connection.session.tokens.access, 'new-access');
+    expect(live.connection.session.tokens.refresh, 'new-refresh');
+
+    await live.profile();
+    expect(authHeaders, ['DPoP new-access']);
+    expect(seen.any((s) => s.path == '/auth/token'), isFalse);
+  });
+
   test('a wrong current password stops before anything is registered', () async {
     await expectLater(
       changes.changePassword(profile: _profile(), account: testAccount(), current: 'not it', next: 'new password 34'),
@@ -301,7 +326,7 @@ void main() {
     const KmHeldSecretKey().wipeKeys();
   });
 
-  test('which bodies carry a login state', () {
+  test('which bodies carry a login state or fresh proof', () {
     expect(kmCarriesLoginState({'loginState': 'LS', 'finalization': 'x'}), isTrue);
     expect(
       kmCarriesLoginState({
@@ -311,7 +336,24 @@ void main() {
       }),
       isTrue,
     );
-    expect(kmCarriesLoginState({'proof': '123456'}), isFalse);
+    expect(
+      kmCarriesLoginState({
+        'proof': {
+          'webauthn': {'id': 'cred-1'},
+        },
+      }),
+      isTrue,
+    );
+    expect(
+      kmCarriesLoginState({
+        'proof': {'code': '123456'},
+      }),
+      isTrue,
+    );
+    expect(kmCarriesLoginState({'proof': '123456'}), isTrue);
+    expect(kmCarriesLoginState({'proof': '   '}), isFalse);
+    expect(kmCarriesLoginState({'proof': <String, Object?>{}}), isFalse);
+    expect(kmCarriesLoginState({'name': 'Me'}), isFalse);
     expect(kmCarriesLoginState(null), isFalse);
   });
 

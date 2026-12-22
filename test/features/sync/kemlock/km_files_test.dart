@@ -11,6 +11,7 @@ import 'package:kemlock_core/crypto/bytes.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_files.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/secure_note.dart';
+import 'package:kemlock_core/vault/attachment_seal.dart' show sha256Hex;
 import 'package:test/test.dart';
 
 import 'fake_kemlock_server.dart';
@@ -223,6 +224,38 @@ void main() {
     expect(store.files['photo-1'], photo.sealed);
   });
 
+  test('a download whose plaintext hash does not match the entry’s sha256 is refused and leaves the store untouched', () async {
+    final w = _world();
+    final photo = _attachment('photo-1', 1000);
+    final one = KmPhone(
+      w.server,
+      clock: w.clock,
+      fileStore: FakeFileStore()..files['photo-1'] = photo.sealed,
+      lists: Lists(
+        notes: [
+          _noteWith([photo.file]),
+        ],
+      ),
+    );
+    await one.run();
+    expect(one.lists.notes.single.files.single.sha256, isNotNull);
+
+    // Replace the server blob with different plaintext of the same size sealed under the same key so decryption and length pass
+    final file = w.server.files.values.single;
+    final original = await kma1Decrypt(photo.sealed, unb64(photo.file.key));
+    final swapped = Uint8List.fromList(original)..[0] ^= 1;
+    file.bytes = kma1EncryptSync(swapped, unb64(photo.file.key));
+
+    final store = FakeFileStore();
+    final two = one.another(fileStore: store);
+    await two.run();
+    expect(store.files, isEmpty, reason: 'hash mismatch refuses the file without writing');
+
+    file.bytes = photo.sealed;
+    await two.run();
+    expect(store.files['photo-1'], photo.sealed);
+  });
+
   test('the files of an attachment a note no longer names are deleted from the server', () async {
     final w = _world();
     final photo = _attachment('photo-1', 1000);
@@ -243,5 +276,39 @@ void main() {
     await one.run();
 
     expect(w.server.files, isEmpty);
+  });
+
+  test('an upload without sha256 hashes a valid file and refuses damaged bytes or a bad key', () async {
+    final w = _world();
+    final key = randomBytes(32);
+    final plain = randomBytes(512);
+    final sealed = kma1EncryptSync(plain, key);
+    final damaged = Uint8List.fromList(sealed)..[40] ^= 1;
+    final good = NoteAttachment(id: 'good', name: 'good.bin', size: 512, key: b64(key), addedAt: 1);
+    final badBytes = NoteAttachment(id: 'bad-bytes', name: 'bad.bin', size: 512, key: b64(key), addedAt: 1);
+    final badKey = NoteAttachment(id: 'bad-key', name: 'key.bin', size: 512, key: '!!!', addedAt: 1);
+    final store = FakeFileStore()
+      ..files['good'] = sealed
+      ..files['bad-bytes'] = damaged
+      ..files['bad-key'] = sealed;
+    final one = KmPhone(
+      w.server,
+      clock: w.clock,
+      fileStore: store,
+      lists: Lists(
+        notes: [
+          _noteWith([good, badBytes, badKey]),
+        ],
+      ),
+    );
+
+    await one.run();
+
+    expect(w.server.files, hasLength(1));
+    final files = one.lists.notes.single.files;
+    expect(files[0].sha256, sha256Hex(plain));
+    expect(kmServerFileId(files[0]), isNotNull);
+    expect(kmServerFileId(files[1]), isNull);
+    expect(kmServerFileId(files[2]), isNull);
   });
 }

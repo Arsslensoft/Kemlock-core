@@ -276,7 +276,7 @@ class VaultwardenMoveRead {
       for (final id in state.known)
         if (!protected.contains(id)) id,
     ];
-    final merged = mergeScope(await combineKeyCopies(_doc(merging), remote), keepAll ? const [] : known, remote, now: now);
+    final merged = mergeScope(await combineKeyCopies(_doc(merging), remote, now: now), keepAll ? const [] : known, remote, now: now);
     final entries = <String, Object>{for (final entry in _entriesOf(merged.doc)) _idOf(entry): entry};
 
     final removedHere = localEntries.where((entry) {

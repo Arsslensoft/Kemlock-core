@@ -101,6 +101,7 @@ class KmError implements Exception {
     this.seq,
     this.handshakeFailed = false,
     this.timedOut = false,
+    this.invalidToken = false,
   });
 
   final KmProblem problem;
@@ -158,6 +159,10 @@ class KmError implements Exception {
 
   /// For [KmProblem.network]: the server gave no first byte within [KmApi.firstByte]. Failover moves on at once.
   final bool timedOut;
+
+  /// For [KmProblem.auth] with status 401: the server's `WWW-Authenticate` header named `DPoP` with `error="invalid_token"`,
+  /// meaning the access token itself was refused (and may be renewed once) rather than a wrong fresh proof or DPoP proof.
+  final bool invalidToken;
 
   @override
   String toString() =>
@@ -1111,10 +1116,31 @@ class KmApi {
   }
 
   bool _wantsNonce(http.Response res) {
-    if ((res.headers['www-authenticate'] ?? '').contains('use_dpop_nonce')) return true;
+    if ((_header(res.headers, 'www-authenticate') ?? '').contains('use_dpop_nonce')) return true;
     final json = _jsonOrNull(res);
     return json?['error'] == 'use_dpop_nonce' || '${json?['type']}'.endsWith(':use-dpop-nonce');
   }
+}
+
+String? _header(Map<String, String> headers, String lowerName) {
+  final exact = headers[lowerName];
+  if (exact != null) return exact;
+  for (final entry in headers.entries) {
+    if (entry.key.toLowerCase() == lowerName) return entry.value;
+  }
+  return null;
+}
+
+final _dpopInvalidToken = RegExp(
+  r'(?:^|,)\s*dpop\s+(?:[A-Za-z0-9_-]+=(?:"[^"]*"|[^,\s]+)\s*,\s*)*error="invalid_token"(?=\s*(?:,|$))',
+  caseSensitive: false,
+);
+
+/// Whether a 401 response carries `WWW-Authenticate: DPoP ... error="invalid_token"` (RFC 9449 §7.1), meaning the server
+/// refused the access token itself (not a wrong fresh proof or DPoP proof).
+bool _isInvalidToken(http.Response res) {
+  final challenge = _header(res.headers, 'www-authenticate');
+  return challenge != null && _dpopInvalidToken.hasMatch(challenge);
 }
 
 /// `tags` and `tagVersion` of [set], which an item of a write carries beside its ciphertext; none for no tags.
@@ -1176,7 +1202,8 @@ KmError _failure(http.Response res, Map<String, Object?>? json) {
     );
   }
   return switch (status) {
-    401 || 403 => KmError(KmProblem.auth, status: status, message: message, slug: slug),
+    401 ||
+    403 => KmError(KmProblem.auth, status: status, message: message, slug: slug, invalidToken: status == 401 && _isInvalidToken(res)),
     410 => KmError(KmProblem.fullSync, status: status, message: message, slug: slug),
     413 => KmError(KmProblem.tooLarge, status: status, message: message, slug: slug, maxSize: asInt(json?['maxSize'])),
     422 => KmError(
@@ -1198,13 +1225,16 @@ KmError _failure(http.Response res, Map<String, Object?>? json) {
   };
 }
 
-/// Whether a request [body] carries a one-time OPAQUE login state (`loginState`, at the top or in a `proof.password`): such a request
-/// is not run again after a 401 (`KmConnection.call`'s `replay`).
+/// Whether a request [body] carries a one-time OPAQUE login state (`loginState`, at the top or in a `proof.password`) or any
+/// fresh `proof` (a one-time code string, or a `proof` map such as `webauthn`, `code`, or `password`): such a request is not run
+/// again after a 401 (`KmConnection.call`'s `replay`).
 bool kmCarriesLoginState(Object? body) {
   if (body is! Map<String, Object?>) return false;
   if (body.containsKey('loginState')) return true;
   final proof = body['proof'];
-  return proof is Map<String, Object?> && kmCarriesLoginState(proof['password']);
+  if (proof is String) return proof.trim().isNotEmpty;
+  if (proof is Map<String, Object?>) return proof.isNotEmpty;
+  return false;
 }
 
 /// Calls the API with a live access token: renews it when it is about to end, or when the server
@@ -1230,27 +1260,57 @@ class KmConnection {
   /// How long before an access token ends it is renewed.
   static const _margin = Duration(seconds: 30);
 
-  /// Runs [request] with the access token. A token that ended, or that the server refuses, is renewed
-  /// once and the request is run again; a session the server ended throws its `sessionEnded` [KmError].
+  /// Runs [request] with the access token. A token that ended, or that the server refuses with
+  /// `WWW-Authenticate: DPoP error="invalid_token"`, is renewed once and the request is run again; a session the server ended
+  /// throws its `sessionEnded` [KmError].
   ///
-  /// [replay] false is for a request that carries a one-time login state (the proof of the password again: see
-  /// [kmCarriesLoginState]): a 401 for it is the server refusing the password, not a token that ended, and running it again
-  /// would spend a second guess on a state the server already used. The 401 is thrown as it is.
+  /// [replay] false is a second guard for requests that carry a one-time login state or fresh proof (see
+  /// [kmCarriesLoginState]): even with `invalid_token`, such a request is never replayed and its 401 is thrown as it is.
   Future<T> call<T>(Future<T> Function(String token) request, {bool replay = true}) async {
     if (clock().millisecondsSinceEpoch + _margin.inMilliseconds >= _session.tokens.accessExpiresAt) await _renew(_session.tokens.refresh);
     try {
       return await request(_session.tokens.access);
     } on KmError catch (e) {
-      if (!replay || e.problem != KmProblem.auth || e.status != 401) rethrow;
+      if (!replay || e.problem != KmProblem.auth || e.status != 401 || !e.invalidToken) rethrow;
       await _renew(_session.tokens.refresh);
       return request(_session.tokens.access);
     }
   }
 
+  /// Replaces the live session's tokens (as after a password change with `signOutOthers`, which revokes the old ones and answers
+  /// new ones). Saves the updated session before updating memory, serialized with any in-flight token renewal.
+  Future<void> replaceTokens(KmTokens tokens) {
+    final previous = _renewing;
+    Future<void>? run;
+    run = _doReplaceTokens(previous, tokens).whenComplete(() {
+      if (identical(_renewing, run)) _renewing = null;
+    });
+    return _renewing = run;
+  }
+
+  Future<void> _doReplaceTokens(Future<void>? previous, KmTokens tokens) async {
+    if (previous != null) {
+      try {
+        await previous;
+      } catch (_) {
+        // An in-flight renewal of revoked tokens may fail once the server rotated them; the new tokens replace it either way.
+      }
+    }
+    final next = _session.withTokens(tokens);
+    await save(next);
+    _session = next;
+  }
+
   Future<void> _renew(String refreshToken) {
     // A renewal that already ran for this token is not run again
     if (_session.tokens.refresh != refreshToken) return Future.value();
-    return _renewing ??= _doRenew(refreshToken).whenComplete(() => _renewing = null);
+    final existing = _renewing;
+    if (existing != null) return existing;
+    Future<void>? run;
+    run = _doRenew(refreshToken).whenComplete(() {
+      if (identical(_renewing, run)) _renewing = null;
+    });
+    return _renewing = run;
   }
 
   Future<void> _doRenew(String refreshToken) async {

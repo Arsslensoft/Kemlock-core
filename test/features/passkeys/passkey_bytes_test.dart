@@ -57,6 +57,17 @@ void main() {
       expect(utf8.decode(object.sublist(2, 5)), 'fmt');
       expect(utf8.decode(object.sublist(6, 10)), 'none');
     });
+
+    test('sets the UV flag only when userVerified is true', () {
+      final verified = registrationAuthData(rpId: rpId, credentialId: credentialId, point: point, userVerified: true);
+      final unverified = registrationAuthData(rpId: rpId, credentialId: credentialId, point: point, userVerified: false);
+      expect(verified, bytes(registration, 'authData'));
+      expect(verified[32] & userVerifiedFlag, userVerifiedFlag);
+      expect(unverified[32], 0x59);
+      expect(unverified[32] & userVerifiedFlag, 0);
+      expect(unverified.sublist(0, 32), verified.sublist(0, 32));
+      expect(unverified.sublist(33), verified.sublist(33));
+    });
   });
 
   group('an assertion', () {
@@ -84,6 +95,26 @@ void main() {
       // The fixture's own signature verifies too, and one over other bytes does not
       expect(es256Verify(point, signed, bytes(assertion, 'signature')), isTrue);
       expect(es256Verify(point, Uint8List.fromList([...signed, 0]), signature), isFalse);
+    });
+
+    test('sets the UV flag only when userVerified is true', () {
+      final verified = assertionAuthData(rpId, userVerified: true);
+      final unverified = assertionAuthData(rpId, userVerified: false);
+      expect(verified, bytes(assertion, 'authData'));
+      expect(verified[32] & userVerifiedFlag, userVerifiedFlag);
+      expect(unverified[32], 0x19);
+      expect(unverified[32] & userVerifiedFlag, 0);
+      expect(unverified.sublist(0, 32), verified.sublist(0, 32));
+      expect(unverified.sublist(33), verified.sublist(33));
+    });
+
+    test('writes signCount as a big-endian 32-bit unsigned integer', () {
+      expect(assertionAuthData(rpId, signCount: 0), bytes(assertion, 'authData'));
+      expect(assertionAuthData(rpId, signCount: 43).sublist(33, 37), [0, 0, 0, 43]);
+      expect(assertionAuthData(rpId, signCount: 0x01020304).sublist(33, 37), [0x01, 0x02, 0x03, 0x04]);
+      expect(assertionAuthData(rpId, signCount: 0xffffffff).sublist(33, 37), [0xff, 0xff, 0xff, 0xff]);
+      expect(() => assertionAuthData(rpId, signCount: -1), throwsRangeError);
+      expect(() => assertionAuthData(rpId, signCount: 0x100000000), throwsRangeError);
     });
   });
 

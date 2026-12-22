@@ -8,6 +8,8 @@
 //   write a collection's items only through a grant like anyone else (kemlock-domain's spaces.rs,
 //   `authorize_item_write`). The design said Owner, Admin or an edit or manage grant; the server wins.
 //   A manifest signed by anyone else, or by a key the chain doesn't confirm, is refused.
+// - **What the signature doesn't say.** Who wrote each entry. A signer lists every item of the space, the other
+//   members' changes included, so their rights can't be held against any one item: see [checkSpaceManifest].
 // - **What it lists.** Every item of the space, every collection's, each with its revision and the
 //   SHA-256 of its ciphertext, or 32 zero bytes for a tombstone. It doesn't cover only what the
 //   signer can open. The signer leaves out an item it holds back as unlisted.
@@ -125,6 +127,13 @@ final class SpaceManifestCheck {
 /// [state] is the verified chain's state, which says who may sign. [record] is the highest manifest this device
 /// verified, [deleted] the ids it saw deleted and [answer] every item of the space the server sent, whether or not
 /// the device can open its collection. [fetched] is null when the server has no manifest for the space.
+///
+/// The signer's rights are not checked item by item. The last signer can't be blamed for an item: it re-lists every
+/// item of the space, so an item that changed since this device last synced may be another member's honest write (this
+/// device skipped a manifest, or is new), or the tombstone of a collection deleted since. Holding those would leave them
+/// out of the manifest this device signs next and fail the space as older data for everyone. What this leaves open: the
+/// server alone enforces edit rights per collection on each write. A real fix needs a signed writer on each entry, which
+/// is a change of the manifest format.
 Future<SpaceManifestCheck> checkSpaceManifest({
   required SpaceState state,
   required Owner owner,

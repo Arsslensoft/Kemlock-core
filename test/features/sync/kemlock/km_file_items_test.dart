@@ -337,11 +337,15 @@ void main() {
       );
       _staleAfterNextFile(w.server);
 
-      // The run takes the stale answer as any stale write: it ends without naming the file, and the next run sends it.
-      await one.run();
-
+      // The run reads the item and tries again, as after any stale write, until this server has refused it once too often
+      await expectLater(one.run(), throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.stale)));
       expect(w.server.files, isEmpty, reason: 'the file it uploaded is deleted, so none stays that no item names');
       expect(kmServerFileId(one.lists.files.single.file), isNull);
+
+      w.server.respond = null;
+      await one.run();
+      expect(w.server.files, hasLength(1));
+      expect(kmServerFileId(one.lists.files.single.file), isNotNull);
     });
 
     test('a run that fetches nothing asks the store for nothing', () async {

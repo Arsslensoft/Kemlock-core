@@ -6,8 +6,9 @@
 /// `test/fixtures/passkeys`), so a passkey made here signs in on the phone and the other way round:
 ///
 /// - the credential id is 16 random bytes, the key is P-256 and is kept as PKCS#8 DER in base64, and the user handle as the site gave it;
-/// - authenticator data has the flags user present, user verified, backup eligible and backup state (0x5D with
-///   attested credential data on creation, 0x1D when signing in), a counter of 0 and Kemlock's AAGUID;
+/// - authenticator data has the flags user present, user verified (when verified), backup eligible and backup
+///   state (0x5D / 0x59 with attested credential data on creation, 0x1D / 0x19 when signing in), a signature
+///   counter (0 on creation or when untracked, incremented on each assertion when non-zero) and Kemlock's AAGUID;
 /// - attestation is `none`;
 /// - the client data is `{"type", "challenge", "origin", "crossOrigin"}` in that order, with `topOrigin` after them
 ///   when a frame of another origin asks.
@@ -61,6 +62,17 @@ class PasskeyRequestError implements Exception {
 
 /// COSE's number for ES256, the only algorithm Kemlock makes.
 const passkeyEs256 = coseEs256;
+
+/// WebAuthn's `UserVerificationRequirement` values: `'required'`, `'preferred'` (the default) and `'discouraged'`.
+const passkeyUserVerificationRequired = 'required';
+const passkeyUserVerificationPreferred = 'preferred';
+const passkeyUserVerificationDiscouraged = 'discouraged';
+
+String _userVerification(Object? value) => switch (value) {
+  passkeyUserVerificationRequired => passkeyUserVerificationRequired,
+  passkeyUserVerificationDiscouraged => passkeyUserVerificationDiscouraged,
+  _ => passkeyUserVerificationPreferred,
+};
 
 final _ipv4 = RegExp(r'^\d{1,3}(\.\d{1,3}){3}$');
 final _domain = RegExp(r'^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$');
@@ -147,6 +159,7 @@ class CreationRequest {
     required this.algorithms,
     required this.excluded,
     required this.credProps,
+    this.userVerification = passkeyUserVerificationPreferred,
   });
 
   factory CreationRequest.parse(Map<String, Object?> json) {
@@ -164,6 +177,7 @@ class CreationRequest {
       throw const PasskeyRequestError(PasskeyFailure.encoding, 'no public-key algorithm');
     }
     final extensions = json['extensions'];
+    final selection = json['authenticatorSelection'];
     return CreationRequest(
       rpId: _text(rp['id'])?.toLowerCase(),
       rpName: _text(rp['name']),
@@ -174,6 +188,7 @@ class CreationRequest {
       algorithms: algorithms,
       excluded: _descriptors(json['excludeCredentials']),
       credProps: extensions is Map<String, Object?> && extensions['credProps'] == true,
+      userVerification: _userVerification(selection is Map<String, Object?> ? selection['userVerification'] : null),
     );
   }
 
@@ -194,17 +209,26 @@ class CreationRequest {
   /// The site asks whether the passkey is discoverable.
   final bool credProps;
 
+  /// The site's `authenticatorSelection.userVerification` requirement: `'required'`, `'preferred'` (the default) or `'discouraged'`.
+  final String userVerification;
+
   bool get acceptsEs256 => algorithms.isEmpty || algorithms.contains(passkeyEs256);
 }
 
 /// What a site asks to sign in with (`PublicKeyCredentialRequestOptionsJSON`), the part Kemlock reads.
 class AssertionRequest {
-  const AssertionRequest({required this.rpId, required this.challenge, required this.allowed});
+  const AssertionRequest({
+    required this.rpId,
+    required this.challenge,
+    required this.allowed,
+    this.userVerification = passkeyUserVerificationPreferred,
+  });
 
   factory AssertionRequest.parse(Map<String, Object?> json) => AssertionRequest(
     rpId: _text(json['rpId'])?.toLowerCase(),
     challenge: _urlBytes(json['challenge'], 'challenge'),
     allowed: _descriptors(json['allowCredentials']),
+    userVerification: _userVerification(json['userVerification']),
   );
 
   final String? rpId;
@@ -212,6 +236,9 @@ class AssertionRequest {
 
   /// The credentials the site takes; empty means any of the relying party's.
   final List<Uint8List> allowed;
+
+  /// The site's `userVerification` requirement: `'required'`, `'preferred'` (the default) or `'discouraged'`.
+  final String userVerification;
 }
 
 /// The passkeys of [all] for exactly [rpId], never a subdomain or a parent of it, that [allowed] takes when it names any,
@@ -310,7 +337,8 @@ class CreatedPasskey {
 
 /// A new ES256 passkey for [request] at [rpId] (already checked against [origin] by [checkPasskeyRp]), with attestation `none`.
 /// [held] are the passkeys the vault has, to refuse one the site excludes. [now] is epoch ms. [key], [credentialId] and [id]
-/// are fresh unless given, as the tests do.
+/// are fresh unless given, as the tests do. [userVerified] says whether the host verified the user for this ceremony: when false,
+/// the UV flag is cleared, and a request with `userVerification == 'required'` is refused with [PasskeyFailure.notAllowed].
 CreatedPasskey createPasskey({
   required CreationRequest request,
   required String rpId,
@@ -321,8 +349,12 @@ CreatedPasskey createPasskey({
   P256KeyPair? key,
   Uint8List? credentialId,
   String? id,
+  bool userVerified = true,
 }) {
   if (!request.acceptsEs256) throw const PasskeyRequestError(PasskeyFailure.notSupported, 'Kemlock makes ES256 passkeys only');
+  if (request.userVerification == passkeyUserVerificationRequired && !userVerified) {
+    throw const PasskeyRequestError(PasskeyFailure.notAllowed, 'user verification required');
+  }
   // Credentials the vault holds for this relying party, as the ids a site writes them
   final known = {for (final passkey in matchingPasskeys(rpId, const [], held)) b64url(unb64url(passkey.credentialId))};
   for (final excluded in request.excluded) {
@@ -330,7 +362,7 @@ CreatedPasskey createPasskey({
   }
   final pair = key ?? newP256KeyPair();
   final credential = credentialId ?? randomBytes(16);
-  final authData = registrationAuthData(rpId: rpId, credentialId: credential, point: pair.point);
+  final authData = registrationAuthData(rpId: rpId, credentialId: credential, point: pair.point, userVerified: userVerified);
   final credentialText = b64url(credential);
   final clientData = utf8.encode(passkeyClientData('webauthn.create', request.challenge, origin, topOrigin: topOrigin));
   final passkey = Passkey(
@@ -366,23 +398,54 @@ CreatedPasskey createPasskey({
   return CreatedPasskey(passkey, response);
 }
 
-/// A sign-in with [passkey], which holds its key, for [challenge] from [origin]: the authenticator data signed with the client
-/// data's hash. `AuthenticationResponseJSON`, every binary value base64url.
-Future<Map<String, Object?>> assertPasskey({
+/// A sign-in with a passkey: the updated record (with its [Passkey.signCount] incremented when non-zero),
+/// the counter written into `authenticatorData`, and what the site is answered.
+class AssertedPasskey {
+  const AssertedPasskey({required this.passkey, required this.response, required this.signCount, required this.counterChanged});
+
+  /// The passkey after signing; [Passkey.signCount] is incremented when the stored counter was non-zero,
+  /// and unchanged (`0`) otherwise.
+  final Passkey passkey;
+
+  /// `AuthenticationResponseJSON`, every binary value base64url.
+  final Map<String, Object?> response;
+
+  /// The signature counter written into `authenticatorData` (`0` when not tracked, otherwise incremented).
+  final int signCount;
+
+  /// Whether [passkey]'s signature counter changed and should be saved back to the vault.
+  final bool counterChanged;
+}
+
+/// A sign-in with [passkey], which holds its key, for [challenge] from [origin]: returns the `AuthenticationResponseJSON`
+/// together with the updated [Passkey] so callers can save an incremented [Passkey.signCount].
+///
+/// When [Passkey.signCount] is `0`, the counter stays `0` and [AssertedPasskey.counterChanged] is false; when it is
+/// non-zero, the assertion signs with `signCount + 1` (clamped to [maxPasskeySignCount]) and returns the updated passkey.
+///
+/// [userVerified] says whether the host verified the user for this ceremony: when false, the UV flag is cleared, and a
+/// request with [userVerification] `'required'` is refused with [PasskeyFailure.notAllowed].
+Future<AssertedPasskey> signPasskey({
   required Passkey passkey,
   required Uint8List challenge,
   required String origin,
   String? topOrigin,
+  bool userVerified = true,
+  String userVerification = passkeyUserVerificationPreferred,
 }) async {
+  if (_userVerification(userVerification) == passkeyUserVerificationRequired && !userVerified) {
+    throw const PasskeyRequestError(PasskeyFailure.notAllowed, 'user verification required');
+  }
   final key = await P256KeyPair.fromPkcs8(unb64(passkey.privateKey));
+  final nextCount = passkey.nextSignCount;
   // The relying party that was matched ([matchingPasskeys] compares lower case and without a trailing dot), which is the one the site
   // hashes: a passkey stored as `example.com.` signs for `example.com`
-  final authData = assertionAuthData(_comparableRp(passkey.rpId));
+  final authData = assertionAuthData(_comparableRp(passkey.rpId), userVerified: userVerified, signCount: nextCount);
   final clientData = Uint8List.fromList(utf8.encode(passkeyClientData('webauthn.get', challenge, origin, topOrigin: topOrigin)));
   final hash = Uint8List.fromList(sha256.convert(clientData).bytes);
   final signature = es256Sign(key, assertionSignedBytes(authData, hash));
   final id = b64url(unb64url(passkey.credentialId));
-  return {
+  final response = <String, Object?>{
     'id': id,
     'rawId': id,
     'type': 'public-key',
@@ -395,4 +458,34 @@ Future<Map<String, Object?>> assertPasskey({
     },
     'clientExtensionResults': <String, Object?>{},
   };
+  final counterChanged = nextCount != passkey.signCount;
+  final updated = counterChanged ? passkey.copyWith(signCount: nextCount) : passkey;
+  return AssertedPasskey(passkey: updated, response: response, signCount: nextCount, counterChanged: counterChanged);
+}
+
+/// A sign-in with [passkey], which holds its key, for [challenge] from [origin]: the authenticator data signed with the client
+/// data's hash. `AuthenticationResponseJSON`, every binary value base64url.
+///
+/// [userVerified] says whether the host verified the user for this ceremony: when false, the UV flag is cleared, and a request
+/// with [userVerification] `'required'` is refused with [PasskeyFailure.notAllowed]. Callers that persist an incremented
+/// [Passkey.signCount] should call [signPasskey] (or pass [onSignCount] to be notified when the counter changes).
+Future<Map<String, Object?>> assertPasskey({
+  required Passkey passkey,
+  required Uint8List challenge,
+  required String origin,
+  String? topOrigin,
+  bool userVerified = true,
+  String userVerification = passkeyUserVerificationPreferred,
+  void Function(int signCount)? onSignCount,
+}) async {
+  final result = await signPasskey(
+    passkey: passkey,
+    challenge: challenge,
+    origin: origin,
+    topOrigin: topOrigin,
+    userVerified: userVerified,
+    userVerification: userVerification,
+  );
+  if (result.counterChanged) onSignCount?.call(result.signCount);
+  return result.response;
 }

@@ -175,21 +175,23 @@ String _withoutLookAlikes(String chars, bool avoid) =>
         : set;
     if (!kept.any((k) => intersect(k, set).length == k.length)) siteRequired.add(pick);
   }
+  final ruleMin = rules.minLength != null && rules.minLength! >= 1 && rules.minLength! <= maxPasswordLength ? rules.minLength : null;
+  final ruleMax = rules.maxLength != null && rules.maxLength! >= 1 && rules.maxLength! <= maxPasswordLength ? rules.maxLength : null;
+  // A page whose minlength is past its own maxlength says no length it takes: our own choices, as the shared generator cases
+  // (test/fixtures/generator/cases.json) and the Kotlin and Swift generators have it
+  if (ruleMin != null && ruleMax != null && ruleMin > ruleMax) return plain;
   final required = [...kept, ...siteRequired];
-  final min = max(rules.minLength ?? 1, required.length);
-  final top = rules.maxLength ?? maxPasswordLength;
+  final min = max(ruleMin ?? 1, required.length);
+  final top = ruleMax ?? maxPasswordLength;
   final length = choices.length.clamp(min, max(min, top)).toInt();
-  if (required.isEmpty || required.any((set) => set.isEmpty) || (rules.maxLength != null && rules.maxLength! < min) || length > top) {
-    // A page whose minlength is past its own maxlength says no length it takes: our own choices, as the shared generator cases
-    // (test/fixtures/generator/cases.json) and the Kotlin and Swift generators have it
-    if (rules.minLength case final least? when rules.maxLength != null && least > rules.maxLength!) return plain;
-    return _withinMaxLength(plain, chosen, rules.maxLength);
+  if (required.isEmpty || required.any((set) => set.isEmpty) || (ruleMax != null && ruleMax < min) || length > top) {
+    return _withinMaxLength(plain, chosen, ruleMax);
   }
   final alphabet = unionOf(required);
   final weak = _bits(length, alphabet) < _weakPasswordBits;
   if (!allowWeakRules && alphabet.runes.toSet().length < _narrowAlphabet) {
     // The page's character rules leave next to no choice: our own sets, at a length its numbers allow
-    final lowest = max(rules.minLength ?? 1, chosen.length);
+    final lowest = max(ruleMin ?? 1, chosen.length);
     final fitted = choices.length.clamp(lowest, max(lowest, top)).toInt();
     final narrow = (
       required: chosen,
@@ -199,7 +201,7 @@ String _withoutLookAlikes(String chars, bool avoid) =>
       weak: _bits(fitted, plain.alphabet) < _weakPasswordBits,
     );
     // Our sets can outnumber the characters the page takes: its maxlength is still kept
-    return _withinMaxLength(narrow, chosen, rules.maxLength);
+    return _withinMaxLength(narrow, chosen, ruleMax);
   }
   return (required: required, alphabet: alphabet, length: length, maxConsecutive: rules.maxConsecutive, weak: weak);
 }

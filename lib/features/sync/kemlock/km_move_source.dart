@@ -126,6 +126,6 @@ class WebDavMoveSource implements KmMoveSource {
     } on FormatException {
       return;
     }
-    await files.store.writeSealed(files.vaultId, file.id, bytes);
+    await files.store.writeSealed(files.vaultId, files.storageKey(file.id), bytes);
   }
 }

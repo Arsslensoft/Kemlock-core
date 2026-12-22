@@ -3,6 +3,7 @@
 // required: lower; required: upper, digit; allowed: [-_]; max-consecutive: 2`.
 // The Kotlin and Swift parsers read it the same way (openspec: add-passwords,
 // design decision 5).
+import 'generator.dart' show maxPasswordLength;
 
 /// Characters of each named class, in the order the generator draws from them.
 const lowerChars = 'abcdefghijklmnopqrstuvwxyz';
@@ -45,9 +46,9 @@ class PasswordRules {
       final value = rule.substring(colon + 1).trim();
       switch (name) {
         case 'minlength':
-          minLength = int.tryParse(value);
+          minLength = _boundedLength(value);
         case 'maxlength':
-          maxLength = int.tryParse(value);
+          maxLength = _boundedLength(value);
         case 'max-consecutive':
           maxConsecutive = int.tryParse(value);
         case 'required':
@@ -114,6 +115,12 @@ class PasswordRules {
     }
     return _union(parts);
   }
+}
+
+/// [value] as a password length inside `1..maxPasswordLength`, or null when it is outside the range or not an integer.
+int? _boundedLength(String value) {
+  final parsed = int.tryParse(value);
+  return parsed != null && parsed >= 1 && parsed <= maxPasswordLength ? parsed : null;
 }
 
 /// [set] without what isn't printable ASCII: a page's custom set can't put control or invisible characters into a password.

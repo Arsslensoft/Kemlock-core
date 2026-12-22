@@ -232,6 +232,51 @@ void main() {
     });
   });
 
+  group('a passkey', () {
+    test('keeps the highest signCount across duplicate passkeys', () {
+      final choices = MergeChoices(
+        dedupItems(
+          passkeys: [
+            const Passkey(
+              id: 'p1',
+              credentialId: 'c1',
+              rpId: 'example.com',
+              userHandle: 'u1',
+              userName: 'alice',
+              privateKey: 'k1',
+              signCount: 42,
+              addedAt: 1,
+            ),
+            const Passkey(
+              id: 'p2',
+              credentialId: 'c1',
+              rpId: 'example.com',
+              userHandle: 'u1',
+              userName: 'alice@example.com',
+              privateKey: 'k1',
+              signCount: 9,
+              addedAt: 2,
+            ),
+            const Passkey(
+              id: 'p3',
+              credentialId: 'c1',
+              rpId: 'example.com',
+              userHandle: 'u1',
+              userName: 'alice',
+              privateKey: 'k1',
+              signCount: 17,
+              addedAt: 3,
+            ),
+          ],
+        ),
+      );
+
+      final merged = choices.merged(9) as Passkey;
+      expect(merged.id, 'p3');
+      expect(merged.signCount, 42);
+    });
+  });
+
   group('a merge record', () {
     test('reads back as it was written, with keys it does not know', () {
       final record = MergeRecord(

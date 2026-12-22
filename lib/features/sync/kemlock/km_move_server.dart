@@ -76,7 +76,10 @@ class KmMoveWrite {
 
 /// The Kemlock API as the move's steps use it.
 class KmMoveServer {
-  KmMoveServer({required this.connection, required this.server, required this.crypto, this.tags});
+  KmMoveServer({required this.connection, required this.server, required this.crypto, this.tags, this.beforeSend});
+
+  /// Told the items of a batch once they are sealed, before it goes.
+  final Future<void> Function(List<Kem1Item> items)? beforeSend;
 
   final KmConnection connection;
   final Uri server;
@@ -146,6 +149,7 @@ class KmMoveServer {
     final sealed = [for (final write in writes) await _seal(write)];
     final sentById = {for (final entry in sealed) entry.item.id: entry.item};
     final tagged = kmWriteTags(tags, [for (final write in writes) (itemId: write.itemId, kind: write.kind, json: write.json)]);
+    await beforeSend?.call([...sentById.values]);
     final items = (await connection.call((token) => api.batchTagged(server, token, sealed, tags: tagged))).items;
     if (items.length != sealed.length) {
       throw const KmError(KmProblem.server, message: 'batch answer item count mismatch');

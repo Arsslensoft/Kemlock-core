@@ -48,7 +48,8 @@ void main() {
       expect(result.known, unorderedEquals([_a, _b]));
       expect(phone.cache.cursor, isNotNull);
       expect(phone.cache.items[_a]!.entry?['issuer'], _a);
-      expect(phone.stores, 1);
+      expect(phone.stores, 2, reason: 'what was about to be sent, then the cache');
+      expect(phone.cache.sent, isEmpty);
     });
 
     test('is taken by another phone of the account, whole', () async {
@@ -290,7 +291,7 @@ void main() {
 
       await expectLater(phone.run(), throwsA(isA<KmError>()));
       expect(w.server.items, hasLength(500), reason: 'the first batch was stored, the second refused');
-      expect(phone.stored, isNull, reason: 'a run that dies stores nothing');
+      expect(phone.cache.items, isEmpty, reason: 'a run that dies stores only what it was sending');
 
       w.server.respond = null;
       w.server.events.clear();
@@ -371,7 +372,7 @@ void main() {
       phone.failStore = true;
 
       await expectLater(phone.run(), throwsA(isA<StateError>()));
-      expect(phone.stored, isNull);
+      expect(phone.cache.items, isEmpty);
       expect(w.server.items, hasLength(2), reason: 'the writes went up');
 
       phone.failStore = false;
@@ -381,6 +382,135 @@ void main() {
       expect(w.server.items.values.map((item) => item.revision), [1, 1], reason: 'no entry written twice');
       expect(w.server.events, ['sync'], reason: 'the delta brought the phone’s own items back, and nothing differed');
       expect(phone.cache.cursor, isNotNull);
+    });
+
+    /// A phone that synced one entry, added another and died between the batch and the manifest.
+    Future<({FakeKemlockServer server, KmClock clock, KmPhone phone})> diedUnlisted() async {
+      final w = _world();
+      final phone = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [acct(_a)]),
+      );
+      await phone.run();
+      phone.lists = Lists(accounts: [acct(_a), acct(_b)]);
+      w.server.respond = (request) async =>
+          request.method == 'PUT' && request.url.path.contains('/manifests/') ? http.Response('', 500) : w.server.handle(request);
+      await expectLater(phone.run(), throwsA(isA<KmError>()));
+      w.server.respond = null;
+      expect(w.server.items, hasLength(2), reason: 'the batch went');
+      return (server: w.server, clock: w.clock, phone: phone);
+    }
+
+    for (final wait in [Duration.zero, const Duration(hours: 25)]) {
+      test('dies before the manifest: the next run, ${wait.inHours} h later, lists its own writes for every phone', () async {
+        final w = await diedUnlisted();
+        w.clock.ms += wait.inMilliseconds;
+
+        await w.phone.run();
+
+        expect(w.phone.cache.items[_b]!.heldSince, isNull);
+        expect(w.phone.cache.sent, isEmpty);
+        final other = w.phone.another();
+        await other.run();
+        expect(other.ids, [_a, _b]);
+      });
+    }
+
+    test('dies before the manifest, and another phone syncs in between: the writer still lists them', () async {
+      final w = await diedUnlisted();
+      final other = w.phone.another(lists: Lists(accounts: [acct(_c)]));
+      await other.run();
+      expect(other.ids, [_a, _c], reason: 'held: that phone never had it');
+
+      await w.phone.run();
+      await other.run();
+
+      expect(w.phone.ids, [_a, _b, _c]);
+      expect(other.ids, [_a, _b, _c]);
+    });
+
+    test('an item this phone holds the like of, and has no record of sending, is not listed in its name', () async {
+      final w = await diedUnlisted();
+      (w.phone.stored! as Map<String, Object?>).remove('sent');
+
+      await w.phone.run();
+
+      expect(w.phone.cache.items[_b]!.heldSince, isNotNull);
+    });
+
+    for (final batch in ['refused', 'taken']) {
+      test('dies before the manifest, then again in the batch of an edit, $batch: the next run goes on from what the server has', () async {
+        final w = await diedUnlisted();
+        w.phone.lists = Lists(
+          accounts: [
+            acct(_a),
+            acct(_b, label: 'edited', updatedAt: w.clock.ms + 1),
+          ],
+        );
+        w.server.respond = (request) async {
+          if (request.method != 'POST' || !request.url.path.endsWith('/items:batch')) {
+            return w.server.handle(request);
+          }
+          if (batch == 'taken') await w.server.handle(request);
+          return http.Response('', 500);
+        };
+        await expectLater(w.phone.run(), throwsA(isA<KmError>()));
+        expect(w.server.items[_b]!.revision, batch == 'taken' ? 2 : 1);
+        w.server.respond = null;
+        w.phone.lists = Lists(
+          accounts: [
+            acct(_a),
+            acct(_b, label: 'edited twice', updatedAt: w.clock.ms + 1),
+          ],
+        );
+        w.clock.ms += const Duration(hours: 25).inMilliseconds;
+
+        await w.phone.run();
+
+        expect(w.phone.cache.items[_b]!.heldSince, isNull);
+        expect(w.phone.cache.sent, isEmpty);
+        final other = w.phone.another();
+        await other.run();
+        expect(other.lists.accounts.last.label, 'edited twice');
+      });
+    }
+
+    test('what this phone neither sent nor holds stays unlisted, and is refused after a day', () async {
+      final w = await diedUnlisted();
+      final sealed = await w.phone.crypto.sealItem(
+        itemId: _c,
+        revision: 1,
+        kind: 'otp',
+        plaintext: Uint8List.fromList(utf8.encode(jsonEncode(acct(_c).toJson()))),
+      );
+      w.server.write(id: _c, kind: 'otp', revision: 1, ciphertext: sealed.ciphertext, itemKey: sealed.itemKey);
+
+      await w.phone.run();
+
+      expect(w.phone.cache.items[_b]!.heldSince, isNull);
+      expect(w.phone.cache.items[_c]!.heldSince, isNotNull);
+      expect(w.phone.ids, [_a, _b]);
+      w.clock.ms += const Duration(hours: 25).inMilliseconds;
+      await expectLater(w.phone.run(), throwsA(isA<KmSyncError>()));
+    });
+
+    test('a write that died and was listed since is refused when served again', () async {
+      final w = await diedUnlisted();
+      final (oldCiphertext, oldKey) = (w.server.items[_b]!.ciphertext!, w.server.items[_b]!.itemKey!);
+      await w.phone.run();
+      w.phone.lists = Lists(
+        accounts: [
+          acct(_a),
+          acct(_b, label: 'edited', updatedAt: w.clock.ms + 1),
+        ],
+      );
+      await w.phone.run();
+      expect(w.server.items[_b]!.revision, 2);
+
+      w.server.write(id: _b, kind: 'otp', revision: 1, ciphertext: oldCiphertext, itemKey: oldKey);
+
+      await expectLater(w.phone.run(), throwsA(isA<KmSyncError>()));
     });
 
     test('dropped midway through the delta: the next run reads again from the old cursor and loses nothing', () async {
@@ -664,12 +794,11 @@ void main() {
       expect(w.server.siblings[_b], hasLength(1), reason: 'still held beside the head');
 
       w.server.headSent.clear();
-      final third = w.first.another();
-      await third.run();
+      await second.run();
 
       expect(w.server.items[_b]!.revision, 3, reason: 'a newer version than the one that was sent');
       expect(w.server.siblings.containsKey(_b), isFalse, reason: 'the server lists no set once it is resolved');
-      expect(third.lists.logins.single.password, 'other');
+      expect(second.lists.logins.single.password, 'other');
     });
 
     test('an unverified deleted sibling older than the head\'s last edit is ignored and leaves the set unresolved', () async {
@@ -733,18 +862,18 @@ void main() {
       expect(w.server.items[_b]!.revision, 3, reason: 'and the set is not looked at again on every sync');
     });
 
-    test('a held older copy is left out of the merge of a set, and the other versions of it are merged', () async {
+    test('a held older copy is left out of the merge of a set, and same-revision siblings are merged', () async {
       final w = await heldBeside();
-      await sibling(w.server, w.first, login(_b, password: 'other', updatedAt: 9000), revision: 1);
+      await sibling(w.server, w.first, login(_b, password: 'other', updatedAt: 9000), revision: 2);
 
       await w.first.run();
 
-      expect(w.first.lists.logins.single.password, 'other', reason: 'the version this phone never held is merged');
+      expect(w.first.lists.logins.single.password, 'other', reason: 'the same-revision concurrent sibling is merged');
       expect(w.server.items[_b]!.revision, 3);
       expect(w.server.siblings.containsKey(_b), isFalse);
     });
 
-    test('a set with an older version this phone did not hold is merged, as the server may keep one beside a head that moved on', () async {
+    test('a lower-revision sibling this phone never held is neither merged nor resolved away, and the one beside it is merged', () async {
       final w = await head();
       final second = w.first.another();
       await second.run();
@@ -752,14 +881,92 @@ void main() {
       w.clock.tick();
       await second.run();
       expect(w.server.items[_b]!.revision, 2);
-      await sibling(w.server, w.first, login(_b, password: 'other', updatedAt: 9000), revision: 1);
+      // A replica's genuine write at revision 1, or a replay: this phone can't tell
+      await sibling(w.server, w.first, login(_b, password: 'replica', updatedAt: 9000), revision: 1);
+      await sibling(w.server, w.first, login(_b, password: 'beside', updatedAt: 9500), revision: 2);
 
       final third = w.first.another();
       await third.run();
 
-      expect(third.lists.logins.single.password, 'other');
+      expect(third.lists.logins.single.password, 'beside', reason: 'the same-revision sibling is merged');
+      expect(
+        third.lists.logins.single.previousPasswords?.map((previous) => previous.password) ?? const <String>[],
+        isNot(contains('replica')),
+      );
+      expect(w.server.items[_b]!.revision, 3, reason: 'written with what was merged');
+      expect(w.server.siblings[_b], hasLength(2), reason: 'nothing is dropped');
+      expect(w.server.events, isNot(contains('resolve')));
+
+      final writes = w.server.events.where((event) => event == 'batch').length;
+      w.clock.tick();
+      await third.run();
+      expect(w.server.events.where((event) => event == 'batch').length, writes, reason: 'an unresolved set is not written on every run');
       expect(w.server.items[_b]!.revision, 3);
+    });
+
+    test('a rev 1 sibling beside rev 3 is dropped by a phone that wrote rev 1, though it moved on since', () async {
+      final w = await head(password: 'v1');
+      final (rev1Ciphertext, rev1ItemKey) = (w.server.items[_b]!.ciphertext, w.server.items[_b]!.itemKey);
+
+      final second = w.first.another();
+      await second.run();
+      second.lists = Lists(logins: [login(_b, password: 'v2', updatedAt: 2000)]);
+      w.clock.tick();
+      await second.run();
+      expect(w.server.items[_b]!.revision, 2);
+
+      // first syncs rev 2 so its cached revision is 2, not 1
+      await w.first.run();
+      expect(w.first.cache.items[_b]!.revision, 2);
+
+      second.lists = Lists(logins: [login(_b, password: 'v3', updatedAt: 3000)]);
+      w.clock.tick();
+      await second.run();
+      expect(w.server.items[_b]!.revision, 3);
+
+      w.server.addSibling(id: _b, kind: 'login', revision: 1, ciphertext: rev1Ciphertext, itemKey: rev1ItemKey);
+
+      await w.first.run();
+
+      expect(w.first.lists.logins.single.password, 'v3', reason: 'the old copy is not merged back');
+      expect(w.server.items[_b]!.revision, 4);
       expect(w.server.siblings.containsKey(_b), isFalse);
+    });
+
+    test('a resolve that fails leaves the write listed, and the next run still knows what it had merged', () async {
+      final w = await head();
+      await sibling(w.server, w.first, login(_b, password: 'other', updatedAt: 2000));
+      final second = w.first.another();
+      w.server.respond = (request) async =>
+          request.url.path.endsWith('/siblings/resolve') ? http.Response('', 500) : w.server.handle(request);
+      await expectLater(second.run(), throwsA(isA<KmError>()));
+      w.server.respond = null;
+
+      // Another phone moves the head on: the merged sibling is now of a lower revision
+      await w.first.run();
+      w.first.lists = Lists(logins: [login(_b, password: 'later', updatedAt: 3000)]);
+      w.clock.tick();
+      await w.first.run();
+      expect(w.server.items[_b]!.revision, 3);
+      expect(w.server.siblings[_b], hasLength(1), reason: 'the first phone never had it');
+
+      await second.run();
+
+      expect(second.lists.logins.single.password, 'later');
+      expect(w.server.siblings.containsKey(_b), isFalse);
+    });
+
+    test('a higher-revision sibling without manifest proof is not merged and leaves the set unresolved (C-2)', () async {
+      final w = await head();
+      await sibling(w.server, w.first, login(_b, password: 'unverified', updatedAt: 9000), revision: 2);
+
+      final second = w.first.another();
+      await second.run();
+
+      expect(second.lists.logins.single.password, 'pw');
+      expect(w.server.items[_b]!.revision, 1, reason: 'higher-revision sibling is not merged or resolved');
+      expect(w.server.siblings[_b], hasLength(1));
+      expect(w.server.events, isNot(contains('resolve')));
     });
 
     test('a set with a version of another kind is left alone', () async {
