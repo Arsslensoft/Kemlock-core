@@ -30,8 +30,16 @@ BackupService _service(String id, String name, [List<String> codes = const []]) 
   addedAt: 0,
 );
 
-Passkey _passkey(String id, String rpId, String credentialId) =>
-    Passkey(id: id, credentialId: credentialId, rpId: rpId, userHandle: 'h', userName: 'u', privateKey: 'k', addedAt: 0);
+Passkey _passkey(String id, String rpId, String credentialId, {int signCount = 0}) => Passkey(
+  id: id,
+  credentialId: credentialId,
+  rpId: rpId,
+  userHandle: 'h',
+  userName: 'u',
+  privateKey: 'k',
+  signCount: signCount,
+  addedAt: 0,
+);
 
 void main() {
   final gitlab = _account('1', 'GitLab', 'AAAA');
@@ -256,6 +264,23 @@ void main() {
       final preview = ImportPreview(accounts: const [], backupServices: const [], passkeys: [_passkey('x1', 'gitlab.com', 'c1')]);
 
       expect(newPasskeys(preview, [held]).map((p) => p.id), ['x1']);
+    });
+  });
+
+  group('replacingPasskey', () {
+    test('keeps the higher signCount between held and incoming', () {
+      final held = _passkey('p1', 'github.com', 'c1', signCount: 42).copyWith(addedAt: 10);
+      final lowerIncoming = _passkey('import-1', 'github.com', 'c1', signCount: 7).copyWith(userName: 'new', addedAt: 99);
+      final higherIncoming = _passkey('import-2', 'github.com', 'c1', signCount: 50).copyWith(userName: 'newer', addedAt: 99);
+
+      final keptHeld = replacingPasskey(held, lowerIncoming, 500);
+      expect((keptHeld.id, keptHeld.addedAt, keptHeld.updatedAt, keptHeld.userName, keptHeld.signCount), ('p1', 10, 500, 'new', 42));
+
+      final keptIncoming = replacingPasskey(held, higherIncoming, 600);
+      expect(
+        (keptIncoming.id, keptIncoming.addedAt, keptIncoming.updatedAt, keptIncoming.userName, keptIncoming.signCount),
+        ('p1', 10, 600, 'newer', 50),
+      );
     });
   });
 
