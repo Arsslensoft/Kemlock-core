@@ -129,11 +129,7 @@ void main() {
       expect(safe.pinned, isTrue);
       expect(
         [for (final field in safe.fields) (field.name, field.value, field.kind)],
-        [
-          ('Floor', '2', CustomFieldKind.text),
-          ('PIN', '4321', CustomFieldKind.hidden),
-          ('Backup', 'line1\nline2', CustomFieldKind.text),
-        ],
+        [('Floor', '2', CustomFieldKind.text), ('PIN', '4321', CustomFieldKind.hidden), ('Backup', 'line1\nline2', CustomFieldKind.text)],
       );
       expect(result.notes[1].pinned, isNull);
       expect(result.notes[1].fields, isEmpty);

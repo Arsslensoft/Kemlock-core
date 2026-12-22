@@ -401,14 +401,10 @@ final class SpaceAnchors {
             for (final entry in _forgotten.entries)
               if (entry.key != space) entry.key: entry.value,
           };
-    return SpaceAnchors(
-      {..._anchors, space: anchor},
-      extra,
-      {..._compared, if (compared) space},
-      _exportPolicies,
-      nextForgotten,
-      {..._rememberedAt, space: stamped},
-    );
+    return SpaceAnchors({..._anchors, space: anchor}, extra, {..._compared, if (compared) space}, _exportPolicies, nextForgotten, {
+      ..._rememberedAt,
+      space: stamped,
+    });
   }
 
   /// The export policy remembered for [space], or null.
@@ -529,8 +525,7 @@ final class SpaceAnchors {
         // At one record the same chain: the copy that keeps the Owners is the one to take
         final sameRecord = activeTheirs.links.length == activeMine.links.length;
         final takeTheirs =
-            activeTheirs.links.length > activeMine.links.length ||
-            (sameRecord && activeMine.owners == null && activeTheirs.owners != null);
+            activeTheirs.links.length > activeMine.links.length || (sameRecord && activeMine.owners == null && activeTheirs.owners != null);
         merged[space] = takeTheirs ? activeTheirs : activeMine;
         if (minesCompared || theirsCompared) {
           compared.add(space);

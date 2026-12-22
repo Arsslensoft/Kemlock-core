@@ -352,7 +352,16 @@ void main() {
 
       final fetched = await spaceSync.fetch(dav, spaceAttachment);
       expect(fetched, spaceSealed.sealed);
-      expect(await spaceSync.missing(SyncDoc(notes: [_note('space-note', [spaceAttachment])])), isEmpty);
+      expect(
+        await spaceSync.missing(
+          SyncDoc(
+            notes: [
+              _note('space-note', [spaceAttachment]),
+            ],
+          ),
+        ),
+        isEmpty,
+      );
       expect(await store.readSealed(vault, personal.entry.id), personal.sealed, reason: 'personal attachment is untouched');
       expect(await store.readSealed(vault, scopedAttachmentKey(personal.entry.id, scope: 'space-1')), spaceSealed.sealed);
     });

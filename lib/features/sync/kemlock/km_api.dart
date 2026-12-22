@@ -1204,13 +1204,8 @@ KmError _failure(http.Response res, Map<String, Object?>? json) {
     );
   }
   return switch (status) {
-    401 || 403 => KmError(
-      KmProblem.auth,
-      status: status,
-      message: message,
-      slug: slug,
-      invalidToken: status == 401 && _isInvalidToken(res),
-    ),
+    401 ||
+    403 => KmError(KmProblem.auth, status: status, message: message, slug: slug, invalidToken: status == 401 && _isInvalidToken(res)),
     410 => KmError(KmProblem.fullSync, status: status, message: message, slug: slug),
     413 => KmError(KmProblem.tooLarge, status: status, message: message, slug: slug, maxSize: asInt(json?['maxSize'])),
     422 => KmError(

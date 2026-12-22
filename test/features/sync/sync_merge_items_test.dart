@@ -209,7 +209,12 @@ void main() {
     /// One sync of [local] against [remote], as the sync code runs it.
     Future<({SyncDoc doc, List<String> known})> sync(VaultKey local, VaultKey? remote) async {
       final doc = remote == null ? null : _doc(Lists(keys: [remote]));
-      return mergeScope(await combineKeyCopies(Lists(keys: [local]), doc, now: now), [local.id], doc, now: now);
+      return mergeScope(
+        await combineKeyCopies(Lists(keys: [local]), doc, now: now),
+        [local.id],
+        doc,
+        now: now,
+      );
     }
 
     setUpAll(() async => key = await pgpVaultKey(updatedAt: 100));

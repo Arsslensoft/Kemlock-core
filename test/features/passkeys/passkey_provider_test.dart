@@ -337,10 +337,7 @@ void main() {
       expect(unb64url(verifiedInner['authenticatorData']! as String)[32] & userVerifiedFlag, userVerifiedFlag);
 
       for (final requirement in ['preferred', 'discouraged']) {
-        final response = make(
-          options: creation(authenticatorSelection: {'userVerification': requirement}),
-          userVerified: false,
-        ).response;
+        final response = make(options: creation(authenticatorSelection: {'userVerification': requirement}), userVerified: false).response;
         final inner = response['response']! as Map<String, Object?>;
         final authData = unb64url(inner['authenticatorData']! as String);
         expect(authData[32], 0x59, reason: requirement);
@@ -427,13 +424,7 @@ void main() {
       }
 
       await expectLater(
-        assertPasskey(
-          passkey: passkey,
-          challenge: unb64url(challenge),
-          origin: origin,
-          userVerified: false,
-          userVerification: 'required',
-        ),
+        assertPasskey(passkey: passkey, challenge: unb64url(challenge), origin: origin, userVerified: false, userVerification: 'required'),
         _fails(PasskeyFailure.notAllowed),
       );
     });
@@ -448,12 +439,7 @@ void main() {
       expect(unb64url(inner['authenticatorData']! as String), unb64(assertion['authData']! as String));
 
       var notified = false;
-      await assertPasskey(
-        passkey: passkey,
-        challenge: unb64url(challenge),
-        origin: origin,
-        onSignCount: (_) => notified = true,
-      );
+      await assertPasskey(passkey: passkey, challenge: unb64url(challenge), origin: origin, onSignCount: (_) => notified = true);
       expect(notified, isFalse);
     });
 

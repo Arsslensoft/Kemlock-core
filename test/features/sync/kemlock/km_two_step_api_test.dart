@@ -291,7 +291,14 @@ void main() {
     final bad = KmTwoStepApi(testConnection((request, body) async => jsonResponse({'options': 'not-an-object'}), seen));
     await expectLater(bad.proofWebauthnOptions(), throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.server)));
 
-    final incomplete = KmTwoStepApi(testConnection((request, body) async => jsonResponse({'options': {'rpId': 'km.example'}}), seen));
+    final incomplete = KmTwoStepApi(
+      testConnection(
+        (request, body) async => jsonResponse({
+          'options': {'rpId': 'km.example'},
+        }),
+        seen,
+      ),
+    );
     await expectLater(incomplete.proofWebauthnOptions(), throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.server)));
   });
 }

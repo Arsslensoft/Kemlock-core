@@ -46,8 +46,11 @@ void main() {
     test('forgetting removes the anchor and writes a versioned tombstone', () {
       final spaceA = uuid(1);
       final spaceB = uuid(2);
-      final initial = SpaceAnchors({spaceA: _anchor(2, 1), spaceB: _anchor(1, 5)}, const {}, {spaceA, spaceB})
-          .rememberingExport(spaceA, const RememberedExportPolicy(disableExport: true, epoch: 1, seq: 2, at: 500));
+      final initial = SpaceAnchors(
+        {spaceA: _anchor(2, 1), spaceB: _anchor(1, 5)},
+        const {},
+        {spaceA, spaceB},
+      ).rememberingExport(spaceA, const RememberedExportPolicy(disableExport: true, epoch: 1, seq: 2, at: 500));
 
       final after = initial.forgetting(spaceA, 1000);
       final json = after.toJson();
@@ -59,7 +62,10 @@ void main() {
       expect(after.forgotten, {spaceA: 1000});
       expect(after.of(spaceB), _anchor(1, 5));
       expect(json['v'], spaceAnchorsFormat);
-      expect(json['forgotten'], {'v': spaceAnchorsForgottenFormat, 'spaces': {spaceA: 1000}});
+      expect(json['forgotten'], {
+        'v': spaceAnchorsForgottenFormat,
+        'spaces': {spaceA: 1000},
+      });
 
       final reloaded = SpaceAnchors.fromJson(json);
       expect(reloaded.of(spaceA), isNull);
