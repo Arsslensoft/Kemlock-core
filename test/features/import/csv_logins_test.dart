@@ -109,8 +109,34 @@ void main() {
 
       expect(result.notes.single.title, 'Passport');
       expect(result.notes.single.text, 'secret text');
+      expect(result.notes.single.isPinned, isFalse);
       expect(result.logins.single.name, 'A');
       expect(result.logins.single.isPinned, isTrue);
+    });
+
+    test('keeps favorite (as pinned) and custom fields on secure notes', () {
+      final result = _read(
+        'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n'
+        'Home,1,note,Safe,"door code","Floor: 2\nPIN: 4321\nBackup: line1\nline2",0,,,,\n'
+        ',0,note,Plain,"text",,0,,,,\n',
+      );
+
+      expect(result.notes, hasLength(2));
+      final safe = result.notes[0];
+      expect(safe.title, 'Safe');
+      expect(safe.text, 'door code');
+      expect(safe.tags, ['Home']);
+      expect(safe.pinned, isTrue);
+      expect(
+        [for (final field in safe.fields) (field.name, field.value, field.kind)],
+        [
+          ('Floor', '2', CustomFieldKind.text),
+          ('PIN', '4321', CustomFieldKind.hidden),
+          ('Backup', 'line1\nline2', CustomFieldKind.text),
+        ],
+      );
+      expect(result.notes[1].pinned, isNull);
+      expect(result.notes[1].fields, isEmpty);
     });
 
     test('keeps a login whose code cannot be read, and lists the code', () {
