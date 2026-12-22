@@ -315,7 +315,7 @@ class KmScopeSync {
     final seenAt = min(now, state.lastSyncAt ?? now);
     final siblings = await _pull(work, seenAt, now);
     // Writes of this phone's that a run cut short never listed: listed now, so this run signs a manifest whatever else it does
-    final healed = await _checkManifest(work, stored, now, local: local);
+    final healed = await _checkManifest(work, stored, now);
     final joined = await _mergeSiblings(work, stored, siblings, now);
 
     final owner = crypto.owner;
@@ -725,13 +725,9 @@ class KmScopeSync {
   /// signature or counter fails, and an item left unlisted for over a day stop the run as older data.
   /// An item no manifest lists is held, and one a manifest lists again is let in.
   ///
-  /// An item no manifest lists that is this phone's own ([KmCache.isOwn], [local] being its entries) is listed: returns whether
-  /// any was, so the run signs a manifest that says so.
-  Future<bool> _checkManifest(KmCache work, KmCache stored, int now, {Lists local = const Lists()}) async {
-    late final held = {
-      for (final entry in kmEntriesOf(local))
-        if (kmEntryId(entry).isNotEmpty) kmItemId(kmEntryId(entry), crypto.owner): canonical(entry.json),
-    };
+  /// An item no manifest lists that is this phone's own ([KmCache.isOwn]) is listed: returns whether any was, so the run signs a
+  /// manifest that says so.
+  Future<bool> _checkManifest(KmCache work, KmCache stored, int now) async {
     var healed = false;
     final fetched = await connection.call((token) => _api.manifest(server, token, crypto.owner.toWire()));
     final record = _record(stored);
@@ -778,7 +774,7 @@ class KmScopeSync {
           throw KmSyncError(KmSyncIssue.older, detail: '${finding.verdict.name} item $id');
         case ItemVerdict.unlisted:
           final item = work.items[id]!;
-          if (work.isOwn(id, item, current, held: held[id])) {
+          if (work.isOwn(id, item, current)) {
             work.items[id] = item.listed();
             healed = true;
           } else {
@@ -802,7 +798,10 @@ class KmScopeSync {
   /// the batch then knows its own writes.
   Future<void> _remember(KmCache work, Iterable<Kem1Item> items) async {
     for (final item in items) {
-      work.sent[item.id] = (revision: item.revision, hash: item.deleted ? '' : b64urlEncode(hash.sha256.convert(item.ciphertext!).bytes));
+      work.remember(item.id, (
+        revision: item.revision,
+        hash: item.deleted ? '' : b64urlEncode(hash.sha256.convert(item.ciphertext!).bytes),
+      ));
     }
     final kept = await loadCache();
     kept.sent.addAll(work.sent);

@@ -19,7 +19,7 @@ import '../../../crypto/account/manifest.dart';
 import '../../../crypto/account/manifest_compare.dart';
 import '../../../models/json.dart';
 import '../removal_guard.dart' show LostRun;
-import '../sync_merge.dart' show canonical, tombstoneTtlMs;
+import '../sync_merge.dart' show tombstoneTtlMs;
 
 /// The revision and ciphertext hash (empty for a tombstone) of a write this phone sent.
 typedef KmSent = ({int revision, String hash});
@@ -179,7 +179,7 @@ class KmCache {
     List<LostRun>? lost,
     this.knew,
     this.extra = const {},
-    Map<String, KmSent>? sent,
+    Map<String, List<KmSent>>? sent,
   }) : items = items ?? {},
        sent = sent ?? {},
        staged = staged ?? {},
@@ -198,7 +198,11 @@ class KmCache {
         sent: {
           if (sent is Map<String, Object?>)
             for (final MapEntry(:key, :value) in sent.entries)
-              if (value case [final int revision, final String hash]) key: (revision: revision, hash: hash),
+              if (value is List<Object?>)
+                key: [
+                  for (final pair in value)
+                    if (pair case [final int revision, final String hash]) (revision: revision, hash: hash),
+                ],
         },
         cursor: asOptionalString(json['cursor']),
         items: {
@@ -246,31 +250,43 @@ class KmCache {
   final Map<String, Object?> extra;
 
   /// By item id, what this phone sent and no manifest is known to list yet. Stored before each batch, so a run cut short
-  /// between the batch and the manifest doesn't leave its own writes unlisted for good.
-  final Map<String, KmSent> sent;
+  /// between the batch and the manifest doesn't leave its own writes unlisted for good. More than one for an item whose next
+  /// write failed too: the server may hold either.
+  final Map<String, List<KmSent>> sent;
 
-  /// Whether [item] of [id], which [listed] doesn't vouch for, is this phone's own and newer than what it lists: exactly what
-  /// this phone sent, or an entry it holds itself ([held], that entry's canonical JSON). Neither lets in what a server made
-  /// up, or an older copy.
-  bool isOwn(String id, KmCachedItem item, Manifest listed, {String? held}) {
+  /// How many writes that may or may not have reached the server are kept for one item, besides the one it is seen to hold.
+  static const _sentKept = 4;
+
+  /// Notes that [record] of [id] is about to be sent. What the server is seen to hold of the item stays noted beside it.
+  void remember(String id, KmSent record) {
+    final holds = staged[id] ?? items[id];
+    bool held(KmSent write) => holds != null && write.revision == holds.revision && write.hash == holds.hash;
+    final earlier = sent[id] ?? const <KmSent>[];
+    final others = [...earlier.where((write) => !held(write)), record];
+    sent[id] = [...earlier.where(held).take(1), ...others.skip(max(0, others.length - _sentKept))];
+  }
+
+  /// Whether [item] of [id], which [listed] doesn't vouch for, is exactly what this phone sent, and newer than what is listed.
+  /// Holding an entry with the same content is no proof: the item may be one deleted long ago, or sealed for others to read.
+  bool isOwn(String id, KmCachedItem item, Manifest listed) {
     final entry = listed.entryFor(uuidBytes(id));
     if (entry != null && entry.revision >= item.revision) return false;
-    final record = sent[id];
-    if (record != null && record.revision == item.revision && record.hash == item.hash) return true;
-    return held != null && item.entry != null && canonical(item.entry) == held;
+    return (sent[id] ?? const <KmSent>[]).any((record) => record.revision == item.revision && record.hash == item.hash);
   }
 
   /// Forgets, at the end of a run, the writes [listed] vouches for and those the server never took or has replaced.
-  void forgetSent(Manifest? listed) => sent.removeWhere((id, record) {
+  void forgetSent(Manifest? listed) => sent.removeWhere((id, records) {
     final item = items[id];
-    if (item == null || item.revision != record.revision || item.hash != record.hash) return true;
+    if (item == null || !records.any((record) => record.revision == item.revision && record.hash == item.hash)) return true;
     final entry = listed?.entryFor(uuidBytes(id));
-    return entry != null && entry.revision >= record.revision;
+    return entry != null && entry.revision >= item.revision;
   });
 
   /// A copy a run can change without touching what is stored.
   KmCache copy() => KmCache(
-    sent: Map.of(sent),
+    sent: {
+      for (final MapEntry(:key, :value) in sent.entries) key: [...value],
+    },
     cursor: cursor,
     items: Map.of(items),
     staged: Map.of(staged),
@@ -303,7 +319,10 @@ class KmCache {
     'knew': ?knew,
     if (sent.isNotEmpty)
       'sent': {
-        for (final MapEntry(:key, :value) in sent.entries) key: [value.revision, value.hash],
+        for (final MapEntry(:key, :value) in sent.entries)
+          key: [
+            for (final write in value) [write.revision, write.hash],
+          ],
       },
     ...extra,
   };

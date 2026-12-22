@@ -430,15 +430,51 @@ void main() {
       expect(other.ids, [_a, _b, _c]);
     });
 
-    test('a cache from before writes were remembered lists what it still holds itself', () async {
+    test('an item this phone holds the like of, and has no record of sending, is not listed in its name', () async {
       final w = await diedUnlisted();
       (w.phone.stored! as Map<String, Object?>).remove('sent');
-      w.clock.ms += const Duration(hours: 25).inMilliseconds;
 
       await w.phone.run();
 
-      expect(w.phone.cache.items[_b]!.heldSince, isNull);
+      expect(w.phone.cache.items[_b]!.heldSince, isNotNull);
     });
+
+    for (final batch in ['refused', 'taken']) {
+      test('dies before the manifest, then again in the batch of an edit, $batch: the next run goes on from what the server has', () async {
+        final w = await diedUnlisted();
+        w.phone.lists = Lists(
+          accounts: [
+            acct(_a),
+            acct(_b, label: 'edited', updatedAt: w.clock.ms + 1),
+          ],
+        );
+        w.server.respond = (request) async {
+          if (request.method != 'POST' || !request.url.path.endsWith('/items:batch')) {
+            return w.server.handle(request);
+          }
+          if (batch == 'taken') await w.server.handle(request);
+          return http.Response('', 500);
+        };
+        await expectLater(w.phone.run(), throwsA(isA<KmError>()));
+        expect(w.server.items[_b]!.revision, batch == 'taken' ? 2 : 1);
+        w.server.respond = null;
+        w.phone.lists = Lists(
+          accounts: [
+            acct(_a),
+            acct(_b, label: 'edited twice', updatedAt: w.clock.ms + 1),
+          ],
+        );
+        w.clock.ms += const Duration(hours: 25).inMilliseconds;
+
+        await w.phone.run();
+
+        expect(w.phone.cache.items[_b]!.heldSince, isNull);
+        expect(w.phone.cache.sent, isEmpty);
+        final other = w.phone.another();
+        await other.run();
+        expect(other.lists.accounts.last.label, 'edited twice');
+      });
+    }
 
     test('what this phone neither sent nor holds stays unlisted, and is refused after a day', () async {
       final w = await diedUnlisted();
