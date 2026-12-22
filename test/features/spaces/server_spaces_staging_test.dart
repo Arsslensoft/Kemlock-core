@@ -27,6 +27,7 @@ import 'package:kemlock_core/features/sync/kemlock/km_kinds.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_session.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
+import 'package:kemlock_core/models/item_history.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:test/test.dart';
 
@@ -652,7 +653,7 @@ void main() {
     final first = await rig.runSync();
     expect(first.doc.logins.single.password, 'pw-1');
 
-    final v2 = _login(entryId, name: 'Mail', password: 'pw-2', updatedAt: 2000);
+    final v2 = keepingChange(v1.withPassword('pw-2', 2000).stamped(2000), v1, at: 2000);
     final rev2 = await rig.sealLogin(v2, revision: 2);
     final stored2 = rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: rev2);
     rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 2, ciphertext: rev2.ciphertext)]);

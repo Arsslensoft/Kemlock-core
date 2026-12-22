@@ -26,6 +26,7 @@ import 'package:kemlock_core/features/sync/kemlock/km_kinds.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_session.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
+import 'package:kemlock_core/models/item_history.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:test/test.dart';
 
@@ -133,16 +134,8 @@ class _FakeServer {
     itemKey: sealed.itemKey,
   );
 
-  _StoredItem putTombstone({required String id, required String kind, required String collectionId, required int revision}) =>
-      items[id] = _StoredItem(
-        id: id,
-        owner: owner.toWire(),
-        kind: kind,
-        collectionId: collectionId,
-        revision: revision,
-        keyVersion: 1,
-        seq: nextSeq(),
-      );
+  _StoredItem putTombstone({required String id, required String kind, required String collectionId, required int revision}) => items[id] =
+      _StoredItem(id: id, owner: owner.toWire(), kind: kind, collectionId: collectionId, revision: revision, keyVersion: 1, seq: nextSeq());
 
   void setManifest(Person signer, int counter, List<ServerItemState> entries) {
     final built = buildSpaceManifest(owner: owner, counter: counter, items: entries);
@@ -467,7 +460,10 @@ void main() {
         deleted: DeletedItems(),
         answer: [itemA2, itemB1],
         crypto: crypto,
-        itemCollections: {idA: {colA}, idB: {colB}},
+        itemCollections: {
+          idA: {colA},
+          idB: {colB},
+        },
         accepted: accepted,
       );
       expect(okCheck.problem, isNull);
@@ -487,7 +483,10 @@ void main() {
         deleted: DeletedItems(),
         answer: [itemA2, itemB2],
         crypto: crypto,
-        itemCollections: {idA: {colA}, idB: {colB}},
+        itemCollections: {
+          idA: {colA},
+          idB: {colB},
+        },
         accepted: accepted,
       );
       expect(badCheck.problem, isNull);
@@ -527,7 +526,10 @@ void main() {
         deleted: DeletedItems(),
         answer: [itemA2, itemB2Evil],
         crypto: crypto,
-        itemCollections: {idA: {colA}, idB: {colB}},
+        itemCollections: {
+          idA: {colA},
+          idB: {colB},
+        },
         accepted: {idA: itemA2, idB: itemB1Good},
       );
       expect(higherCheck.problem, isNull);
@@ -548,7 +550,10 @@ void main() {
         deleted: DeletedItems(),
         answer: [itemA2, itemB1Evil],
         crypto: crypto,
-        itemCollections: {idA: {colA}, idB: {colB}},
+        itemCollections: {
+          idA: {colA},
+          idB: {colB},
+        },
         accepted: {idA: itemA1, idB: itemB1Good},
       );
       expect(swapCheck.problem, isNull);
@@ -564,8 +569,13 @@ void main() {
       final itemA = kmItemId(entryA, rig.owner);
       final itemB = kmItemId(entryB, rig.owner);
 
-      final a1 = await rig.sealLogin(_login(entryA, name: 'A', password: 'a-v1'), collection: colA, revision: 1);
-      final b1 = await rig.sealLogin(_login(entryB, name: 'B', password: 'b-v1'), collection: colB, revision: 1);
+      final a1Login = _login(entryA, name: 'A', password: 'a-v1');
+      final a1 = await rig.sealLogin(a1Login, collection: colA, revision: 1);
+      final b1 = await rig.sealLogin(
+        _login(entryB, name: 'B', password: 'b-v1'),
+        collection: colB,
+        revision: 1,
+      );
       rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 1, sealed: a1);
       rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.setManifest(alice, 1, [
@@ -577,7 +587,11 @@ void main() {
       expect(first.doc.logins.map((l) => (l.id, l.password)).toSet(), {(entryA, 'a-v1'), (entryB, 'b-v1')});
 
       // Bob modifies A and signs a full manifest continuing to list unchanged B
-      final a2 = await rig.sealLogin(_login(entryA, name: 'A', password: 'a-v2', updatedAt: 2000), collection: colA, revision: 2);
+      final a2 = await rig.sealLogin(
+        keepingChange(a1Login.withPassword('a-v2', 2000).stamped(2000), a1Login, at: 2000),
+        collection: colA,
+        revision: 2,
+      );
       rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 2, sealed: a2);
       rig.server.setManifest(bob, 2, [
         ServerItemState.live(itemId: uuidBytes(itemA), revision: 2, ciphertext: a2.ciphertext),
@@ -599,8 +613,13 @@ void main() {
       final itemA = kmItemId(entryA, rig.owner);
       final itemB = kmItemId(entryB, rig.owner);
 
-      final a1 = await rig.sealLogin(_login(entryA, name: 'A', password: 'a-v1'), collection: colA, revision: 1);
-      final b1 = await rig.sealLogin(_login(entryB, name: 'Finance', password: 'good-secret'), collection: colB, revision: 1);
+      final a1Login = _login(entryA, name: 'A', password: 'a-v1');
+      final a1 = await rig.sealLogin(a1Login, collection: colA, revision: 1);
+      final b1 = await rig.sealLogin(
+        _login(entryB, name: 'Finance', password: 'good-secret'),
+        collection: colB,
+        revision: 1,
+      );
       rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 1, sealed: a1);
       final storedB1 = rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.setManifest(alice, 1, [
@@ -611,7 +630,11 @@ void main() {
       await rig.runSync();
 
       // Bob modifies both A (allowed) and B (unauthorized) and signs manifest counter 2
-      final a2 = await rig.sealLogin(_login(entryA, name: 'A', password: 'a-v2', updatedAt: 2000), collection: colA, revision: 2);
+      final a2 = await rig.sealLogin(
+        keepingChange(a1Login.withPassword('a-v2', 2000).stamped(2000), a1Login, at: 2000),
+        collection: colA,
+        revision: 2,
+      );
       final b2 = await rig.sealLogin(
         _login(entryB, name: 'Finance', password: 'bob-tampered', updatedAt: 2000),
         collection: colB,
@@ -653,7 +676,11 @@ void main() {
       final entryB = uuid(0x305);
       final itemB = kmItemId(entryB, rig.owner);
 
-      final b1 = await rig.sealLogin(_login(entryB, name: 'Payroll', password: 'keep-me'), collection: colB, revision: 1);
+      final b1 = await rig.sealLogin(
+        _login(entryB, name: 'Payroll', password: 'keep-me'),
+        collection: colB,
+        revision: 1,
+      );
       final storedB1 = rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
 
@@ -691,7 +718,11 @@ void main() {
       final itemB = kmItemId(entryB, rig.owner);
       final newItemB = kmItemId(newEntryB, rig.owner);
 
-      final b1 = await rig.sealLogin(_login(entryB, name: 'Treasury', password: 'v1-secret'), collection: colB, revision: 1);
+      final b1 = await rig.sealLogin(
+        _login(entryB, name: 'Treasury', password: 'v1-secret'),
+        collection: colB,
+        revision: 1,
+      );
       final storedB1 = rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
 
@@ -703,7 +734,11 @@ void main() {
         collection: colB,
         revision: 2,
       );
-      final bNew = await rig.sealLogin(_login(newEntryB, name: 'Injected', password: 'injected-b'), collection: colB, revision: 1);
+      final bNew = await rig.sealLogin(
+        _login(newEntryB, name: 'Injected', password: 'injected-b'),
+        collection: colB,
+        revision: 1,
+      );
       rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colA, revision: 2, sealed: b2);
       rig.server.putSealed(id: newItemB, kind: KmKind.login, collectionId: colA, revision: 1, sealed: bNew);
       rig.server.setManifest(bob, 2, [
@@ -732,7 +767,11 @@ void main() {
       final itemB = kmItemId(entryB, rig.owner);
 
       // Bob seals an item with B's key, server claims collectionId A, Bob signs manifest
-      final b1 = await rig.sealLogin(_login(entryB, name: 'SecretB', password: 'from-b'), collection: colB, revision: 1);
+      final b1 = await rig.sealLogin(
+        _login(entryB, name: 'SecretB', password: 'from-b'),
+        collection: colB,
+        revision: 1,
+      );
       rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colA, revision: 1, sealed: b1);
       rig.server.setManifest(bob, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
 
@@ -749,7 +788,11 @@ void main() {
       final entryB = uuid(0x309);
       final itemB = kmItemId(entryB, rig.owner);
 
-      final b1 = await rig.sealLogin(_login(entryB, name: 'Vault', password: 'real-b'), collection: colB, revision: 1);
+      final b1 = await rig.sealLogin(
+        _login(entryB, name: 'Vault', password: 'real-b'),
+        collection: colB,
+        revision: 1,
+      );
       final storedB1 = rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
 
@@ -779,14 +822,19 @@ void main() {
       final entryB = uuid(0x30a);
       final itemB = kmItemId(entryB, rig.owner);
 
-      final b1 = await rig.sealLogin(_login(entryB, name: 'Board', password: 'v1'), collection: colB, revision: 1);
+      final b1Login = _login(entryB, name: 'Board', password: 'v1');
+      final b1 = await rig.sealLogin(b1Login, collection: colB, revision: 1);
       rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
 
       final first = await rig.runSync();
       expect(first.doc.logins.single.password, 'v1');
 
-      final b2 = await rig.sealLogin(_login(entryB, name: 'Board', password: 'v2', updatedAt: 2000), collection: colB, revision: 2);
+      final b2 = await rig.sealLogin(
+        keepingChange(b1Login.withPassword('v2', 2000).stamped(2000), b1Login, at: 2000),
+        collection: colB,
+        revision: 2,
+      );
       rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 2, sealed: b2);
       rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 2, ciphertext: b2.ciphertext)]);
 
@@ -813,8 +861,13 @@ void main() {
       final itemA = kmItemId(entryA, rig.owner);
       final itemB = kmItemId(entryB, rig.owner);
 
-      final a1 = await rig.sealLogin(_login(entryA, name: 'A', password: 'a-v1'), collection: colA, revision: 1);
-      final b1 = await rig.sealLogin(_login(entryB, name: 'B', password: 'b-v1'), collection: colB, revision: 1);
+      final a1Login = _login(entryA, name: 'A', password: 'a-v1');
+      final a1 = await rig.sealLogin(a1Login, collection: colA, revision: 1);
+      final b1 = await rig.sealLogin(
+        _login(entryB, name: 'B', password: 'b-v1'),
+        collection: colB,
+        revision: 1,
+      );
       final storedB1 = rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 1, sealed: a1);
       rig.server.setManifest(alice, 1, [
@@ -824,8 +877,16 @@ void main() {
       await rig.runSync();
 
       // Bob signs counter 2 with A@2 (allowed) and B@2 (unauthorized); counter 2 is recorded while B@2 is held
-      final a2 = await rig.sealLogin(_login(entryA, name: 'A', password: 'a-v2', updatedAt: 2000), collection: colA, revision: 2);
-      final b2 = await rig.sealLogin(_login(entryB, name: 'B', password: 'bob-b2', updatedAt: 2000), collection: colB, revision: 2);
+      final a2 = await rig.sealLogin(
+        keepingChange(a1Login.withPassword('a-v2', 2000).stamped(2000), a1Login, at: 2000),
+        collection: colA,
+        revision: 2,
+      );
+      final b2 = await rig.sealLogin(
+        _login(entryB, name: 'B', password: 'bob-b2', updatedAt: 2000),
+        collection: colB,
+        revision: 2,
+      );
       rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 2, sealed: a2);
       rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 2, sealed: b2);
       rig.server.setManifest(bob, 2, [
