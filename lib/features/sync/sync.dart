@@ -386,15 +386,15 @@ Map<String, Object?> withSeenSeq(Map<String, Object?> state, int? seq) => seq ==
 /// written again when that changed. Throws what [WebDav] and
 /// [decryptSyncFile] throw; see [problemOf].
 ///
-/// A file that counts less than [seen] is older than one this device saw,
-/// as a server hands back when it means to bring back entries deleted
-/// since: it is read again, as when a write loses a race, and if it is
-/// still older, the sync stops with an `older` [SyncFileError] and writes
-/// nothing. A file without a count, as the TypeScript app and older
-/// versions write, is merged as before, since this can't tell it from
-/// theirs; the file this writes then counts on from [seen]. Two devices of
-/// this version can't stop each other: each counts on from the file it
-/// read, and a write that raced another fails on its ETag.
+/// A file that counts less than [seen], or omits `seq` once [seen] says this
+/// device saw a counted file, is older than one this device saw, as a server
+/// hands back when it means to bring back entries deleted since: it is read
+/// again, as when a write loses a race, and if it is still older or uncounted,
+/// the sync stops with an `older` [SyncFileError] and writes nothing. Before
+/// any count has been seen ([seen] is null), a legacy file without `seq` is
+/// still merged and written back with `seq: 1`. Two devices of this version
+/// can't stop each other: each counts on from the file it read, and a write
+/// that raced another fails on its ETag.
 ///
 /// A file that is gone once [seen] says this device saw one is read the same way: the server may have handed back "not found" to
 /// start the file again without the tombstones the other devices wrote, which brings their deleted entries back. It is read again,
@@ -422,7 +422,7 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
     }
     final remoteDoc = remote == null ? null : await decryptSyncFile(remote.text, key);
     final count = remoteDoc?.seq;
-    if (count != null && seen != null && count < seen) {
+    if (seen != null && remoteDoc != null && (count == null || count < seen)) {
       // Perhaps a copy the server hasn't caught up on yet: read it again
       if (attempt < _attempts) continue;
       throw const SyncFileError(SyncFileProblem.older);
