@@ -91,5 +91,32 @@ void main() {
     test('never prints its key', () {
       expect(Passkey.fromJson(_json).toString(), isNot(contains(_json['privateKey'])));
     });
+
+    test('opens old JSON without signCount as 0 and omits 0 from JSON for byte compatibility', () {
+      final legacy = Passkey.fromJson(_json);
+      expect(legacy.signCount, 0);
+      expect(legacy.nextSignCount, 0);
+      expect(legacy.toJson().containsKey('signCount'), isFalse);
+      expect(canonical(legacy.toJson()), canonical(_json));
+    });
+
+    test('persists a non-zero signCount, keeps it through copies, and increments up to uint32 max', () {
+      final counted = Passkey.fromJson({..._json, 'signCount': 42});
+      expect(counted.signCount, 42);
+      expect(counted.nextSignCount, 43);
+      expect(counted.toJson()['signCount'], 42);
+      expect(counted.extra, {'counterSeen': 0});
+      expect(Passkey.fromJson(jsonDecode(jsonEncode(counted.toJson())) as Map<String, Object?>), counted);
+      expect(counted.copyWith(note: 'updated').signCount, 42);
+      expect(counted.inSpace('space-1').signCount, 42);
+      expect(counted.copyWith(signCount: 43).signCount, 43);
+
+      final saturated = Passkey.fromJson({..._json, 'signCount': maxPasskeySignCount});
+      expect(saturated.signCount, maxPasskeySignCount);
+      expect(saturated.nextSignCount, maxPasskeySignCount);
+
+      expect(Passkey.fromJson({..._json, 'signCount': -5}).signCount, 0);
+      expect(Passkey.fromJson({..._json, 'signCount': maxPasskeySignCount + 10}).signCount, maxPasskeySignCount);
+    });
   });
 }

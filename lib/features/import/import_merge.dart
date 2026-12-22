@@ -618,8 +618,13 @@ OtpAccount replacingCode(OtpAccount held, OtpAccount incoming, int at) => incomi
   updatedAt: at,
 );
 
-/// [held] with [incoming] in its place at [at]: [held]'s id and time added.
-Passkey replacingPasskey(Passkey held, Passkey incoming, int at) => incoming.copyWith(id: held.id, addedAt: held.addedAt, updatedAt: at);
+/// [held] with [incoming] in its place at [at]: [held]'s id and time added, keeping the higher signature counter of the two.
+Passkey replacingPasskey(Passkey held, Passkey incoming, int at) => incoming.copyWith(
+  id: held.id,
+  addedAt: held.addedAt,
+  signCount: held.signCount > incoming.signCount ? held.signCount : incoming.signCount,
+  updatedAt: at,
+);
 
 /// [held] with [incoming] in its place at [at]: [held]'s id, space and time added, and its earlier versions with what it held among
 /// them (see [replacingLogin]).

@@ -11,6 +11,7 @@ import 'package:crypto/crypto.dart';
 import 'package:kemlock_core/core/public_suffix_list.dart';
 import 'package:kemlock_core/crypto/bytes.dart';
 import 'package:kemlock_core/crypto/p256.dart';
+import 'package:kemlock_core/features/import/importers.dart';
 import 'package:kemlock_core/features/passkeys/passkey_bytes.dart';
 import 'package:kemlock_core/features/passkeys/passkey_provider.dart';
 import 'package:kemlock_core/models/passkey.dart';
@@ -435,6 +436,84 @@ void main() {
         ),
         _fails(PasskeyFailure.notAllowed),
       );
+    });
+
+    test('keeps counter 0 untouched and leaves serialization compatible when untracked', () async {
+      final result = await signPasskey(passkey: passkey, challenge: unb64url(challenge), origin: origin);
+      final inner = result.response['response']! as Map<String, Object?>;
+      expect(result.signCount, 0);
+      expect(result.counterChanged, isFalse);
+      expect(result.passkey.signCount, 0);
+      expect(result.passkey.toJson().containsKey('signCount'), isFalse);
+      expect(unb64url(inner['authenticatorData']! as String), unb64(assertion['authData']! as String));
+
+      var notified = false;
+      await assertPasskey(
+        passkey: passkey,
+        challenge: unb64url(challenge),
+        origin: origin,
+        onSignCount: (_) => notified = true,
+      );
+      expect(notified, isFalse);
+    });
+
+    test('preserves an imported non-zero counter, signs with counter + 1, and returns the updated passkey', () async {
+      final imported = bitwardenPasskey({
+        'keyType': 'public-key',
+        'keyAlgorithm': 'ECDSA',
+        'keyCurve': 'P-256',
+        'credentialId': '00010203-0405-0607-0809-0a0b0c0d0e0f',
+        'keyValue': b64url(unb64(credential['privateKey']! as String)),
+        'rpId': 'webauthn.io',
+        'userHandle': 'dXNlci1maXh0dXJlLTE',
+        'userName': 'fixture@example.org',
+        'counter': '42',
+      })!.copyWith(id: 'passkey-imported');
+      expect(imported.signCount, 42);
+      expect(imported.toJson()['signCount'], 42);
+
+      final first = await signPasskey(passkey: imported, challenge: unb64url(challenge), origin: origin);
+      expect(first.signCount, 43);
+      expect(first.counterChanged, isTrue);
+      expect(first.passkey.signCount, 43);
+      final inner = first.response['response']! as Map<String, Object?>;
+      final authData = unb64url(inner['authenticatorData']! as String);
+      expect(authData.sublist(33, 37), [0, 0, 0, 43]);
+      final hash = sha256.convert(unb64url(inner['clientDataJSON']! as String)).bytes;
+      final signed = Uint8List.fromList([...authData, ...hash]);
+      expect(es256Verify(unb64(credential['point']! as String), signed, unb64url(inner['signature']! as String)), isTrue);
+
+      final second = await signPasskey(passkey: first.passkey, challenge: unb64url(challenge), origin: origin);
+      expect(second.signCount, 44);
+      expect(second.passkey.signCount, 44);
+      final secondAuthData = unb64url((second.response['response']! as Map<String, Object?>)['authenticatorData']! as String);
+      expect(secondAuthData.sublist(33, 37), [0, 0, 0, 44]);
+
+      int? reported;
+      final viaAssert = await assertPasskey(
+        passkey: imported,
+        challenge: unb64url(challenge),
+        origin: origin,
+        onSignCount: (count) => reported = count,
+      );
+      expect(reported, 43);
+      final viaAssertAuthData = unb64url((viaAssert['response']! as Map<String, Object?>)['authenticatorData']! as String);
+      expect(viaAssertAuthData.sublist(33, 37), [0, 0, 0, 43]);
+    });
+
+    test('preserves Bitwarden fixture passkey counters on import', () async {
+      final text = File('test/fixtures/import/bitwarden-passkeys.json').readAsStringSync();
+      final result = await parseForeignExport(text);
+      expect(result.passkeys.map((p) => (p.rpId, p.signCount)), [('github.com', 0), ('bank.example', 7)]);
+    });
+
+    test('saturates at uint32 max instead of wrapping to 0', () async {
+      final maxed = passkey.copyWith(signCount: maxPasskeySignCount);
+      final result = await signPasskey(passkey: maxed, challenge: unb64url(challenge), origin: origin);
+      expect(result.signCount, maxPasskeySignCount);
+      expect(result.counterChanged, isFalse);
+      final authData = unb64url((result.response['response']! as Map<String, Object?>)['authenticatorData']! as String);
+      expect(authData.sublist(33, 37), [0xff, 0xff, 0xff, 0xff]);
     });
   });
 

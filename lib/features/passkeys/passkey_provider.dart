@@ -7,8 +7,8 @@
 ///
 /// - the credential id is 16 random bytes, the key is P-256 and is kept as PKCS#8 DER in base64, and the user handle as the site gave it;
 /// - authenticator data has the flags user present, user verified (when verified), backup eligible and backup
-///   state (0x5D / 0x59 with attested credential data on creation, 0x1D / 0x19 when signing in), a counter of 0
-///   and Kemlock's AAGUID;
+///   state (0x5D / 0x59 with attested credential data on creation, 0x1D / 0x19 when signing in), a signature
+///   counter (0 on creation or when untracked, incremented on each assertion when non-zero) and Kemlock's AAGUID;
 /// - attestation is `none`;
 /// - the client data is `{"type", "challenge", "origin", "crossOrigin"}` in that order, with `topOrigin` after them
 ///   when a frame of another origin asks.
@@ -398,12 +398,34 @@ CreatedPasskey createPasskey({
   return CreatedPasskey(passkey, response);
 }
 
-/// A sign-in with [passkey], which holds its key, for [challenge] from [origin]: the authenticator data signed with the client
-/// data's hash. `AuthenticationResponseJSON`, every binary value base64url.
+/// A sign-in with a passkey: the updated record (with its [Passkey.signCount] incremented when non-zero),
+/// the counter written into `authenticatorData`, and what the site is answered.
+class AssertedPasskey {
+  const AssertedPasskey({required this.passkey, required this.response, required this.signCount, required this.counterChanged});
+
+  /// The passkey after signing; [Passkey.signCount] is incremented when the stored counter was non-zero,
+  /// and unchanged (`0`) otherwise.
+  final Passkey passkey;
+
+  /// `AuthenticationResponseJSON`, every binary value base64url.
+  final Map<String, Object?> response;
+
+  /// The signature counter written into `authenticatorData` (`0` when not tracked, otherwise incremented).
+  final int signCount;
+
+  /// Whether [passkey]'s signature counter changed and should be saved back to the vault.
+  final bool counterChanged;
+}
+
+/// A sign-in with [passkey], which holds its key, for [challenge] from [origin]: returns the `AuthenticationResponseJSON`
+/// together with the updated [Passkey] so callers can save an incremented [Passkey.signCount].
 ///
-/// [userVerified] says whether the host verified the user for this ceremony: when false, the UV flag is cleared, and a request
-/// with [userVerification] `'required'` is refused with [PasskeyFailure.notAllowed].
-Future<Map<String, Object?>> assertPasskey({
+/// When [Passkey.signCount] is `0`, the counter stays `0` and [AssertedPasskey.counterChanged] is false; when it is
+/// non-zero, the assertion signs with `signCount + 1` (clamped to [maxPasskeySignCount]) and returns the updated passkey.
+///
+/// [userVerified] says whether the host verified the user for this ceremony: when false, the UV flag is cleared, and a
+/// request with [userVerification] `'required'` is refused with [PasskeyFailure.notAllowed].
+Future<AssertedPasskey> signPasskey({
   required Passkey passkey,
   required Uint8List challenge,
   required String origin,
@@ -415,14 +437,15 @@ Future<Map<String, Object?>> assertPasskey({
     throw const PasskeyRequestError(PasskeyFailure.notAllowed, 'user verification required');
   }
   final key = await P256KeyPair.fromPkcs8(unb64(passkey.privateKey));
+  final nextCount = passkey.nextSignCount;
   // The relying party that was matched ([matchingPasskeys] compares lower case and without a trailing dot), which is the one the site
   // hashes: a passkey stored as `example.com.` signs for `example.com`
-  final authData = assertionAuthData(_comparableRp(passkey.rpId), userVerified: userVerified);
+  final authData = assertionAuthData(_comparableRp(passkey.rpId), userVerified: userVerified, signCount: nextCount);
   final clientData = Uint8List.fromList(utf8.encode(passkeyClientData('webauthn.get', challenge, origin, topOrigin: topOrigin)));
   final hash = Uint8List.fromList(sha256.convert(clientData).bytes);
   final signature = es256Sign(key, assertionSignedBytes(authData, hash));
   final id = b64url(unb64url(passkey.credentialId));
-  return {
+  final response = <String, Object?>{
     'id': id,
     'rawId': id,
     'type': 'public-key',
@@ -435,4 +458,34 @@ Future<Map<String, Object?>> assertPasskey({
     },
     'clientExtensionResults': <String, Object?>{},
   };
+  final counterChanged = nextCount != passkey.signCount;
+  final updated = counterChanged ? passkey.copyWith(signCount: nextCount) : passkey;
+  return AssertedPasskey(passkey: updated, response: response, signCount: nextCount, counterChanged: counterChanged);
+}
+
+/// A sign-in with [passkey], which holds its key, for [challenge] from [origin]: the authenticator data signed with the client
+/// data's hash. `AuthenticationResponseJSON`, every binary value base64url.
+///
+/// [userVerified] says whether the host verified the user for this ceremony: when false, the UV flag is cleared, and a request
+/// with [userVerification] `'required'` is refused with [PasskeyFailure.notAllowed]. Callers that persist an incremented
+/// [Passkey.signCount] should call [signPasskey] (or pass [onSignCount] to be notified when the counter changes).
+Future<Map<String, Object?>> assertPasskey({
+  required Passkey passkey,
+  required Uint8List challenge,
+  required String origin,
+  String? topOrigin,
+  bool userVerified = true,
+  String userVerification = passkeyUserVerificationPreferred,
+  void Function(int signCount)? onSignCount,
+}) async {
+  final result = await signPasskey(
+    passkey: passkey,
+    challenge: challenge,
+    origin: origin,
+    topOrigin: topOrigin,
+    userVerified: userVerified,
+    userVerification: userVerification,
+  );
+  if (result.counterChanged) onSignCount?.call(result.signCount);
+  return result.response;
 }

@@ -499,7 +499,13 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other, {required int ceil
   final backupServices = _mergeEntries(local.backupServices, _trashedNoLaterThan(remote?.backupServices, ceiling), tombs, ceiling: ceiling);
   final keys = _mergeEntries(local.keys, _trashedNoLaterThan(remote?.keys, ceiling), tombs, ceiling: ceiling);
   final notes = _mergeEntries(local.notes, _trashedNoLaterThan(remote?.notes, ceiling), tombs, ceiling: ceiling);
-  final passkeys = _mergeEntries(local.passkeys, _trashedNoLaterThan(remote?.passkeys, ceiling), tombs, ceiling: ceiling);
+  final passkeys = _mergeEntries(
+    local.passkeys,
+    _trashedNoLaterThan(remote?.passkeys, ceiling),
+    tombs,
+    ceiling: ceiling,
+    combine: _keepSignCount,
+  );
   final keyAccounts = _mergeEntries(local.keyAccounts, _trashedNoLaterThan(remote?.keyAccounts, ceiling), tombs, ceiling: ceiling);
   final contacts = _dropDuplicateContacts(
     _mergeEntries(local.contacts, _trashedNoLaterThan(remote?.contacts, ceiling), tombs, ceiling: ceiling, combine: _withBothKeys),
@@ -732,6 +738,12 @@ OtpAccount _keepCounter(OtpAccount winner, OtpAccount other) {
   if (winner.type != OtpType.hotp) return winner;
   final counter = max(winner.counter ?? 0, other.counter ?? 0);
   return counter == (winner.counter ?? 0) ? winner : winner.copyWith(counter: counter);
+}
+
+/// WebAuthn signature counters must never regress, so the higher counter survives whichever copy wins.
+Passkey _keepSignCount(Passkey winner, Passkey other) {
+  final signCount = max(winner.signCount, other.signCount);
+  return signCount == winner.signCount ? winner : winner.copyWith(signCount: signCount);
 }
 
 /// [remote]'s items with a `trashedAt` past [ceiling] read as trashed at [ceiling]: a date far ahead would keep the item out of the

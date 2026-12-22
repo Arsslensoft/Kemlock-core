@@ -107,6 +107,15 @@ void main() {
       expect(unverified.sublist(0, 32), verified.sublist(0, 32));
       expect(unverified.sublist(33), verified.sublist(33));
     });
+
+    test('writes signCount as a big-endian 32-bit unsigned integer', () {
+      expect(assertionAuthData(rpId, signCount: 0), bytes(assertion, 'authData'));
+      expect(assertionAuthData(rpId, signCount: 43).sublist(33, 37), [0, 0, 0, 43]);
+      expect(assertionAuthData(rpId, signCount: 0x01020304).sublist(33, 37), [0x01, 0x02, 0x03, 0x04]);
+      expect(assertionAuthData(rpId, signCount: 0xffffffff).sublist(33, 37), [0xff, 0xff, 0xff, 0xff]);
+      expect(() => assertionAuthData(rpId, signCount: -1), throwsRangeError);
+      expect(() => assertionAuthData(rpId, signCount: 0x100000000), throwsRangeError);
+    });
   });
 
   group('the CBOR a passkey needs', () {

@@ -858,6 +858,21 @@ Passkey? bitwardenPasskey(Map<String, Object?> credential) => _bitwardenPasskey(
 
 final _guid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
 
+int _bitwardenSignCount(Object? raw) {
+  final int? parsed;
+  if (raw is int) {
+    parsed = raw;
+  } else if (raw is double && raw.isFinite && raw == raw.truncateToDouble()) {
+    parsed = raw.toInt();
+  } else if (raw is String) {
+    parsed = int.tryParse(raw.trim());
+  } else {
+    parsed = null;
+  }
+  if (parsed == null || parsed <= 0) return 0;
+  return parsed > maxPasskeySignCount ? maxPasskeySignCount : parsed;
+}
+
 /// A passkey Bitwarden keeps in a login's `fido2Credentials`, or null for
 /// one Kemlock can't use: anything but an ES256 key, or one missing what
 /// signing in needs. Bitwarden writes a 16-byte credential id as a GUID and
@@ -893,6 +908,7 @@ Passkey? _bitwardenPasskey(_Json credential) {
       userName: _str(credential['userName']),
       userDisplayName: displayName.isEmpty ? null : displayName,
       privateKey: b64(key),
+      signCount: _bitwardenSignCount(credential['counter']),
       addedAt: DateTime.tryParse(_str(credential['creationDate']))?.millisecondsSinceEpoch ?? 0,
     );
   } on FormatException {

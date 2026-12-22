@@ -10,8 +10,9 @@
 ///   `{"fmt": "none", "attStmt": {}, "authData": …}` in CTAP2 canonical CBOR;
 /// - assertion: authenticator data with user present, user verified (when
 ///   verified), backup eligible and backup state (0x1D when verified, 0x19
-///   otherwise) and a counter of 0, and the bytes signed: that authenticator
-///   data followed by the client data's SHA-256.
+///   otherwise) and the 32-bit big-endian signature counter (0 when not
+///   tracked), and the bytes signed: that authenticator data followed by the
+///   client data's SHA-256.
 library;
 
 import 'dart:convert';
@@ -80,10 +81,21 @@ Uint8List attestationObject(Uint8List authData) => Cbor.map([
   (Cbor.text('authData'), Cbor.bytes(authData)),
 ]);
 
-/// An assertion's authenticator data. Sets the UV flag (0x04) only when [userVerified] is true.
-Uint8List assertionAuthData(String rpId, {bool userVerified = true}) {
+/// An assertion's authenticator data. Sets the UV flag (0x04) only when [userVerified] is true, and writes
+/// [signCount] as a big-endian 32-bit unsigned integer.
+Uint8List assertionAuthData(String rpId, {bool userVerified = true, int signCount = 0}) {
+  if (signCount < 0 || signCount > 0xffffffff) {
+    throw RangeError.range(signCount, 0, 0xffffffff, 'signCount');
+  }
   final flags = userVerified ? assertionFlags : assertionFlags & ~userVerifiedFlag;
-  return Uint8List.fromList([...rpIdHash(rpId), flags, 0, 0, 0, 0]);
+  return Uint8List.fromList([
+    ...rpIdHash(rpId),
+    flags,
+    (signCount >>> 24) & 0xff,
+    (signCount >>> 16) & 0xff,
+    (signCount >>> 8) & 0xff,
+    signCount & 0xff,
+  ]);
 }
 
 /// What an assertion signs: its authenticator data, then the client data's hash.
