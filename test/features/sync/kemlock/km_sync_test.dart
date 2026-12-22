@@ -394,9 +394,8 @@ void main() {
       );
       await phone.run();
       phone.lists = Lists(accounts: [acct(_a), acct(_b)]);
-      w.server.respond = (request) async => request.method == 'PUT' && request.url.path.contains('/manifests/')
-          ? http.Response('', 500)
-          : w.server.handle(request);
+      w.server.respond = (request) async =>
+          request.method == 'PUT' && request.url.path.contains('/manifests/') ? http.Response('', 500) : w.server.handle(request);
       await expectLater(phone.run(), throwsA(isA<KmError>()));
       w.server.respond = null;
       expect(w.server.items, hasLength(2), reason: 'the batch went');
@@ -464,7 +463,12 @@ void main() {
       final w = await diedUnlisted();
       final (oldCiphertext, oldKey) = (w.server.items[_b]!.ciphertext!, w.server.items[_b]!.itemKey!);
       await w.phone.run();
-      w.phone.lists = Lists(accounts: [acct(_a), acct(_b, label: 'edited', updatedAt: w.clock.ms + 1)]);
+      w.phone.lists = Lists(
+        accounts: [
+          acct(_a),
+          acct(_b, label: 'edited', updatedAt: w.clock.ms + 1),
+        ],
+      );
       await w.phone.run();
       expect(w.server.items[_b]!.revision, 2);
 

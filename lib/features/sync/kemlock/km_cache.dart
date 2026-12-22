@@ -301,7 +301,10 @@ class KmCache {
         for (final run in lost) [run.at, run.count],
       ],
     'knew': ?knew,
-    if (sent.isNotEmpty) 'sent': {for (final MapEntry(:key, :value) in sent.entries) key: [value.revision, value.hash]},
+    if (sent.isNotEmpty)
+      'sent': {
+        for (final MapEntry(:key, :value) in sent.entries) key: [value.revision, value.hash],
+      },
     ...extra,
   };
 }

@@ -641,12 +641,7 @@ class KmScopeSync {
   /// entry, or a version that doesn't open is left alone altogether.
   ///
   /// Returns the items to write whatever the merge changed, and those of them whose sets to resolve.
-  Future<({Set<String> write, Set<String> resolve})> _mergeSiblings(
-    KmCache work,
-    KmCache stored,
-    List<KmSiblingSet> sets,
-    int now,
-  ) async {
+  Future<({Set<String> write, Set<String> resolve})> _mergeSiblings(KmCache work, KmCache stored, List<KmSiblingSet> sets, int now) async {
     final write = <String>{};
     final resolve = <String>{};
     for (final set in sets) {

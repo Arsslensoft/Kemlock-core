@@ -710,7 +710,11 @@ void main() {
     final itemId = kmItemId(entryId, rig.owner);
     final corruptItem = kmItemId(corruptId, rig.owner);
     final good = await rig.sealLogin(_login(entryId, name: 'Later', password: 'pw'), revision: 1);
-    final corrupt = await rig.sealLogin(_login(corruptId, name: 'Corrupt', password: 'x'), revision: 1, key: everyoneKeyV2);
+    final corrupt = await rig.sealLogin(
+      _login(corruptId, name: 'Corrupt', password: 'x'),
+      revision: 1,
+      key: everyoneKeyV2,
+    );
     rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: good);
     rig.server.putSealed(id: corruptItem, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: corrupt);
     rig.server.setManifest(alice, 1, [
