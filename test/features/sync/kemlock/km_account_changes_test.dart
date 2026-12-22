@@ -301,7 +301,7 @@ void main() {
     const KmHeldSecretKey().wipeKeys();
   });
 
-  test('which bodies carry a login state', () {
+  test('which bodies carry a login state or fresh proof', () {
     expect(kmCarriesLoginState({'loginState': 'LS', 'finalization': 'x'}), isTrue);
     expect(
       kmCarriesLoginState({
@@ -311,7 +311,24 @@ void main() {
       }),
       isTrue,
     );
-    expect(kmCarriesLoginState({'proof': '123456'}), isFalse);
+    expect(
+      kmCarriesLoginState({
+        'proof': {
+          'webauthn': {'id': 'cred-1'},
+        },
+      }),
+      isTrue,
+    );
+    expect(
+      kmCarriesLoginState({
+        'proof': {'code': '123456'},
+      }),
+      isTrue,
+    );
+    expect(kmCarriesLoginState({'proof': '123456'}), isTrue);
+    expect(kmCarriesLoginState({'proof': '   '}), isFalse);
+    expect(kmCarriesLoginState({'proof': <String, Object?>{}}), isFalse);
+    expect(kmCarriesLoginState({'name': 'Me'}), isFalse);
     expect(kmCarriesLoginState(null), isFalse);
   });
 
