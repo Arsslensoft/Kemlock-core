@@ -211,6 +211,7 @@ Future<SpaceManifestCheck> checkSpaceManifest({
         _checkEntryRights(
           state: state,
           signer: fetched.signer,
+          candidate: candidate!,
           finding: finding,
           item: answerById[uuidText(finding.itemId)],
           record: record,
@@ -225,6 +226,7 @@ Future<SpaceManifestCheck> checkSpaceManifest({
 ItemFinding _checkEntryRights({
   required SpaceState state,
   required String signer,
+  required Manifest candidate,
   required ItemFinding finding,
   required ServerItemState? item,
   required ManifestRecord? record,
@@ -237,6 +239,15 @@ ItemFinding _checkEntryRights({
   final id = uuidText(finding.itemId);
   if (_matchesPrevious(item, id: id, record: record, accepted: accepted)) {
     return finding;
+  }
+  final listed = candidate.entryFor(item.itemId);
+  final signedByCandidate =
+      listed != null &&
+      listed.revision == item.revision &&
+      listed.deleted == item.deleted &&
+      constantTimeEquals(listed.ciphertextHash, item.ciphertextHash);
+  if (!signedByCandidate) {
+    return ItemFinding(finding.itemId, ItemVerdict.unlisted, revision: finding.revision, manifestRevision: finding.manifestRevision);
   }
   final collections = itemCollections[id];
   if (collections == null || collections.isEmpty || !collections.every((c) => mayEditCollection(state, signer, c))) {
