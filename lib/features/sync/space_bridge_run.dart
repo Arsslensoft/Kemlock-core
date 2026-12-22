@@ -58,7 +58,8 @@ typedef BridgedRun = ({
 });
 
 /// Syncs the moved space [scope] once, through the server space [server] runs and its file [target]. See the top of the file.
-/// Throws the failure of the server space when both sides fail.
+/// Throws the failure of the server space when both sides fail. [allowMissingFile] is [syncScope]'s, for the file step of this
+/// run: a file that is gone, or put back without its count, is then started again from what this phone and the space hold.
 Future<BridgedRun> runBridged({
   required WebDav webDav,
   required SyncTarget target,
@@ -68,6 +69,7 @@ Future<BridgedRun> runBridged({
   required int now,
   required BridgeServerRun server,
   bool writeFile = true,
+  bool allowMissingFile = false,
   AttachmentSync? files,
   void Function(DavAccount dav, List<NoteAttachment> files)? fetchFiles,
 }) async {
@@ -83,6 +85,7 @@ Future<BridgedRun> runBridged({
           // them and their upload would silently stop. `AttachmentSync.forScope` waits for the hosts to move their stores
           files: files,
           fetchFiles: fetchFiles,
+          allowMissingFile: allowMissingFile,
         )
       : readWebDavOnce(webDav, target, lists, kept, now);
 

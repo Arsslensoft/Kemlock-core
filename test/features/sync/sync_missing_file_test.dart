@@ -5,6 +5,7 @@ library;
 // devices deleted, whose tombstones were in it. The sync stops with `missing` (not `older`, which is a file that is there and behind)
 // unless the caller asked the person first.
 import 'package:kemlock_core/crypto/bytes.dart';
+import 'package:kemlock_core/features/sync/space_bridge_run.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
 import 'package:kemlock_core/features/sync/sync_crypto.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
@@ -59,6 +60,30 @@ void main() {
     );
 
     expect(again.doc.accounts.single.id, 'a');
+    expect(server.files.containsKey(_path), isTrue);
+  });
+
+  test('a moved space whose file vanished starts it again only when the caller asked', () async {
+    Future<BridgedRun> run(ScopeState state, {bool allowMissingFile = false}) => runBridged(
+      webDav: webDav,
+      target: target,
+      scope: 'space',
+      local: Lists(accounts: [_acct('a')]),
+      state: state,
+      now: 1000,
+      server: (lists, kept) async => (doc: listsAsDoc(lists), known: const <String>[], state: kept.extra, skipped: 0),
+      allowMissingFile: allowMissingFile,
+    );
+    final first = await run(const ScopeState(known: []));
+    final kept = ScopeState(known: first.known, extra: first.state);
+    server.files.remove(_path);
+
+    final stopped = await run(kept);
+    expect(stopped.failure, isA<SyncFileError>().having((e) => e.problem, 'problem', SyncFileProblem.missing));
+    expect(server.files.containsKey(_path), isFalse);
+
+    final again = await run(kept, allowMissingFile: true);
+    expect(again.failure, isNull);
     expect(server.files.containsKey(_path), isTrue);
   });
 
