@@ -462,14 +462,21 @@ class KmFiles {
     var hash = file.sha256;
     if (hash == null) {
       // An older attachment: the hash is of the plain bytes, and a file that doesn't open with its key isn't worth sending
+      Uint8List? key;
+      Uint8List? plain;
       try {
-        hash = sha256Hex(await kma1Decrypt(bytes, unb64(file.key)));
+        key = unb64(file.key);
+        plain = await kma1Decrypt(bytes, key);
+        hash = sha256Hex(plain);
       } on AttachmentDamagedError {
         refused.add(file.id);
         return null;
       } on FormatException {
         refused.add(file.id);
         return null;
+      } finally {
+        key?.fillRange(0, key.length, 0);
+        plain?.fillRange(0, plain.length, 0);
       }
     }
     final fileId = await _send(itemId, bytes);
