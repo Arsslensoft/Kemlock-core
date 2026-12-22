@@ -20,6 +20,7 @@ import '../../models/json.dart';
 import '../../vault/vault_export.dart' show formatAppName;
 import '../../vault/vault_store.dart' show DeriveKey, deriveVaultKey, scryptN, scryptP, scryptR;
 import '../accounts/service_names.dart' show jsTrim;
+import 'sync.dart' show kemlockScope, kemlockSpacesScope, personalScope, vaultwardenScope;
 import 'sync_merge.dart';
 
 /// [length] random bytes. The default is [randomBytes]; tests pass a fixed
@@ -303,14 +304,17 @@ Future<String> sealInvite(SpaceInvite invite, String code, {DeriveKey derive = d
 bool isInvite(String text) => jsTrim(text).startsWith(_invitePrefix);
 
 /// Whether [id] can be a shared space's id: letters, digits, `-` and `_`, 64
-/// at most, and neither of the names the vault's own entries sync under
-/// (`personalScope` and `vaultwardenScope`).
+/// at most, and none of the names the vault's own entries and server spaces
+/// sync under ([personalScope], [vaultwardenScope], [kemlockScope], and
+/// [kemlockSpacesScope]).
 ///
 /// What each scope last saw is kept by scope id, the vault's own and the
-/// spaces' in one map. A space called `personal` would read the vault's own
-/// list as its own, write every id in it into the space's file as deleted,
-/// and make the vault forget what it had synced.
-bool isSpaceId(String id) => _spaceId.hasMatch(id) && id != 'personal' && id != 'vaultwarden';
+/// spaces' in one map. A space called `personal` (or `kemlock`, or
+/// `kemlock-spaces`) would collide with the vault's own scope state, write
+/// every id in it into the space's file as deleted, and make the vault
+/// forget what it had synced.
+bool isSpaceId(String id) =>
+    _spaceId.hasMatch(id) && id != personalScope && id != vaultwardenScope && id != kemlockScope && id != kemlockSpacesScope;
 
 final _spaceId = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 final _spaceFileName = RegExp(r'^backmycodes-space-[a-z0-9-]+\.json$');

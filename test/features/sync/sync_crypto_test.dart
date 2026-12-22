@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:kemlock_core/crypto/bytes.dart';
+import 'package:kemlock_core/features/sync/sync.dart' show kemlockScope, kemlockSpacesScope, personalScope, vaultwardenScope;
 import 'package:kemlock_core/features/sync/sync_crypto.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/otp_account.dart';
@@ -130,7 +131,7 @@ void main() {
 
     test('refuses an invite whose space takes one of the vault’s own scope names, or no id a space has', () async {
       final code = newInviteCode();
-      for (final id in ['personal', 'vaultwarden', '', 'a b', '../x', 'é', 'a' * 65]) {
+      for (final id in [personalScope, vaultwardenScope, kemlockScope, kemlockSpacesScope, '', 'a b', '../x', 'é', 'a' * 65]) {
         final text = await sealInvite(
           SpaceInvite(id: id, name: 'X', file: _spaceFile(id), key: randomBytes(32)),
           code,
@@ -140,7 +141,7 @@ void main() {
         expect(isSpaceId(id), isFalse, reason: '"$id"');
       }
       // The ids both apps make and the tests use
-      for (final id in ['fam', 'x', '3f2c9a71e4b0d856', 'a1b2c3d4e5f6', 'A_b-9', 'a' * 64, 'personal2']) {
+      for (final id in ['fam', 'x', '3f2c9a71e4b0d856', 'a1b2c3d4e5f6', 'A_b-9', 'a' * 64, 'personal2', 'kemlock2']) {
         expect(isSpaceId(id), isTrue, reason: id);
       }
       // A key that is not an AES-256 key
