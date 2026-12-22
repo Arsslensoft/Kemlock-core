@@ -295,6 +295,12 @@ class KmPasskeyOptions {
     if (sealed is! String || sealed.isEmpty || wrapped is! Map<String, Object?>) {
       throw const FormatException('passkey options');
     }
+    return KmPasskeyOptions.fromRequestOptions(wrapped, sealedChallenge: sealed);
+  }
+
+  /// Reads WebAuthn request options (`options` as returned by the server, with or without a `publicKey` wrapper), with an
+  /// optional [sealedChallenge] (empty for account-side proof options, whose challenge is kept on the server).
+  factory KmPasskeyOptions.fromRequestOptions(Map<String, Object?> wrapped, {String sealedChallenge = ''}) {
     // The options of a browser are `publicKey`'s members, or those inside `publicKey`
     final inner = wrapped['publicKey'];
     final options = inner is Map<String, Object?> ? inner : wrapped;
@@ -307,7 +313,7 @@ class KmPasskeyOptions {
     final verification = options['userVerification'];
     try {
       return KmPasskeyOptions(
-        sealedChallenge: sealed,
+        sealedChallenge: sealedChallenge,
         challenge: b64urlDecode(challenge),
         rpId: rpId,
         credentialIds: [

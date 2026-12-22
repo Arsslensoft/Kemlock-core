@@ -15,6 +15,7 @@ library;
 import '../../../models/json.dart';
 import 'km_account_changes.dart' show KmAccountError, KmAccountIssue;
 import 'km_api.dart';
+import 'km_auth_api.dart' show KmPasskeyOptions;
 import 'km_fresh_proof.dart';
 
 const _factor = '/account/two-factor';
@@ -132,6 +133,21 @@ class KmTwoStepApi {
   /// Mails the one-time code that proves the owner, which every turning off takes as its proof.
   Future<void> mailProof() async {
     await _call('POST', '$_factor/proof');
+  }
+
+  /// The WebAuthn request options for answering a fresh proof with a security key or passkey of the account
+  /// (`POST /account/two-factor/proof/webauthn/options`). Null when the account has no security key or passkey (404).
+  /// The server keeps the challenge for two minutes, good once; asking again replaces it.
+  Future<KmPasskeyOptions?> proofWebauthnOptions() async {
+    final json = await _call('POST', '$_factor/proof/webauthn/options', absentIsNull: true);
+    if (json == null) return null;
+    final options = json['options'];
+    if (options is! Map<String, Object?>) throw const KmError(KmProblem.server, message: 'an answer with no options');
+    try {
+      return KmPasskeyOptions.fromRequestOptions(options);
+    } on FormatException catch (e) {
+      throw KmError(KmProblem.server, message: e.message);
+    }
   }
 
   // ─── The authenticator app ─────────────────────────────────────────────

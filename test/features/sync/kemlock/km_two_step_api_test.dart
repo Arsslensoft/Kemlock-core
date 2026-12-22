@@ -32,6 +32,19 @@ void main() {
             });
           case '/account/two-step/setup':
             return jsonResponse({'email': 'me@example.com', 'emailOffered': true});
+          case '/account/two-factor/proof/webauthn/options':
+            return jsonResponse({
+              'options': {
+                'publicKey': {
+                  'challenge': 'AQID',
+                  'rpId': 'km.example',
+                  'userVerification': 'preferred',
+                  'allowCredentials': [
+                    {'type': 'public-key', 'id': 'BAUG'},
+                  ],
+                },
+              },
+            });
           case '/account/two-factor/totp':
             return jsonResponse({'secret': 'KQ7M4XZP', 'uri': 'otpauth://totp/Kemlock:me?secret=KQ7M4XZP'});
           case '/account/two-factor/recovery-code':
@@ -217,5 +230,29 @@ void main() {
       throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.proofNeeded)),
     );
     expect(seen, hasLength(before));
+  });
+
+  test('proofWebauthnOptions reads the WebAuthn request options for a fresh proof, and returns null on 404', () async {
+    final options = await api.proofWebauthnOptions();
+    expect(seen.last.method, 'POST');
+    expect(seen.last.path, '/account/two-factor/proof/webauthn/options');
+    expect(seen.last.body, isNull);
+    expect(options, isNotNull);
+    expect(options!.sealedChallenge, isEmpty);
+    expect(options.challenge, [1, 2, 3]);
+    expect(options.rpId, 'km.example');
+    expect(options.userVerification, 'preferred');
+    expect(options.credentialIds, [
+      [4, 5, 6],
+    ]);
+
+    final none = KmTwoStepApi(testConnection((request, body) async => http.Response('', 404), seen));
+    expect(await none.proofWebauthnOptions(), isNull);
+
+    final bad = KmTwoStepApi(testConnection((request, body) async => jsonResponse({'options': 'not-an-object'}), seen));
+    await expectLater(bad.proofWebauthnOptions(), throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.server)));
+
+    final incomplete = KmTwoStepApi(testConnection((request, body) async => jsonResponse({'options': {'rpId': 'km.example'}}), seen));
+    await expectLater(incomplete.proofWebauthnOptions(), throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.server)));
   });
 }
