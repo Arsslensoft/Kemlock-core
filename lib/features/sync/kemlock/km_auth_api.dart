@@ -775,9 +775,11 @@ class KmAuthApi {
     }
   }
 
-  /// Stores the PRF copy of the root key of a passkey: [wrapped] is 92 bytes and [keyVersion] must be the account's current one (a 400
-  /// otherwise). A passkey with no copy yet (made without PRF, or after a key rotation, which drops the copies) needs no [proof]; one
-  /// that already has a copy needs a fresh one (replacing it could lock the owner out of that passkey), else the server answers 400.
+  /// Stores the PRF copy of the root key of a passkey: [wrapped] is 92 bytes (400 otherwise) and [keyVersion] must be the account's
+  /// current one (409 `key-version-stale` otherwise). A fresh [proof] is required whenever the passkey already has a PRF copy (replacing
+  /// it could lock the owner out of unlocking with it) or the account has a master password or a second step on (the master password
+  /// while no second step is on, else that step or a mailed code), else the server answers 400. Only an account with neither a master
+  /// password nor a second step on may store a first copy without a [proof].
   Future<void> setPasskeyPrf(Uri server, String token, String passkeyId, Uint8List wrapped, int keyVersion, {KmFreshProof? proof}) async {
     final safePasskeyId = kmPathSegment(passkeyId, label: 'passkeyId');
     await api.call(
