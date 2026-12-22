@@ -35,10 +35,15 @@ void main() {
     expect(uri(WebsiteMatch.exact, 'https://user:pw@bücher.example:8080/x'), 'https://xn--bcher-kva.example:8080/x');
   });
 
+  test('localhost is an address, of what a person runs on this device', () {
+    expect(uri(null, 'http://localhost:3000/login'), 'localhost');
+    expect(uri(WebsiteMatch.host, 'http://localhost:3000/login'), 'localhost:3000');
+  });
+
   test('an address that holds no host, or holds a space, has no address', () {
     for (final match in [null, WebsiteMatch.host, WebsiteMatch.startsWith, WebsiteMatch.exact]) {
       expect(uri(match, 'my bank'), isNull, reason: '$match');
-      expect(uri(match, 'localhost'), isNull, reason: '$match');
+      expect(uri(match, 'intranet'), isNull, reason: '$match');
       expect(websiteInput(match, 'my bank').refusal, isNull, reason: '$match');
     }
     expect(uri(WebsiteMatch.exact, 'https:///path'), isNull);

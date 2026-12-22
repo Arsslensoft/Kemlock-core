@@ -73,6 +73,13 @@ void main() {
       expect(normaliseWebsite('http://192.168.1.1/admin'), '192.168.1.1');
     });
 
+    test('keeps localhost, the one name of a single word that is a site', () {
+      expect(normaliseWebsite('http://localhost:3000/login'), 'localhost');
+      expect(normaliseWebsite('LOCALHOST'), 'localhost');
+      expect(normaliseWebsite('localhosts'), isNull);
+      expect(normaliseWebsite('com'), isNull);
+    });
+
     test('refuses what is not a website', () {
       for (final input in [
         '',
