@@ -403,165 +403,7 @@ void main() {
     return rig;
   }
 
-  group('mayEditCollection and checkSpaceManifest', () {
-    test('mayEditCollection checks confirmed status and grant edit right on that collection', () {
-      final dave = Person(4);
-      final chain = ChainBuilder(space)
-        ..create(alice, collection: colA)
-        ..invite(alice, bob, grants: {colA: CollectionPermission.edit})
-        ..confirm(alice, bob)
-        ..seal(alice, [const KeyRef.space(), KeyRef.collection(colA)])
-        ..collection(alice, colB, grants: {'user:${bob.id}': CollectionPermission.view})
-        ..invite(alice, dave, grants: {colA: CollectionPermission.edit});
-      final state = chain.state;
-
-      expect(mayEditCollection(state, alice.id, colA), isTrue);
-      expect(mayEditCollection(state, alice.id, colB), isTrue);
-      expect(mayEditCollection(state, bob.id, colA), isTrue);
-      expect(mayEditCollection(state, bob.id, colB), isFalse);
-      // Invited but not confirmed
-      expect(mayEditCollection(state, dave.id, colA), isFalse);
-      // Unknown collection
-      expect(mayEditCollection(state, alice.id, uuid(0xff)), isFalse);
-    });
-
-    test('checkSpaceManifest downgrades changed entries the signer may not edit while keeping unchanged entries', () async {
-      final chain = ChainBuilder(space)
-        ..create(alice, collection: colA)
-        ..invite(alice, bob, grants: {colA: CollectionPermission.edit})
-        ..confirm(alice, bob)
-        ..seal(alice, [const KeyRef.space(), KeyRef.collection(colA)])
-        ..collection(alice, colB, grants: {'user:${bob.id}': CollectionPermission.view});
-      final state = chain.state;
-      final owner = Owner.space(space);
-      final crypto = _FakeSpaceManifestCrypto(const {});
-      final idA = uuid(0x201);
-      final idB = uuid(0x202);
-      final itemA1 = ServerItemState.live(itemId: uuidBytes(idA), revision: 1, ciphertext: _seq(40, 1));
-      final itemB1 = ServerItemState.live(itemId: uuidBytes(idB), revision: 1, ciphertext: _seq(40, 2));
-      final itemA2 = ServerItemState.live(itemId: uuidBytes(idA), revision: 2, ciphertext: _seq(40, 3));
-      final itemB2 = ServerItemState.live(itemId: uuidBytes(idB), revision: 2, ciphertext: _seq(40, 4));
-
-      final initialManifest = buildSpaceManifest(owner: owner, counter: 1, items: [itemA1, itemB1]);
-      final record = ManifestRecord(initialManifest);
-      final accepted = {idA: itemA1, idB: itemB1};
-
-      // Bob modifies A and leaves B unchanged -> both expected
-      final okManifest = buildSpaceManifest(owner: owner, counter: 2, items: [itemA2, itemB1]);
-      final okCheck = await checkSpaceManifest(
-        state: state,
-        owner: owner,
-        fetched: FetchedSpaceManifest(
-          manifest: okManifest.bytes,
-          signature: fakeSignature(bob.bundle.sig1PublicKey, 'manifest', okManifest.bytes),
-          signer: bob.id,
-        ),
-        record: record,
-        deleted: DeletedItems(),
-        answer: [itemA2, itemB1],
-        crypto: crypto,
-        itemCollections: {
-          idA: {colA},
-          idB: {colB},
-        },
-        accepted: accepted,
-      );
-      expect(okCheck.problem, isNull);
-      expect({for (final f in okCheck.findings) uuidText(f.itemId): f.verdict}, {idA: ItemVerdict.expected, idB: ItemVerdict.expected});
-
-      // Bob modifies both A and B -> A expected, B downgraded to unlisted
-      final badManifest = buildSpaceManifest(owner: owner, counter: 2, items: [itemA2, itemB2]);
-      final badCheck = await checkSpaceManifest(
-        state: state,
-        owner: owner,
-        fetched: FetchedSpaceManifest(
-          manifest: badManifest.bytes,
-          signature: fakeSignature(bob.bundle.sig1PublicKey, 'manifest', badManifest.bytes),
-          signer: bob.id,
-        ),
-        record: record,
-        deleted: DeletedItems(),
-        answer: [itemA2, itemB2],
-        crypto: crypto,
-        itemCollections: {
-          idA: {colA},
-          idB: {colB},
-        },
-        accepted: accepted,
-      );
-      expect(badCheck.problem, isNull);
-      expect({for (final f in badCheck.findings) uuidText(f.itemId): f.verdict}, {idA: ItemVerdict.expected, idB: ItemVerdict.unlisted});
-    });
-
-    test('fork does not credit fetched.signer for unauthorized higher-revision or same-revision entries only in record', () async {
-      final chain = ChainBuilder(space)
-        ..create(alice, collection: colA)
-        ..invite(alice, bob, grants: {colA: CollectionPermission.edit})
-        ..confirm(alice, bob)
-        ..seal(alice, [const KeyRef.space(), KeyRef.collection(colA)])
-        ..collection(alice, colB, grants: {'user:${bob.id}': CollectionPermission.view});
-      final state = chain.state;
-      final owner = Owner.space(space);
-      final crypto = _FakeSpaceManifestCrypto(const {});
-      final idA = uuid(0x203);
-      final idB = uuid(0x204);
-      final itemA1 = ServerItemState.live(itemId: uuidBytes(idA), revision: 1, ciphertext: _seq(40, 10));
-      final itemA2 = ServerItemState.live(itemId: uuidBytes(idA), revision: 2, ciphertext: _seq(40, 11));
-      final itemB1Good = ServerItemState.live(itemId: uuidBytes(idB), revision: 1, ciphertext: _seq(40, 12));
-      final itemB1Evil = ServerItemState.live(itemId: uuidBytes(idB), revision: 1, ciphertext: _seq(40, 13));
-      final itemB2Evil = ServerItemState.live(itemId: uuidBytes(idB), revision: 2, ciphertext: _seq(40, 14));
-
-      // Higher-revision fork: record is Bob's counter 2 listing unauthorized B@2; Alice forks counter 2 with A@2, B@1
-      final bobHigher = buildSpaceManifest(owner: owner, counter: 2, items: [itemA2, itemB2Evil]);
-      final aliceForkHigher = buildSpaceManifest(owner: owner, counter: 2, items: [itemA2, itemB1Good]);
-      final higherCheck = await checkSpaceManifest(
-        state: state,
-        owner: owner,
-        fetched: FetchedSpaceManifest(
-          manifest: aliceForkHigher.bytes,
-          signature: fakeSignature(alice.bundle.sig1PublicKey, 'manifest', aliceForkHigher.bytes),
-          signer: alice.id,
-        ),
-        record: ManifestRecord(bobHigher),
-        deleted: DeletedItems(),
-        answer: [itemA2, itemB2Evil],
-        crypto: crypto,
-        itemCollections: {
-          idA: {colA},
-          idB: {colB},
-        },
-        accepted: {idA: itemA2, idB: itemB1Good},
-      );
-      expect(higherCheck.problem, isNull);
-      expect({for (final f in higherCheck.findings) uuidText(f.itemId): f.verdict}, {idA: ItemVerdict.expected, idB: ItemVerdict.unlisted});
-
-      // Same-revision fork: record is Bob's counter 2 listing swapped B@1(evil); Alice forks counter 2 with A@2, B@1(good)
-      final bobSwap = buildSpaceManifest(owner: owner, counter: 2, items: [itemA1, itemB1Evil]);
-      final aliceForkSwap = buildSpaceManifest(owner: owner, counter: 2, items: [itemA2, itemB1Good]);
-      final swapCheck = await checkSpaceManifest(
-        state: state,
-        owner: owner,
-        fetched: FetchedSpaceManifest(
-          manifest: aliceForkSwap.bytes,
-          signature: fakeSignature(alice.bundle.sig1PublicKey, 'manifest', aliceForkSwap.bytes),
-          signer: alice.id,
-        ),
-        record: ManifestRecord(bobSwap),
-        deleted: DeletedItems(),
-        answer: [itemA2, itemB1Evil],
-        crypto: crypto,
-        itemCollections: {
-          idA: {colA},
-          idB: {colB},
-        },
-        accepted: {idA: itemA1, idB: itemB1Good},
-      );
-      expect(swapCheck.problem, isNull);
-      expect({for (final f in swapCheck.findings) uuidText(f.itemId): f.verdict}, {idA: ItemVerdict.expected, idB: ItemVerdict.unlisted});
-    });
-  });
-
-  group('KmSpaceSync per-collection manifest rights', () {
+  group('a manifest whose last signer has edit on one collection', () {
     test('Bob edits collection A and re-lists unchanged collection B item: both accepted without false positive', () async {
       final rig = await newRig();
       final entryA = uuid(0x301);
@@ -606,7 +448,9 @@ void main() {
       expect(rig.cache.items[itemB]!.heldSince, isNull);
     });
 
-    test('Bob modifies an item in view-only collection B and signs a manifest: B is held and cache keeps prior copy', () async {
+    // Alice edits B and signs; Bob, who only views B, edits A and signs above her, listing her B change. This device
+    // never read Alice's manifest, so B changed since its last sync under a signer who may not edit it
+    test('a device that skipped a manifest accepts another member\'s change the last signer only re-lists', () async {
       final rig = await newRig();
       final entryA = uuid(0x303);
       final entryB = uuid(0x304);
@@ -614,207 +458,82 @@ void main() {
       final itemB = kmItemId(entryB, rig.owner);
 
       final a1Login = _login(entryA, name: 'A', password: 'a-v1');
+      final b1Login = _login(entryB, name: 'B', password: 'b-v1');
       final a1 = await rig.sealLogin(a1Login, collection: colA, revision: 1);
-      final b1 = await rig.sealLogin(
-        _login(entryB, name: 'Finance', password: 'good-secret'),
-        collection: colB,
-        revision: 1,
-      );
+      final b1 = await rig.sealLogin(b1Login, collection: colB, revision: 1);
       rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 1, sealed: a1);
-      final storedB1 = rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
+      rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.setManifest(alice, 1, [
         ServerItemState.live(itemId: uuidBytes(itemA), revision: 1, ciphertext: a1.ciphertext),
         ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext),
       ]);
-
       await rig.runSync();
 
-      // Bob modifies both A (allowed) and B (unauthorized) and signs manifest counter 2
       final a2 = await rig.sealLogin(
         keepingChange(a1Login.withPassword('a-v2', 2000).stamped(2000), a1Login, at: 2000),
         collection: colA,
         revision: 2,
       );
       final b2 = await rig.sealLogin(
-        _login(entryB, name: 'Finance', password: 'bob-tampered', updatedAt: 2000),
+        keepingChange(b1Login.withPassword('b-v2', 2000).stamped(2000), b1Login, at: 2000),
         collection: colB,
         revision: 2,
       );
-      rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 2, sealed: a2);
       rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 2, sealed: b2);
-      rig.server.setManifest(bob, 2, [
+      rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 2, sealed: a2);
+      rig.server.setManifest(bob, 3, [
         ServerItemState.live(itemId: uuidBytes(itemA), revision: 2, ciphertext: a2.ciphertext),
         ServerItemState.live(itemId: uuidBytes(itemB), revision: 2, ciphertext: b2.ciphertext),
       ]);
 
       final second = await rig.runSync();
-      // A is accepted; B stays at its previous accepted copy and is held
-      expect(rig.cache.items[itemA]!.revision, 2);
-      expect(rig.cache.items[itemA]!.entry?['password'], 'a-v2');
-      expect(rig.cache.items[itemA]!.heldSince, isNull);
-
-      final cachedB = rig.cache.items[itemB]!;
-      expect(cachedB.revision, 1);
-      expect(cachedB.hash, storedB1.ciphertextHashB64);
-      expect(cachedB.entry?['password'], 'good-secret');
-      expect(cachedB.heldSince, isNotNull);
-      expect(second.doc.logins.singleWhere((l) => l.id == entryB).password, 'good-secret');
-
-      // A subsequent sync with the same unauthorized manifest still does not accept Bob's write to B
-      final third = await rig.runSync();
-      expect(rig.cache.items[itemB]!.revision, 1);
-      expect(rig.cache.items[itemB]!.entry?['password'], 'good-secret');
-      expect(third.doc.logins.singleWhere((l) => l.id == entryB).password, 'good-secret');
-
-      // Past 24 hours held, sync fails as older data
-      final pastLimit = rig.nowMs + const Duration(hours: 25).inMilliseconds;
-      await expectLater(rig.runSync(at: pastLimit), throwsA(isA<SpaceSyncError>().having((e) => e.issue, 'issue', SpaceSyncIssue.older)));
+      expect(second.doc.logins.map((l) => (l.id, l.password)).toSet(), {(entryA, 'a-v2'), (entryB, 'b-v2')});
+      expect(rig.cache.items[itemB]!.revision, 2);
+      expect(rig.cache.items[itemB]!.heldSince, isNull);
+      await rig.runSync(at: rig.nowMs + const Duration(hours: 25).inMilliseconds);
     });
 
-    test('Bob tombstones an item in view-only collection B (honest or spoofed collectionId): B stays live and held', () async {
+    test('a new device accepts every item when the last signer has edit on one collection', () async {
       final rig = await newRig();
-      final entryB = uuid(0x305);
+      final entryA = uuid(0x305);
+      final entryB = uuid(0x306);
+      final itemA = kmItemId(entryA, rig.owner);
       final itemB = kmItemId(entryB, rig.owner);
 
-      final b1 = await rig.sealLogin(
-        _login(entryB, name: 'Payroll', password: 'keep-me'),
-        collection: colB,
-        revision: 1,
-      );
-      final storedB1 = rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
+      final a1 = await rig.sealLogin(_login(entryA, name: 'A', password: 'a-v1'), collection: colA, revision: 1);
+      final b1 = await rig.sealLogin(_login(entryB, name: 'B', password: 'b-v1'), collection: colB, revision: 1);
+      rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 1, sealed: a1);
+      rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
+      rig.server.setManifest(bob, 4, [
+        ServerItemState.live(itemId: uuidBytes(itemA), revision: 1, ciphertext: a1.ciphertext),
+        ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext),
+      ]);
+
+      final result = await rig.runSync();
+      expect(result.doc.logins.map((l) => (l.id, l.password)).toSet(), {(entryA, 'a-v1'), (entryB, 'b-v1')});
+      expect(rig.cache.items[itemA]!.heldSince, isNull);
+      expect(rig.cache.items[itemB]!.heldSince, isNull);
+    });
+
+    test('a device back from offline accepts the tombstones of a collection deleted meanwhile', () async {
+      final rig = await newRig();
+      final entryB = uuid(0x307);
+      final itemB = kmItemId(entryB, rig.owner);
+
+      final b1 = await rig.sealLogin(_login(entryB, name: 'B', password: 'b-v1'), collection: colB, revision: 1);
+      rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
+      final first = await rig.runSync();
+      expect(first.doc.logins.single.password, 'b-v1');
 
-      await rig.runSync();
-
-      // Bob tombstones B item with honest collectionId B
+      rig.chain.collectionDelete(alice, colB);
       rig.server.putTombstone(id: itemB, kind: KmKind.login, collectionId: colB, revision: 2);
       rig.server.setManifest(bob, 2, [ServerItemState.tombstone(itemId: uuidBytes(itemB), revision: 2)]);
 
       final second = await rig.runSync();
-      final cachedAfterHonest = rig.cache.items[itemB]!;
-      expect(cachedAfterHonest.deleted, isFalse);
-      expect(cachedAfterHonest.revision, 1);
-      expect(cachedAfterHonest.hash, storedB1.ciphertextHashB64);
-      expect(cachedAfterHonest.entry?['password'], 'keep-me');
-      expect(cachedAfterHonest.heldSince, isNotNull);
-      expect(rig.cache.deleted.revisionOf(uuidBytes(itemB)), isNull);
-      expect(second.doc.logins.single.password, 'keep-me');
-
-      // Malicious server now spoofs collectionId: colA on Bob's tombstone for B
-      rig.server.putTombstone(id: itemB, kind: KmKind.login, collectionId: colA, revision: 2);
-      final third = await rig.runSync();
-      final cachedAfterSpoof = rig.cache.items[itemB]!;
-      expect(cachedAfterSpoof.deleted, isFalse);
-      expect(cachedAfterSpoof.revision, 1);
-      expect(cachedAfterSpoof.entry?['password'], 'keep-me');
-      expect(rig.cache.deleted.revisionOf(uuidBytes(itemB)), isNull);
-      expect(third.doc.logins.single.password, 'keep-me');
-    });
-
-    test('Bob claims a B-key-encrypted item has server collectionId A: checked against actual opened collection B and held', () async {
-      final rig = await newRig();
-      final entryB = uuid(0x306);
-      final newEntryB = uuid(0x307);
-      final itemB = kmItemId(entryB, rig.owner);
-      final newItemB = kmItemId(newEntryB, rig.owner);
-
-      final b1 = await rig.sealLogin(
-        _login(entryB, name: 'Treasury', password: 'v1-secret'),
-        collection: colB,
-        revision: 1,
-      );
-      final storedB1 = rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
-      rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
-
-      await rig.runSync();
-
-      // Bob encrypts rev 2 of itemB AND a brand-new item with B's key, while the server claims collectionId: A
-      final b2 = await rig.sealLogin(
-        _login(entryB, name: 'Treasury', password: 'spoofed-v2', updatedAt: 2000),
-        collection: colB,
-        revision: 2,
-      );
-      final bNew = await rig.sealLogin(
-        _login(newEntryB, name: 'Injected', password: 'injected-b'),
-        collection: colB,
-        revision: 1,
-      );
-      rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colA, revision: 2, sealed: b2);
-      rig.server.putSealed(id: newItemB, kind: KmKind.login, collectionId: colA, revision: 1, sealed: bNew);
-      rig.server.setManifest(bob, 2, [
-        ServerItemState.live(itemId: uuidBytes(itemB), revision: 2, ciphertext: b2.ciphertext),
-        ServerItemState.live(itemId: uuidBytes(newItemB), revision: 1, ciphertext: bNew.ciphertext),
-      ]);
-
-      final second = await rig.runSync();
-      // Existing B item keeps rev 1 and stays held
-      final cachedB = rig.cache.items[itemB]!;
-      expect(cachedB.revision, 1);
-      expect(cachedB.hash, storedB1.ciphertextHashB64);
-      expect(cachedB.entry?['password'], 'v1-secret');
-      expect(cachedB.heldSince, isNotNull);
-      // Brand-new B-key item is not accepted into doc or cache as a live entry
-      final cachedNew = rig.cache.items[newItemB]!;
-      expect(cachedNew.entry, isNull);
-      expect(cachedNew.heldSince, isNotNull);
-      expect(second.doc.logins.map((l) => l.id), [entryB]);
-      expect(second.doc.logins.single.password, 'v1-secret');
-    });
-
-    test('member holding only collection A rejects a B-key-encrypted item claiming server collectionId A', () async {
-      final rig = await newRig(caller: charlie);
-      final entryB = uuid(0x308);
-      final itemB = kmItemId(entryB, rig.owner);
-
-      // Bob seals an item with B's key, server claims collectionId A, Bob signs manifest
-      final b1 = await rig.sealLogin(
-        _login(entryB, name: 'SecretB', password: 'from-b'),
-        collection: colB,
-        revision: 1,
-      );
-      rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colA, revision: 1, sealed: b1);
-      rig.server.setManifest(bob, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
-
-      final result = await rig.runSync();
-      expect(result.doc.logins, isEmpty);
-      final cached = rig.cache.items[itemB]!;
-      expect(cached.entry, isNull);
-      expect(cached.heldSince, isNotNull);
-      expect(cached.extra['unaccepted'], isTrue);
-    });
-
-    test('Bob re-sealing an existing B item under A key with collectionId A is still refused', () async {
-      final rig = await newRig();
-      final entryB = uuid(0x309);
-      final itemB = kmItemId(entryB, rig.owner);
-
-      final b1 = await rig.sealLogin(
-        _login(entryB, name: 'Vault', password: 'real-b'),
-        collection: colB,
-        revision: 1,
-      );
-      final storedB1 = rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
-      rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
-
-      await rig.runSync();
-
-      // Bob tries to overwrite existing B item by re-sealing its id under A's key
-      final hijacked = await rig.sealLogin(
-        _login(entryB, name: 'Vault', password: 'hijacked-via-a', updatedAt: 2000),
-        collection: colA,
-        revision: 2,
-      );
-      rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colA, revision: 2, sealed: hijacked);
-      rig.server.setManifest(bob, 2, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 2, ciphertext: hijacked.ciphertext)]);
-
-      final second = await rig.runSync();
-      final cachedB = rig.cache.items[itemB]!;
-      expect(cachedB.revision, 1);
-      expect(cachedB.hash, storedB1.ciphertextHashB64);
-      expect(cachedB.entry?['password'], 'real-b');
-      expect(cachedB.heldSince, isNotNull);
-      expect(cachedB.extra['collection'], colB);
-      expect(second.doc.logins.single.password, 'real-b');
+      expect(second.doc.logins, isEmpty);
+      expect(rig.cache.items[itemB]!.deleted, isTrue);
+      expect(rig.cache.items[itemB]!.heldSince, isNull);
     });
 
     test('Alice (owner/editor of B) modifies and tombstones the B item and signs a manifest: accepted as before', () async {
@@ -852,63 +571,6 @@ void main() {
       expect(rig.cache.items[itemB]!.deleted, isTrue);
       expect(rig.cache.items[itemB]!.revision, 3);
       expect(rig.cache.items[itemB]!.heldSince, isNull);
-    });
-
-    test('manifest fork signed by Alice does not launder Bob\'s previously recorded unauthorized B write', () async {
-      final rig = await newRig();
-      final entryA = uuid(0x30b);
-      final entryB = uuid(0x30c);
-      final itemA = kmItemId(entryA, rig.owner);
-      final itemB = kmItemId(entryB, rig.owner);
-
-      final a1Login = _login(entryA, name: 'A', password: 'a-v1');
-      final a1 = await rig.sealLogin(a1Login, collection: colA, revision: 1);
-      final b1 = await rig.sealLogin(
-        _login(entryB, name: 'B', password: 'b-v1'),
-        collection: colB,
-        revision: 1,
-      );
-      final storedB1 = rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
-      rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 1, sealed: a1);
-      rig.server.setManifest(alice, 1, [
-        ServerItemState.live(itemId: uuidBytes(itemA), revision: 1, ciphertext: a1.ciphertext),
-        ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext),
-      ]);
-      await rig.runSync();
-
-      // Bob signs counter 2 with A@2 (allowed) and B@2 (unauthorized); counter 2 is recorded while B@2 is held
-      final a2 = await rig.sealLogin(
-        keepingChange(a1Login.withPassword('a-v2', 2000).stamped(2000), a1Login, at: 2000),
-        collection: colA,
-        revision: 2,
-      );
-      final b2 = await rig.sealLogin(
-        _login(entryB, name: 'B', password: 'bob-b2', updatedAt: 2000),
-        collection: colB,
-        revision: 2,
-      );
-      rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 2, sealed: a2);
-      rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 2, sealed: b2);
-      rig.server.setManifest(bob, 2, [
-        ServerItemState.live(itemId: uuidBytes(itemA), revision: 2, ciphertext: a2.ciphertext),
-        ServerItemState.live(itemId: uuidBytes(itemB), revision: 2, ciphertext: b2.ciphertext),
-      ]);
-      await rig.runSync();
-      expect(rig.cache.items[itemB]!.revision, 1);
-      expect(rig.cache.items[itemB]!.entry?['password'], 'b-v1');
-
-      // Alice later forks counter 2 listing A@2 and B@1 while server still serves Bob's B@2
-      rig.server.setManifest(alice, 2, [
-        ServerItemState.live(itemId: uuidBytes(itemA), revision: 2, ciphertext: a2.ciphertext),
-        ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext),
-      ]);
-      final afterFork = await rig.runSync();
-      final cachedB = rig.cache.items[itemB]!;
-      expect(cachedB.revision, 1);
-      expect(cachedB.hash, storedB1.ciphertextHashB64);
-      expect(cachedB.entry?['password'], 'b-v1');
-      expect(cachedB.heldSince, isNotNull);
-      expect(afterFork.doc.logins.singleWhere((l) => l.id == entryB).password, 'b-v1');
     });
   });
 }

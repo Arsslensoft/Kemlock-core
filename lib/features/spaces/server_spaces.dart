@@ -224,10 +224,6 @@ const _heldKey = 'serverHeld';
 /// so keep is never offered and a marked-key check sees no accepted revision.
 const _unacceptedKey = 'unaccepted';
 
-/// The key of a staged item whose server-claimed collection could not be verified because this phone holds that
-/// collection's key at the item's key version and opening failed under it (and under every other held key).
-const _unverifiedCollectionKey = 'unverifiedCollection';
-
 /// The key of a cached item's newest revision this phone refused (a removed member's write under a key they kept, or one
 /// made once the key was marked), beside its collection. The item's own revision stays the accepted one, so a key
 /// replacement can tell that the server holds a newer one, which it must name held and not write over.
@@ -1425,8 +1421,7 @@ class KmSpaceSync {
       }
       return;
     }
-    final opened = await _unwrap(crypto, wire, claimed);
-    final collection = opened.openedCollection ?? claimed;
+    final collection = claimed;
     final extra = {_collectionKey: ?collection};
     if (itemRefusal(
           chain: chain,
@@ -1466,63 +1461,13 @@ class KmSpaceSync {
       }
       return;
     }
-    work.staged[wire.id] = _decodeOpened(wire, sum, existing, collection, opened.plaintext, unverifiedCollection: opened.failedClaimed);
+    work.staged[wire.id] = await _open(crypto, wire, sum, existing, collection);
   }
 
-  /// Opens [wire] by trying [claimed]'s key first and then any other collection key this phone holds at
-  /// [wire.keyVersion], so a server-spoofed `collectionId` cannot disguise which collection's key actually opened
-  /// the item. Returns the collection that opened it (null when none did), the decrypted plaintext, and whether
-  /// [claimed] failed decryption even though this phone holds [claimed]'s key at [wire.keyVersion].
-  Future<({String? openedCollection, Uint8List? plaintext, bool failedClaimed})> _unwrap(
-    SpaceItemCrypto crypto,
-    KmWireItem wire,
-    String? claimed,
-  ) async {
-    if (!wire.isKem1) {
-      return (openedCollection: null, plaintext: null, failedClaimed: false);
-    }
-    final hasClaimed = claimed != null && crypto.keyring.collectionKey(claimed, wire.keyVersion) != null;
-    final Kem1Item item;
-    try {
-      item = wire.toKem1();
-    } on MalformedException {
-      return (openedCollection: null, plaintext: null, failedClaimed: hasClaimed);
-    }
-    final others = crypto.keyring.collections.toList()..sort();
-    final candidates = <String>[
-      if (hasClaimed) claimed,
-      for (final collection in others)
-        if (collection != claimed && crypto.keyring.collectionKey(collection, wire.keyVersion) != null) collection,
-    ];
-    var failedClaimed = false;
-    for (final candidate in candidates) {
-      try {
-        final plaintext = await crypto.openItem(item, candidate);
-        return (openedCollection: candidate, plaintext: plaintext, failedClaimed: false);
-      } on CorruptedException {
-        if (candidate == claimed) {
-          failedClaimed = true;
-        }
-      } on NoCollectionKey {
-        // Key version not held for this collection; try remaining collections.
-      } on MalformedException {
-        return (openedCollection: null, plaintext: null, failedClaimed: hasClaimed);
-      }
-    }
-    return (openedCollection: null, plaintext: null, failedClaimed: failedClaimed);
-  }
-
-  /// Decodes [plaintext] into a cached entry under [collection], or keeps [wire] opaque when it is unreadable, of a
-  /// kind this version doesn't read, or failed to open under its claimed collection's held key.
-  KmCachedItem _decodeOpened(
-    KmWireItem wire,
-    String sum,
-    KmCachedItem? existing,
-    String? collection,
-    Uint8List? plaintext, {
-    bool unverifiedCollection = false,
-  }) {
-    final extra = {if (!unverifiedCollection) _collectionKey: ?collection, if (unverifiedCollection) _unverifiedCollectionKey: true};
+  /// Opens [wire] under [collection]'s key into a cached entry, or keeps it opaque when it is of a kind this
+  /// version doesn't read, or doesn't open.
+  Future<KmCachedItem> _open(SpaceItemCrypto crypto, KmWireItem wire, String sum, KmCachedItem? existing, String? collection) async {
+    final extra = {_collectionKey: ?collection};
     KmCachedItem opaque() => KmCachedItem(
       revision: wire.revision,
       kind: wire.kind,
@@ -1532,11 +1477,11 @@ class KmSpaceSync {
       heldSince: existing?.heldSince,
       extra: extra,
     );
-    if (plaintext == null || !kmKnowsKind(wire.kind)) {
+    if (collection == null || !wire.isKem1 || !kmKnowsKind(wire.kind)) {
       return opaque();
     }
     try {
-      final json = jsonDecode(utf8.decode(plaintext));
+      final json = jsonDecode(utf8.decode(await crypto.openItem(wire.toKem1(), collection)));
       if (!kmReadable(wire.kind, json, wire.id, owner)) {
         return opaque();
       }
@@ -1551,8 +1496,11 @@ class KmSpaceSync {
         heldSince: existing?.heldSince,
         extra: extra,
       );
-    } on FormatException {
-      return opaque();
+    } catch (e) {
+      if (e is CorruptedException || e is MalformedException || e is FormatException || e is NoCollectionKey) {
+        return opaque();
+      }
+      rethrow;
     }
   }
 
@@ -1596,8 +1544,6 @@ class KmSpaceSync {
   Future<void> _checkManifest(KmCache work, KmCache stored, SpaceState chain, int now) async {
     final fetched = await _fetchManifest();
     final answer = <ServerItemState>[];
-    final accepted = <String, ServerItemState>{};
-    final itemCollections = <String, Set<String>>{};
     for (final id in {...work.items.keys, ...work.staged.keys}) {
       final staged = work.staged[id];
       final existing = work.items[id];
@@ -1610,16 +1556,6 @@ class KmSpaceSync {
           deleted: item.deleted,
         ),
       );
-      final acceptedItem = _acceptedItem(existing);
-      if (acceptedItem != null) {
-        accepted[id] = ServerItemState(
-          itemId: uuidBytes(id),
-          revision: acceptedItem.revision,
-          ciphertextHash: acceptedItem.deleted ? Uint8List(32) : b64urlDecode(acceptedItem.hash),
-          deleted: acceptedItem.deleted,
-        );
-      }
-      itemCollections[id] = _requiredCollections(staged: staged, existing: existing, accepted: acceptedItem);
     }
     final check = await checkSpaceManifest(
       state: chain,
@@ -1629,8 +1565,6 @@ class KmSpaceSync {
       deleted: stored.deleted,
       answer: answer,
       crypto: manifestCrypto,
-      itemCollections: itemCollections,
-      accepted: accepted,
     );
     if (check.problem != null) {
       throw SpaceSyncError(SpaceSyncIssue.older, manifest: check.problem, detail: check.detail);
@@ -1724,7 +1658,6 @@ class KmSpaceSync {
     if (staged != null) {
       // Never previously accepted: record only an opaque placeholder without its entry so the 24-hour unlisted check
       // and key replacement still see it, while no unaccepted plaintext enters work.items.
-      final extra = Map<String, Object?>.of(staged.extra)..remove(_unverifiedCollectionKey);
       work.items[id] = KmCachedItem(
         revision: staged.revision,
         kind: staged.kind,
@@ -1733,34 +1666,9 @@ class KmSpaceSync {
         deletedAt: staged.deletedAt,
         heldSince: staged.heldSince ?? now,
         opaque: !staged.deleted,
-        extra: {...extra, _unacceptedKey: true},
+        extra: {...staged.extra, _unacceptedKey: true},
       );
     }
-  }
-
-  /// The collections a manifest signer must hold edit rights on to authorize a change to an item. Empty when the
-  /// item's collection cannot be trusted (unknown, or a `kem1` copy that failed to open under a held collection key).
-  Set<String> _requiredCollections({required KmCachedItem? staged, required KmCachedItem? existing, required KmCachedItem? accepted}) {
-    final acceptedCollection = accepted?.extra[_collectionKey] as String?;
-    if (staged != null) {
-      if (staged.extra[_unverifiedCollectionKey] == true) {
-        return const {};
-      }
-      final stagedCollection = staged.extra[_collectionKey] as String?;
-      if (staged.deleted) {
-        final target = accepted != null ? acceptedCollection : stagedCollection;
-        return target == null ? const {} : {target};
-      }
-      if (stagedCollection == null) {
-        return const {};
-      }
-      if (accepted != null) {
-        return acceptedCollection == null ? const {} : {stagedCollection, acceptedCollection};
-      }
-      return {stagedCollection};
-    }
-    final existingCollection = existing?.extra[_collectionKey] as String?;
-    return existingCollection == null ? const {} : {existingCollection};
   }
 
   /// Signs one manifest of every item of the space, above every counter this phone saw, and sends it after the last
