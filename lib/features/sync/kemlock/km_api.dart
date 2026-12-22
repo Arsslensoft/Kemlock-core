@@ -1282,10 +1282,40 @@ class KmConnection {
     }
   }
 
+  /// Replaces the live session's tokens (as after a password change with `signOutOthers`, which revokes the old ones and answers
+  /// new ones). Saves the updated session before updating memory, serialized with any in-flight token renewal.
+  Future<void> replaceTokens(KmTokens tokens) {
+    final previous = _renewing;
+    Future<void>? run;
+    run = _doReplaceTokens(previous, tokens).whenComplete(() {
+      if (identical(_renewing, run)) _renewing = null;
+    });
+    return _renewing = run;
+  }
+
+  Future<void> _doReplaceTokens(Future<void>? previous, KmTokens tokens) async {
+    if (previous != null) {
+      try {
+        await previous;
+      } catch (_) {
+        // An in-flight renewal of revoked tokens may fail once the server rotated them; the new tokens replace it either way.
+      }
+    }
+    final next = _session.withTokens(tokens);
+    await save(next);
+    _session = next;
+  }
+
   Future<void> _renew(String refreshToken) {
     // A renewal that already ran for this token is not run again
     if (_session.tokens.refresh != refreshToken) return Future.value();
-    return _renewing ??= _doRenew(refreshToken).whenComplete(() => _renewing = null);
+    final existing = _renewing;
+    if (existing != null) return existing;
+    Future<void>? run;
+    run = _doRenew(refreshToken).whenComplete(() {
+      if (identical(_renewing, run)) _renewing = null;
+    });
+    return _renewing = run;
   }
 
   Future<void> _doRenew(String refreshToken) async {

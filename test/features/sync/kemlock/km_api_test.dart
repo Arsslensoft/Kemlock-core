@@ -631,5 +631,45 @@ void main() {
         throwsA(isA<KmError>().having((e) => e.reason, 'reason', 'refresh-reuse')),
       );
     });
+
+    test('replaceTokens saves and updates the in-memory session serialized with an in-flight renewal', () async {
+      final refreshStarted = Completer<void>();
+      final releaseRefresh = Completer<void>();
+      final saved = <KmSession>[];
+      final seenAuth = <String?>[];
+      final api = _api((request) async {
+        if (request.url.path.endsWith('/auth/token')) {
+          refreshStarted.complete();
+          await releaseRefresh.future;
+          return _problem(401, 'unauthorized');
+        }
+        seenAuth.add(request.headers['Authorization']);
+        return _json({'items': [], 'cursor': 'c', 'more': false});
+      });
+      final connection = KmConnection(api: api, server: _server, session: session(), save: (s) async => saved.add(s));
+
+      final expiredCall = connection.call((token) => api.sync(_server, token));
+      await refreshStarted.future;
+
+      final replacement = KmTokens(
+        access: 'fresh-access',
+        refresh: 'fresh-refresh',
+        accessExpiresAt: DateTime.now().millisecondsSinceEpoch + 3600000,
+        refreshExpiresAt: 1 << 50,
+      );
+      final replacing = connection.replaceTokens(replacement);
+      final expectation = expectLater(expiredCall, throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.sessionEnded)));
+      releaseRefresh.complete();
+
+      await expectation;
+      await replacing;
+
+      expect(saved.single.tokens.access, 'fresh-access');
+      expect(connection.session.tokens.access, 'fresh-access');
+      expect(connection.session.tokens.refresh, 'fresh-refresh');
+
+      await connection.call((token) => api.sync(_server, token));
+      expect(seenAuth, ['DPoP fresh-access']);
+    });
   });
 }

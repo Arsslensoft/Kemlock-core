@@ -140,6 +140,31 @@ void main() {
     expect(saved, isEmpty);
   });
 
+  test('after changing the password with signOutOthers, the next call sends the new access token', () async {
+    final authHeaders = <String?>[];
+    Future<http.Response> handler(http.Request request, Object? body) async {
+      if (request.url.path.endsWith('/account/profile')) {
+        authHeaders.add(request.headers['Authorization']);
+      }
+      return server(request, body);
+    }
+
+    final live = KmAccountChanges(
+      connection: testConnection(handler, seen, saved: saved),
+      opaque: FakeKmOpaque(),
+      pins: pins,
+      argon2: cheapArgon2,
+    );
+
+    await live.changePassword(profile: _profile(), account: testAccount(), current: 'old password 12', next: 'new password 34');
+    expect(live.connection.session.tokens.access, 'new-access');
+    expect(live.connection.session.tokens.refresh, 'new-refresh');
+
+    await live.profile();
+    expect(authHeaders, ['DPoP new-access']);
+    expect(seen.any((s) => s.path == '/auth/token'), isFalse);
+  });
+
   test('a wrong current password stops before anything is registered', () async {
     await expectLater(
       changes.changePassword(profile: _profile(), account: testAccount(), current: 'not it', next: 'new password 34'),
