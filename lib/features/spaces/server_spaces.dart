@@ -220,9 +220,14 @@ const _collectionKey = 'collection';
 /// The key of a cached item's mark that the server holds it (`KmWireItem.held`), beside its collection.
 const _heldKey = 'serverHeld';
 
-/// The key of a cached item placeholder that has never been listed by a verified manifest: holds no accepted copy,
-/// so keep is never offered and a marked-key check sees no accepted revision.
+/// The key of a cached item placeholder that holds no accepted copy: no verified manifest listed it, or one did and this
+/// phone can't open it (an old or marked key). So keep is never offered and a marked-key check sees no accepted revision.
 const _unacceptedKey = 'unaccepted';
+
+/// The keys of a server-held item's revision and ciphertext hash as the server holds it, which a manifest is checked
+/// against on the runs that don't read it again: the cached item's own stay those of the copy this phone accepted.
+const _heldRevisionKey = 'heldRevision';
+const _heldHashKey = 'heldHash';
 
 /// The key of a cached item's newest revision this phone refused (a removed member's write under a key they kept, or one
 /// made once the key was marked), beside its collection. The item's own revision stays the accepted one, so a key
@@ -1316,7 +1321,7 @@ class KmSpaceSync {
     var since = work.cursor;
     var full = false;
     // Items an older version kept opaque, of a kind this one reads, are opened by one full read: the server wouldn't send them again
-    final reopen = work.unreadKnown(kmKnowsKind);
+    final reopen = {...work.unreadKnown(kmKnowsKind), ..._acceptableNow(work, chain)};
     if (reopen.isNotEmpty) {
       since = null;
       work.cursor = null;
@@ -1352,6 +1357,23 @@ class KmSpaceSync {
       since = page.cursor;
     }
   }
+
+  /// The listed items an earlier run refused, for a key version or a collection its chain didn't have yet, and that
+  /// [chain] accepts. The server won't send them again, so the run reads the space once more.
+  Set<String> _acceptableNow(KmCache work, SpaceState chain) => {
+    for (final MapEntry(:key, :value) in work.items.entries)
+      if (value.extra[_unacceptedKey] == true &&
+          value.heldSince == null &&
+          !value.deleted &&
+          itemRefusal(
+                chain: chain,
+                collection: value.extra[_collectionKey] as String?,
+                keyVersion: value.keyVersion,
+                revision: value.revision,
+              ) ==
+              null)
+        key,
+  };
 
   Future<void> _apply(KmCache work, SpaceItemCrypto crypto, SpaceState chain, KmWireItem wire, int seenAt, Set<String> reopen) async {
     final existing = work.items[wire.id];
@@ -1416,7 +1438,7 @@ class KmSpaceSync {
           deletedAt: accepted.deletedAt,
           heldSince: accepted.heldSince ?? seenAt,
           opaque: accepted.opaque,
-          extra: {...extra, ...accepted.extra, _heldKey: true},
+          extra: {...extra, ...accepted.extra, _heldKey: true, _heldRevisionKey: wire.revision, _heldHashKey: sum},
         );
       }
       return;
@@ -1545,15 +1567,13 @@ class KmSpaceSync {
     final fetched = await _fetchManifest();
     final answer = <ServerItemState>[];
     for (final id in {...work.items.keys, ...work.staged.keys}) {
-      final staged = work.staged[id];
-      final existing = work.items[id];
-      final item = staged ?? existing!;
+      final (:revision, :sum) = _onServer(work.staged[id], work.items[id]);
       answer.add(
         ServerItemState(
           itemId: uuidBytes(id),
-          revision: item.revision,
-          ciphertextHash: item.deleted ? Uint8List(32) : b64urlDecode(item.hash),
-          deleted: item.deleted,
+          revision: revision,
+          ciphertextHash: sum.isEmpty ? Uint8List(32) : b64urlDecode(sum),
+          deleted: sum.isEmpty,
         ),
       );
     }
@@ -1579,16 +1599,19 @@ class KmSpaceSync {
       final staged = work.staged[id];
       final existing = work.items[id];
       final serverHeld = staged != null ? staged.extra[_heldKey] == true : existing?.extra[_heldKey] == true;
-      final refused = staged != null ? staged.extra[_unacceptedKey] == true : existing?.extra[_unacceptedKey] == true;
       switch (finding.verdict) {
         case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected:
           throw SpaceSyncError(SpaceSyncIssue.older, detail: '${finding.verdict.name} item $id');
         case ItemVerdict.unlisted:
-          hasUnlisted = true;
+          // A server-held item needs no second read: its release is a new revision, which the server sends
+          if (!serverHeld) {
+            hasUnlisted = true;
+          }
           _holdUnlisted(work, id, existing: existing, staged: staged, serverHeld: serverHeld, now: now);
         case ItemVerdict.expected || ItemVerdict.sibling:
-          if (serverHeld || refused) {
-            hasUnlisted = true;
+          // Listed is not held, even when this phone can't open it (an old or marked key, a corrupt envelope): it stays
+          // opaque, neither merged nor written, and is no reason to fail the space
+          if (serverHeld) {
             _holdUnlisted(work, id, existing: existing, staged: staged, serverHeld: serverHeld, now: now);
           } else if (staged != null) {
             work.items[id] = work.staged.remove(id)!.listed();
@@ -1608,6 +1631,18 @@ class KmSpaceSync {
     }
   }
 
+  /// The revision and ciphertext hash (empty for a tombstone) of what the server holds of an item: of the copy just read,
+  /// else of the envelope a server's hold began with, else of the cached item itself.
+  ({int revision, String sum}) _onServer(KmCachedItem? staged, KmCachedItem? existing) {
+    if (staged != null) {
+      return (revision: staged.revision, sum: staged.hash);
+    }
+    final item = existing!;
+    final revision = item.extra[_heldRevisionKey];
+    final sum = item.extra[_heldHashKey];
+    return revision is int && sum is String ? (revision: revision, sum: sum) : (revision: item.revision, sum: item.hash);
+  }
+
   void _holdUnlisted(
     KmCache work,
     String id, {
@@ -1619,62 +1654,56 @@ class KmSpaceSync {
     if (!serverHeld) {
       work.staged.remove(id);
     }
-    if (existing != null) {
-      final kept = existing.held(now);
-      if (serverHeld) {
-        work.items[id] = kept.extra[_heldKey] == true
-            ? kept
-            : KmCachedItem(
-                revision: kept.revision,
-                kind: kept.kind,
-                keyVersion: kept.keyVersion,
-                hash: kept.hash,
-                entry: kept.entry,
-                entryId: kept.entryId,
-                deletedAt: kept.deletedAt,
-                heldSince: kept.heldSince,
-                opaque: kept.opaque,
-                extra: {...kept.extra, _heldKey: true},
-              );
-      } else if (kept.extra[_heldKey] == true) {
-        final extra = Map<String, Object?>.of(kept.extra)..remove(_heldKey);
-        work.items[id] = KmCachedItem(
-          revision: kept.revision,
-          kind: kept.kind,
-          keyVersion: kept.keyVersion,
-          hash: kept.hash,
-          entry: kept.entry,
-          entryId: kept.entryId,
-          deletedAt: kept.deletedAt,
-          heldSince: kept.heldSince,
-          opaque: kept.opaque,
-          extra: extra,
-        );
-      } else {
-        work.items[id] = kept;
-      }
-      return;
-    }
-    if (staged != null) {
-      // Never previously accepted: record only an opaque placeholder without its entry so the 24-hour unlisted check
-      // and key replacement still see it, while no unaccepted plaintext enters work.items.
+    // A server's hold that ended with a write no manifest lists yet: its 24 hours start now, not when the hold began
+    final released = !serverHeld && existing?.extra[_heldKey] == true;
+    if (staged != null && _acceptedItem(existing) == null) {
+      // No accepted copy: record only an opaque placeholder of what was read, without its entry, so the 24-hour unlisted
+      // check and key replacement still see it, while no unaccepted plaintext enters work.items.
       work.items[id] = KmCachedItem(
         revision: staged.revision,
         kind: staged.kind,
         keyVersion: staged.keyVersion,
         hash: staged.hash,
         deletedAt: staged.deletedAt,
-        heldSince: staged.heldSince ?? now,
+        heldSince: released ? now : existing?.heldSince ?? staged.heldSince ?? now,
         opaque: !staged.deleted,
         extra: {...staged.extra, _unacceptedKey: true},
       );
+      return;
     }
+    if (existing == null) {
+      return;
+    }
+    final kept = existing.held(now);
+    final extra = Map<String, Object?>.of(kept.extra);
+    if (serverHeld) {
+      extra[_heldKey] = true;
+    } else {
+      extra
+        ..remove(_heldKey)
+        ..remove(_heldRevisionKey)
+        ..remove(_heldHashKey);
+    }
+    work.items[id] = KmCachedItem(
+      revision: kept.revision,
+      kind: kept.kind,
+      keyVersion: kept.keyVersion,
+      hash: kept.hash,
+      entry: kept.entry,
+      entryId: kept.entryId,
+      deletedAt: kept.deletedAt,
+      heldSince: released ? now : kept.heldSince,
+      opaque: kept.opaque,
+      extra: extra,
+    );
   }
 
   /// Signs one manifest of every item of the space, above every counter this phone saw, and sends it after the last
-  /// batch. Held items are not listed: this phone doesn't vouch for what no permitted signer listed.
+  /// batch. Held items are not listed: this phone doesn't vouch for what no permitted signer listed. A server-held item
+  /// keeps the entry the last verified manifest had for it, so a device that has that revision doesn't find it unlisted.
   Future<void> _signManifest(KmCache work) async {
     final record = _record(work);
+    final previous = record?.manifest;
     final manifest = buildSpaceManifest(
       owner: owner,
       counter: (record?.counter ?? 0) + 1,
@@ -1686,7 +1715,10 @@ class KmSpaceSync {
               revision: value.revision,
               ciphertextHash: value.deleted ? Uint8List(32) : b64urlDecode(value.hash),
               deleted: value.deleted,
-            ),
+            )
+          else if (value.extra[_heldKey] == true)
+            if (previous?.entryFor(uuidBytes(key)) case final listed?)
+              ServerItemState(itemId: listed.itemId, revision: listed.revision, ciphertextHash: listed.ciphertextHash, deleted: listed.deleted),
       ],
     );
     final signature = await manifestCrypto.sign(manifest, account.sig1PrivateKey);

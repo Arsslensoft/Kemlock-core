@@ -536,6 +536,23 @@ void main() {
       expect(rig.cache.items[itemB]!.heldSince, isNull);
     });
 
+    test('a listed item of a collection the server claims wrongly is opaque and never fails the space', () async {
+      final rig = await newRig(caller: charlie);
+      final entryB = uuid(0x308);
+      final itemB = kmItemId(entryB, rig.owner);
+
+      // Sealed under B's key, which Charlie doesn't hold, and served as an item of A
+      final b1 = await rig.sealLogin(_login(entryB, name: 'B', password: 'from-b'), collection: colB, revision: 1);
+      rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colA, revision: 1, sealed: b1);
+      rig.server.setManifest(bob, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
+
+      final result = await rig.runSync();
+      expect(result.doc.logins, isEmpty);
+      expect(rig.cache.items[itemB]!.opaque, isTrue);
+      expect(rig.cache.items[itemB]!.heldSince, isNull);
+      await rig.runSync(at: rig.nowMs + const Duration(hours: 25).inMilliseconds);
+    });
+
     test('Alice (owner/editor of B) modifies and tombstones the B item and signs a manifest: accepted as before', () async {
       final rig = await newRig();
       final entryB = uuid(0x30a);

@@ -641,6 +641,75 @@ void main() {
     expect(afterManifest.entry?['password'], 'good-password');
   });
 
+  test('a listed item this phone cannot open yet is opaque, never fails the space, and opens once the chain allows', () async {
+    final rig = await newRig();
+    final earlyId = uuid(0x121);
+    final corruptId = uuid(0x122);
+    final earlyItem = kmItemId(earlyId, rig.owner);
+    final corruptItem = kmItemId(corruptId, rig.owner);
+    // One sealed under a key version this device's chain doesn't have yet, one under a key that is not the collection's
+    final early = await rig.sealLogin(_login(earlyId, name: 'Early', password: 'early-pw'), revision: 1, keyVersion: 2, key: everyoneKeyV2);
+    final corrupt = await rig.sealLogin(_login(corruptId, name: 'Corrupt', password: 'x'), revision: 1, key: everyoneKeyV2);
+    rig.server.putSealed(id: earlyItem, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: early);
+    rig.server.putSealed(id: corruptItem, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: corrupt);
+    rig.server.setManifest(alice, 1, [
+      ServerItemState.live(itemId: uuidBytes(earlyItem), revision: 1, ciphertext: early.ciphertext),
+      ServerItemState.live(itemId: uuidBytes(corruptItem), revision: 1, ciphertext: corrupt.ciphertext),
+    ]);
+
+    final first = await rig.runSync();
+    expect(first.doc.logins, isEmpty);
+    for (final id in [earlyItem, corruptItem]) {
+      expect(rig.cache.items[id]!.opaque, isTrue);
+      expect(rig.cache.items[id]!.heldSince, isNull);
+    }
+    expect(rig.cache.cursor, '${rig.server.items[corruptItem]!.seq}');
+    await rig.runSync(at: rig.nowMs + const Duration(hours: 25).inMilliseconds);
+
+    rig.chain
+      ..remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)])
+      ..keys(alice, [const KeyRef.space(), KeyRef.collection(everyone)]);
+    final later = await rig.runSync();
+    expect(later.doc.logins.single.password, 'early-pw');
+    expect(rig.cache.items[corruptItem]!.heldSince, isNull);
+  });
+
+  test('a server-held item does not pin the cursor, stays listed, and a release restarts its 24 hours', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x123);
+    final itemId = kmItemId(entryId, rig.owner);
+    final rev1 = await rig.sealLogin(_login(entryId, name: 'Held', password: 'pw-1'), revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1);
+    rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: rev1.ciphertext)]);
+    await rig.runSync();
+
+    final rev2 = await rig.sealLogin(_login(entryId, name: 'Held', password: 'pw-2', updatedAt: 2000), revision: 2);
+    final held = rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: rev2, held: true);
+    rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 2, ciphertext: rev2.ciphertext)]);
+
+    await rig.runSync();
+    expect(rig.cache.cursor, '${held.seq}');
+    expect(rig.cache.items[itemId]!.entry?['password'], 'pw-1');
+
+    // Not sent again: the manifest is checked against the revision the server holds, not the accepted one
+    final otherId = uuid(0x124);
+    rig.local = Lists(logins: [...rig.local.logins, _login(otherId, name: 'Other', password: 'other')]);
+    await rig.runSync(at: rig.nowMs + const Duration(hours: 25).inMilliseconds);
+    final listed = rig.server.manifest!.entryFor(uuidBytes(itemId))!;
+    expect(listed.revision, 2);
+    expect(b64urlEncode(listed.ciphertextHash), held.ciphertextHashB64);
+    final heldList = await rig.sync.heldItems(now: rig.nowMs);
+    expect(heldList.single.id, itemId);
+    expect(heldList.single.revision, 2);
+
+    // Released by a write the manifest doesn't list yet, long after the hold began
+    final rev3 = await rig.sealLogin(_login(entryId, name: 'Held', password: 'pw-3', updatedAt: 3000), revision: 3);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 3, sealed: rev3);
+    await rig.runSync();
+    expect(rig.cache.items[itemId]!.heldSince, rig.nowMs);
+    expect(rig.cache.items[itemId]!.extra['serverHeld'], isNull);
+  });
+
   test('a listed newer revision is accepted into the cache as before', () async {
     final rig = await newRig();
     final entryId = uuid(0x105);
