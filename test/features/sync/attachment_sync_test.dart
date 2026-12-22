@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:kemlock_core/crypto/attachment_core.dart';
 import 'package:kemlock_core/crypto/bytes.dart';
 import 'package:kemlock_core/features/sync/attachment_sync.dart';
+import 'package:kemlock_core/features/sync/space_bridge_run.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/features/sync/sync_personal.dart';
@@ -403,6 +404,30 @@ void main() {
 
       expect(server.blobs.containsKey(pathOf(personal.entry)), isFalse, reason: 'personal file is not uploaded into space folder');
       expect(run.missing, [personal.entry], reason: 'space still treats the personal attachment id as missing');
+    });
+
+    test('a bridged run uploads a space file the host holds under its plain id', () async {
+      final kept = await attach(64, name: 'space.bin');
+      const spaceId = 'space-shared';
+      final target = SyncTarget(dav: dav, file: spaceFile(spaceId), key: b64(randomBytes(32)));
+      final local = Lists(
+        notes: [
+          _note('n-space', [kept.entry]),
+        ],
+      );
+
+      await runBridged(
+        webDav: WebDav(server.client),
+        target: target,
+        scope: spaceId,
+        local: local,
+        state: const ScopeState(known: []),
+        now: 1000,
+        server: (lists, state) async => (doc: listsAsDoc(lists), known: const <String>[], state: const <String, Object?>{}, skipped: 0),
+        files: sync,
+      );
+
+      expect(server.blobs[pathOf(kept.entry)], kept.sealed);
     });
   });
 }

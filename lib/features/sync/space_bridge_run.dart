@@ -79,9 +79,10 @@ Future<BridgedRun> runBridged({
           local: lists,
           state: kept,
           now: now,
-          files: files?.forScope(scope),
+          // Unscoped: the app and the browser keep a space's files under their plain ids, so a scoped key would find none of
+          // them and their upload would silently stop. `AttachmentSync.forScope` waits for the hosts to move their stores
+          files: files,
           fetchFiles: fetchFiles,
-          scope: scope,
         )
       : readWebDavOnce(webDav, target, lists, kept, now);
 
