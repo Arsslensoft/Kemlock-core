@@ -37,6 +37,7 @@ import 'dart:typed_data';
 import '../../crypto/account/encoding.dart';
 import '../../crypto/account/manifest.dart';
 import '../../crypto/account/manifest_compare.dart';
+import '../../crypto/bytes.dart' show constantTimeEquals;
 import 'space_state.dart';
 
 /// The signature work a space manifest needs, so a test can put cheap signatures in place of `sig1`'s.
@@ -59,6 +60,19 @@ final class RealSpaceManifestCrypto implements SpaceManifestCrypto {
   @override
   Future<Manifest> verify(Uint8List bytes, Uint8List signature, Uint8List signerPublicKey) =>
       verifyManifest(bytes, signature, signerPublicKey);
+}
+
+/// Whether [member] may write items of [collection]: confirmed, [collection] is in [state], and [member] has edit
+/// access on [collection] through a grant.
+bool mayEditCollection(SpaceState state, String member, String collection) {
+  final record = state.member(member);
+  if (record == null || !record.isConfirmed) {
+    return false;
+  }
+  if (!state.collections.containsKey(collection)) {
+    return false;
+  }
+  return state.accessOf(member, collection)?.edit ?? false;
 }
 
 /// Whether [member] may write the space's items, and so sign its manifest: confirmed, with edit on at least one
@@ -122,9 +136,16 @@ final class SpaceManifestCheck {
 
 /// Checks the manifest the server holds for the space against every item of the answer.
 ///
-/// [state] is the verified chain's state, which says who may sign. [record] is the highest manifest this device
-/// verified, [deleted] the ids it saw deleted and [answer] every item of the space the server sent, whether or not
-/// the device can open its collection. [fetched] is null when the server has no manifest for the space.
+/// [state] is the verified chain's state, which says who may sign and which collections they may edit. [record] is the
+/// highest manifest this device verified, [deleted] the ids it saw deleted and [answer] every item of the space the
+/// server sent, whether or not the device can open its collection. [fetched] is null when the server has no manifest
+/// for the space.
+///
+/// When [itemCollections] is given (keyed by lowercase hyphenated item UUID), every item of [answer] whose revision,
+/// ciphertext hash or deleted flag differs from its last accepted state ([accepted], falling back to [record]) must
+/// name at least one collection and the manifest signer must hold edit rights on every collection named for it
+/// ([mayEditCollection]). Otherwise the item's finding is downgraded to [ItemVerdict.unlisted] so a writer on one
+/// collection cannot authorize changes or deletions in another collection they only view.
 Future<SpaceManifestCheck> checkSpaceManifest({
   required SpaceState state,
   required Owner owner,
@@ -133,6 +154,8 @@ Future<SpaceManifestCheck> checkSpaceManifest({
   required DeletedItems deleted,
   required Iterable<ServerItemState> answer,
   required SpaceManifestCrypto crypto,
+  Map<String, Iterable<String>>? itemCollections,
+  Map<String, ServerItemState>? accepted,
 }) async {
   Manifest? candidate;
   if (fetched != null) {
@@ -177,13 +200,69 @@ Future<SpaceManifestCheck> checkSpaceManifest({
         forked = [record.manifest, candidate];
     }
   }
-  return SpaceManifestCheck(
-    manifest: current,
-    newer: newer,
-    // A member's swap of an item's content at the same revision is signed by nobody: it is held, not merged. Only a hash
-    // one side of a fork lists is let in, so two homes that each signed their own copy don't hold each other's for ever
-    findings: compareItems(manifest: current, deleted: deleted, answer: answer, acceptSiblings: false, alsoListed: forked),
-  );
+  final items = answer is List<ServerItemState> ? answer : answer.toList();
+  // A member's swap of an item's content at the same revision is signed by nobody: it is held, not merged. Only a hash
+  // one side of a fork lists is let in, so two homes that each signed their own copy don't hold each other's for ever
+  var findings = compareItems(manifest: current, deleted: deleted, answer: items, acceptSiblings: false, alsoListed: forked);
+  if (fetched != null && itemCollections != null) {
+    final answerById = {for (final item in items) uuidText(item.itemId): item};
+    findings = [
+      for (final finding in findings)
+        _checkEntryRights(
+          state: state,
+          signer: fetched.signer,
+          finding: finding,
+          item: answerById[uuidText(finding.itemId)],
+          record: record,
+          accepted: accepted,
+          itemCollections: itemCollections,
+        ),
+    ];
+  }
+  return SpaceManifestCheck(manifest: current, newer: newer, findings: findings);
+}
+
+ItemFinding _checkEntryRights({
+  required SpaceState state,
+  required String signer,
+  required ItemFinding finding,
+  required ServerItemState? item,
+  required ManifestRecord? record,
+  required Map<String, ServerItemState>? accepted,
+  required Map<String, Iterable<String>> itemCollections,
+}) {
+  if (!finding.verdict.isApplied || item == null) {
+    return finding;
+  }
+  final id = uuidText(finding.itemId);
+  if (_matchesPrevious(item, id: id, record: record, accepted: accepted)) {
+    return finding;
+  }
+  final collections = itemCollections[id];
+  if (collections == null || collections.isEmpty || !collections.every((c) => mayEditCollection(state, signer, c))) {
+    return ItemFinding(finding.itemId, ItemVerdict.unlisted, revision: finding.revision, manifestRevision: finding.manifestRevision);
+  }
+  return finding;
+}
+
+bool _matchesPrevious(
+  ServerItemState item, {
+  required String id,
+  required ManifestRecord? record,
+  required Map<String, ServerItemState>? accepted,
+}) {
+  if (accepted != null) {
+    final prev = accepted[id];
+    return prev != null &&
+        prev.revision == item.revision &&
+        prev.deleted == item.deleted &&
+        constantTimeEquals(prev.ciphertextHash, item.ciphertextHash);
+  }
+  final entry = record?.manifest.entryFor(item.itemId);
+  return entry != null &&
+      entry.revision == item.revision &&
+      entry.deleted == item.deleted &&
+      constantTimeEquals(entry.ciphertextHash, item.ciphertextHash);
 }
 
 SpaceManifestCheck _refused(ManifestRecord? record, Owner owner, SpaceManifestProblem problem, String detail) => SpaceManifestCheck(
