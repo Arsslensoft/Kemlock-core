@@ -339,8 +339,10 @@ class KmServerEntry {
   /// `home` or `replica`.
   final String role;
 
-  /// The entry as a server of the vault's list, with its identity key as first seen.
-  KemlockServer toServer() => KemlockServer(url: address, role: role, identityKey: b64urlEncode(identityKey));
+  /// The entry as a server of the vault's list. Identity keys read from an unsigned `/config` response default to
+  /// unverified so they cannot authorize a failover promotion without a signed record or explicit pinning.
+  KemlockServer toServer({bool identityKeyVerified = false}) =>
+      KemlockServer(url: address, role: role, identityKey: b64urlEncode(identityKey), identityKeyVerified: identityKeyVerified);
 }
 
 /// A federated vault's servers in failover order, with the home's epoch and the signed record that made it.
