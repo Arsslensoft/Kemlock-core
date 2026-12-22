@@ -45,9 +45,7 @@ void main() {
     await expectLater(
       syncScope(webDav, target, Lists(accounts: [_acct('a')]), first.known, now: 2000, seen: first.seq),
       throwsA(
-        isA<SyncFileError>()
-            .having((e) => e.problem, 'problem', SyncFileProblem.missing)
-            .having((e) => e.uncounted, 'uncounted', isTrue),
+        isA<SyncFileError>().having((e) => e.problem, 'problem', SyncFileProblem.missing).having((e) => e.uncounted, 'uncounted', isTrue),
       ),
     );
     expect(server.requests.where((r) => r.method == 'PUT').length, writes, reason: 'nothing is written on rollback');

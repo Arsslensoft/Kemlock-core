@@ -648,8 +648,17 @@ void main() {
     final earlyItem = kmItemId(earlyId, rig.owner);
     final corruptItem = kmItemId(corruptId, rig.owner);
     // One sealed under a key version this device's chain doesn't have yet, one under a key that is not the collection's
-    final early = await rig.sealLogin(_login(earlyId, name: 'Early', password: 'early-pw'), revision: 1, keyVersion: 2, key: everyoneKeyV2);
-    final corrupt = await rig.sealLogin(_login(corruptId, name: 'Corrupt', password: 'x'), revision: 1, key: everyoneKeyV2);
+    final early = await rig.sealLogin(
+      _login(earlyId, name: 'Early', password: 'early-pw'),
+      revision: 1,
+      keyVersion: 2,
+      key: everyoneKeyV2,
+    );
+    final corrupt = await rig.sealLogin(
+      _login(corruptId, name: 'Corrupt', password: 'x'),
+      revision: 1,
+      key: everyoneKeyV2,
+    );
     rig.server.putSealed(id: earlyItem, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: early);
     rig.server.putSealed(id: corruptItem, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: corrupt);
     rig.server.setManifest(alice, 1, [
@@ -693,7 +702,12 @@ void main() {
 
     // Not sent again: the manifest is checked against the revision the server holds, not the accepted one
     final otherId = uuid(0x124);
-    rig.local = Lists(logins: [...rig.local.logins, _login(otherId, name: 'Other', password: 'other')]);
+    rig.local = Lists(
+      logins: [
+        ...rig.local.logins,
+        _login(otherId, name: 'Other', password: 'other'),
+      ],
+    );
     await rig.runSync(at: rig.nowMs + const Duration(hours: 25).inMilliseconds);
     final listed = rig.server.manifest!.entryFor(uuidBytes(itemId))!;
     expect(listed.revision, 2);

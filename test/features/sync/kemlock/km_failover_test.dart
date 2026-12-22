@@ -391,10 +391,7 @@ void main() {
         'identityKey': b64urlEncode(onePair.publicKey),
         'identityKeyVerified': false,
       });
-      final next = await acceptServerList(
-        target().copyWith(servers: [target().home, stored]),
-        list(moved(), epoch: 4, promotion: good),
-      );
+      final next = await acceptServerList(target().copyWith(servers: [target().home, stored]), list(moved(), epoch: 4, promotion: good));
       expect(next.home.url, _one.url);
       expect(next.home.toJson()['identityKeyVerified'], isFalse);
     });

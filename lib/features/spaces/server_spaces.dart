@@ -1718,7 +1718,12 @@ class KmSpaceSync {
             )
           else if (value.extra[_heldKey] == true)
             if (previous?.entryFor(uuidBytes(key)) case final listed?)
-              ServerItemState(itemId: listed.itemId, revision: listed.revision, ciphertextHash: listed.ciphertextHash, deleted: listed.deleted),
+              ServerItemState(
+                itemId: listed.itemId,
+                revision: listed.revision,
+                ciphertextHash: listed.ciphertextHash,
+                deleted: listed.deleted,
+              ),
       ],
     );
     final signature = await manifestCrypto.sign(manifest, account.sig1PrivateKey);

@@ -500,8 +500,16 @@ void main() {
       final itemA = kmItemId(entryA, rig.owner);
       final itemB = kmItemId(entryB, rig.owner);
 
-      final a1 = await rig.sealLogin(_login(entryA, name: 'A', password: 'a-v1'), collection: colA, revision: 1);
-      final b1 = await rig.sealLogin(_login(entryB, name: 'B', password: 'b-v1'), collection: colB, revision: 1);
+      final a1 = await rig.sealLogin(
+        _login(entryA, name: 'A', password: 'a-v1'),
+        collection: colA,
+        revision: 1,
+      );
+      final b1 = await rig.sealLogin(
+        _login(entryB, name: 'B', password: 'b-v1'),
+        collection: colB,
+        revision: 1,
+      );
       rig.server.putSealed(id: itemA, kind: KmKind.login, collectionId: colA, revision: 1, sealed: a1);
       rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.setManifest(bob, 4, [
@@ -520,7 +528,11 @@ void main() {
       final entryB = uuid(0x307);
       final itemB = kmItemId(entryB, rig.owner);
 
-      final b1 = await rig.sealLogin(_login(entryB, name: 'B', password: 'b-v1'), collection: colB, revision: 1);
+      final b1 = await rig.sealLogin(
+        _login(entryB, name: 'B', password: 'b-v1'),
+        collection: colB,
+        revision: 1,
+      );
       rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colB, revision: 1, sealed: b1);
       rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
       final first = await rig.runSync();
@@ -542,7 +554,11 @@ void main() {
       final itemB = kmItemId(entryB, rig.owner);
 
       // Sealed under B's key, which Charlie doesn't hold, and served as an item of A
-      final b1 = await rig.sealLogin(_login(entryB, name: 'B', password: 'from-b'), collection: colB, revision: 1);
+      final b1 = await rig.sealLogin(
+        _login(entryB, name: 'B', password: 'from-b'),
+        collection: colB,
+        revision: 1,
+      );
       rig.server.putSealed(id: itemB, kind: KmKind.login, collectionId: colA, revision: 1, sealed: b1);
       rig.server.setManifest(bob, 1, [ServerItemState.live(itemId: uuidBytes(itemB), revision: 1, ciphertext: b1.ciphertext)]);
 
