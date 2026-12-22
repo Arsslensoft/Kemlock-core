@@ -743,7 +743,7 @@ void main() {
       expect(w.server.siblings.containsKey(_b), isFalse);
     });
 
-    test('a lower-revision sibling this phone never held is neither merged nor resolved away', () async {
+    test('a lower-revision sibling this phone never held is neither merged nor resolved away, and the one beside it is merged', () async {
       final w = await head();
       final second = w.first.another();
       await second.run();
@@ -751,30 +751,30 @@ void main() {
       w.clock.tick();
       await second.run();
       expect(w.server.items[_b]!.revision, 2);
-      // A replica's genuine write at revision 1, or a replay: this phone can't tell, and a same-revision one beside it waits too
+      // A replica's genuine write at revision 1, or a replay: this phone can't tell
       await sibling(w.server, w.first, login(_b, password: 'replica', updatedAt: 9000), revision: 1);
       await sibling(w.server, w.first, login(_b, password: 'beside', updatedAt: 9500), revision: 2);
 
       final third = w.first.another();
       await third.run();
 
-      expect(third.lists.logins.single.password, 'newer', reason: 'the set is not merged');
+      expect(third.lists.logins.single.password, 'beside', reason: 'the same-revision sibling is merged');
       expect(
         third.lists.logins.single.previousPasswords?.map((previous) => previous.password) ?? const <String>[],
         isNot(contains('replica')),
       );
-      expect(w.server.items[_b]!.revision, 2, reason: 'not written');
+      expect(w.server.items[_b]!.revision, 3, reason: 'written with what was merged');
       expect(w.server.siblings[_b], hasLength(2), reason: 'nothing is dropped');
       expect(w.server.events, isNot(contains('resolve')));
 
       final writes = w.server.events.where((event) => event == 'batch').length;
       w.clock.tick();
       await third.run();
-      expect(w.server.events.where((event) => event == 'batch').length, writes, reason: 'an unresolved set writes nothing');
-      expect(w.server.items[_b]!.revision, 2);
+      expect(w.server.events.where((event) => event == 'batch').length, writes, reason: 'an unresolved set is not written on every run');
+      expect(w.server.items[_b]!.revision, 3);
     });
 
-    test('a rev 1 sibling beside rev 3 on a phone that last held rev 2 is left unresolved', () async {
+    test('a rev 1 sibling beside rev 3 is dropped by a phone that wrote rev 1, though it moved on since', () async {
       final w = await head(password: 'v1');
       final (rev1Ciphertext, rev1ItemKey) = (w.server.items[_b]!.ciphertext, w.server.items[_b]!.itemKey);
 
@@ -798,10 +798,32 @@ void main() {
 
       await w.first.run();
 
-      expect(w.first.lists.logins.single.password, 'v3', reason: 'head at rev 3 stays intact');
+      expect(w.first.lists.logins.single.password, 'v3', reason: 'the old copy is not merged back');
+      expect(w.server.items[_b]!.revision, 4);
+      expect(w.server.siblings.containsKey(_b), isFalse);
+    });
+
+    test('a resolve that fails leaves the write listed, and the next run still knows what it had merged', () async {
+      final w = await head();
+      await sibling(w.server, w.first, login(_b, password: 'other', updatedAt: 2000));
+      final second = w.first.another();
+      w.server.respond = (request) async =>
+          request.url.path.endsWith('/siblings/resolve') ? http.Response('', 500) : w.server.handle(request);
+      await expectLater(second.run(), throwsA(isA<KmError>()));
+      w.server.respond = null;
+
+      // Another phone moves the head on: the merged sibling is now of a lower revision
+      await w.first.run();
+      w.first.lists = Lists(logins: [login(_b, password: 'later', updatedAt: 3000)]);
+      w.clock.tick();
+      await w.first.run();
       expect(w.server.items[_b]!.revision, 3);
-      expect(w.server.siblings[_b], hasLength(1));
-      expect(w.server.events, isNot(contains('resolve')));
+      expect(w.server.siblings[_b], hasLength(1), reason: 'the first phone never had it');
+
+      await second.run();
+
+      expect(second.lists.logins.single.password, 'later');
+      expect(w.server.siblings.containsKey(_b), isFalse);
     });
 
     test('a higher-revision sibling without manifest proof is not merged and leaves the set unresolved (C-2)', () async {

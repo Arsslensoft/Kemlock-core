@@ -102,9 +102,12 @@ const _attempts = 3;
 /// a manifest at the end of the run that wrote it, so a held item is normally listed by the next sync.
 const _heldLimit = Duration(hours: 24);
 
-/// The key of a cached item's ciphertext hashes of the siblings this phone merged into it, so one it couldn't resolve yet is
-/// known to be in the item already.
-const _mergedKey = 'mergedSiblings';
+/// The key of the ciphertext hashes this phone had of a cached item: copies it applied or wrote, and siblings it merged into
+/// it. A lower-revision sibling among them is known to be in the item already. The name is the one released caches store.
+const _hadKey = 'mergedSiblings';
+
+/// How many of those hashes are kept for an item: the newest.
+const _hadLimit = 16;
 
 /// The files a [KmScopeSync.pushEntry] of an engine with no store of its own can send: none. An entry that names files this phone
 /// can't read is written without them and says so in the result.
@@ -259,13 +262,16 @@ class KmScopeSync {
     if (result.ciphertextHash.isEmpty) {
       return result;
     }
-    work.items[itemId] = KmCachedItem(
-      revision: result.revision,
-      kind: entry.kind,
-      keyVersion: crypto.keyVersion,
-      hash: result.ciphertextHash,
-      entry: result.entry.json,
-      entryId: kmEntryId(entry),
+    work.items[itemId] = _carrying(
+      KmCachedItem(
+        revision: result.revision,
+        kind: entry.kind,
+        keyVersion: crypto.keyVersion,
+        hash: result.ciphertextHash,
+        entry: result.entry.json,
+        entryId: kmEntryId(entry),
+      ),
+      cached,
     );
     await _signManifest(work);
     work.items.removeWhere((_, item) => item.deleted && (item.deletedAt ?? now) < now - tombstoneTtlMs);
@@ -334,7 +340,7 @@ class KmScopeSync {
     // An item new here names no file of another owner's item
     final mergedDoc = kmWithoutForeignFiles(merged.doc, isNew: (id) => _isNew(work, kmItemId(id, owner)));
 
-    final plan = _plan(work, local, mergedDoc, forced: joined);
+    final plan = _plan(work, local, mergedDoc, forced: joined.write);
     final guard = checkRemovals(
       removals: plan.removals,
       removedHere: plan.removedHere,
@@ -352,7 +358,6 @@ class KmScopeSync {
 
     var doc = mergedDoc;
     var wrote = await _send(work, plan.writes, now);
-    await _resolve(joined, plan.writes);
     final files = this.files;
     if (files != null) {
       files.refused
@@ -397,6 +402,8 @@ class KmScopeSync {
     await _tagStored(work, now);
     work.knew = kmKnownKinds();
     await saveCache(work);
+    // Only once the writes are listed and what this phone had of each item is stored: a resolve that fails is made again from there
+    await _resolve(joined.resolve, plan.writes);
     // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
     await files?.download(doc, itemIdOf: (id) => kmItemId(id, owner));
 
@@ -520,26 +527,44 @@ class KmScopeSync {
       if (wire.revision == existing.revision && sum == existing.hash && !reopen.contains(wire.id)) return;
     }
     if (wire.deleted) {
-      work.items[wire.id] = KmCachedItem(
-        revision: wire.revision,
-        kind: wire.kind,
-        keyVersion: wire.keyVersion,
-        hash: '',
-        entryId: existing?.entryId,
-        // The server's own date when it gives one; else the last sync before this phone saw the deletion. Not before the
-        // copy this phone held was last edited, nor so old that the cleaning drops it, nor in the future: nothing signs it
-        deletedAt: clampedDeletedAt(
-          wire: wire.deletedAt,
-          existing: existing?.deletedAt,
-          seenAt: seenAt,
-          lastEdit: asInt(existing?.entry?['updatedAt']) ?? asInt(existing?.entry?['addedAt']),
-          now: now,
+      work.items[wire.id] = _carrying(
+        KmCachedItem(
+          revision: wire.revision,
+          kind: wire.kind,
+          keyVersion: wire.keyVersion,
+          hash: '',
+          entryId: existing?.entryId,
+          // The server's own date when it gives one; else the last sync before this phone saw the deletion. Not before the
+          // copy this phone held was last edited, nor so old that the cleaning drops it, nor in the future: nothing signs it
+          deletedAt: clampedDeletedAt(
+            wire: wire.deletedAt,
+            existing: existing?.deletedAt,
+            seenAt: seenAt,
+            lastEdit: asInt(existing?.entry?['updatedAt']) ?? asInt(existing?.entry?['addedAt']),
+            now: now,
+          ),
         ),
+        existing,
       );
       return;
     }
-    work.items[wire.id] = await _open(wire, sum, existing);
+    work.items[wire.id] = _carrying(await _open(wire, sum, existing), existing);
   }
+
+  /// The hashes this phone had of [item] ([_hadKey]).
+  List<String> _had(KmCachedItem item) {
+    final had = item.extra[_hadKey];
+    return [if (had is List<Object?>) ...had.whereType<String>()];
+  }
+
+  /// [next] with the hashes this phone had of the item it replaces: those [before] listed, and its own when it was applied.
+  KmCachedItem _carrying(KmCachedItem next, KmCachedItem? before) {
+    if (before == null) return next;
+    final had = <String>{..._had(before), if (before.applied) before.hash}..remove(next.hash);
+    return had.isEmpty ? next : next.withExtra({...next.extra, _hadKey: _newest(had)});
+  }
+
+  List<String> _newest(Iterable<String> had) => had.skip(max(0, had.length - _hadLimit)).toList();
 
   /// The item as the cache holds it: its entry opened, or marked opaque when this version doesn't read it
   /// (another owner, another format, a kind it doesn't know, an item that doesn't open or whose entry's
@@ -601,21 +626,30 @@ class KmScopeSync {
   ///
   /// A lower-revision sibling is never merged: it may be a replay of an old revision. It is left out, and dropped by the
   /// resolve, only when this phone can show it had it already: it is the copy the last run held ([stored], same revision and
-  /// hash), or one this phone merged before and couldn't resolve yet. Any other may be a genuine write a replica took, and
-  /// a resolve would delete it, so the whole set is left unmerged and unresolved. So is one with a deleted sibling, a
-  /// higher revision than the manifest-verified head, another kind or entry, or a version that doesn't open.
-  Future<Set<String>> _mergeSiblings(KmCache work, KmCache stored, List<KmSiblingSet> sets, int now) async {
-    final ids = <String>{};
+  /// hash), or one whose hash this phone kept ([_hadKey]). Any other may be a genuine write a replica took, and a resolve
+  /// would delete it, so the set is left unresolved; the same-revision ones beside it are still merged, and the head written
+  /// when that changed it. A set with a deleted sibling, a higher revision than the manifest-verified head, another kind or
+  /// entry, or a version that doesn't open is left alone altogether.
+  ///
+  /// Returns the items to write whatever the merge changed, and those of them whose sets to resolve.
+  Future<({Set<String> write, Set<String> resolve})> _mergeSiblings(
+    KmCache work,
+    KmCache stored,
+    List<KmSiblingSet> sets,
+    int now,
+  ) async {
+    final write = <String>{};
+    final resolve = <String>{};
     for (final set in sets) {
       final head = work.items[set.itemId];
       if (head == null || !head.applied) {
         continue;
       }
       final held = stored.items[set.itemId];
-      final before = head.extra[_mergedKey];
-      final merged = <String>[if (before is List<Object?>) ...before.whereType<String>()];
+      final had = <String>{..._had(head)};
       var ours = (kind: head.kind, json: head.entry!);
       var readable = true;
+      var blocked = false;
       for (final version in set.versions) {
         if (version.kind != head.kind) {
           readable = false;
@@ -627,8 +661,10 @@ class KmScopeSync {
           break;
         }
         final sum = b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes);
-        if (version.revision < head.revision &&
-            ((held != null && held.revision == version.revision && held.hash == sum) || merged.contains(sum))) {
+        if (version.revision < head.revision) {
+          if (!((held != null && held.revision == version.revision && held.hash == sum) || had.contains(sum))) {
+            blocked = true;
+          }
           continue;
         }
         if (version.revision != head.revision) {
@@ -641,15 +677,20 @@ class KmScopeSync {
           break;
         }
         ours = (kind: head.kind, json: await _joined(ours, (kind: head.kind, json: opened.entry!), now));
-        merged.add(sum);
+        had.add(sum);
       }
       if (!readable) {
         continue;
       }
-      work.items[set.itemId] = head.withEntry(ours.json, more: {if (merged.isNotEmpty) _mergedKey: merged});
-      ids.add(set.itemId);
+      work.items[set.itemId] = head.withEntry(ours.json, more: {if (had.isNotEmpty) _hadKey: _newest(had)});
+      if (!blocked) {
+        resolve.add(set.itemId);
+        write.add(set.itemId);
+      } else if (canonical(ours.json) != canonical(head.entry)) {
+        write.add(set.itemId);
+      }
     }
-    return ids;
+    return (write: write, resolve: resolve);
   }
 
   /// [ours] and [theirs], two versions of one entry, as one: `mergeScope`'s, with the key copies combined first.
@@ -923,9 +964,9 @@ class KmScopeSync {
                 hash: b64urlEncode(hash.sha256.convert(sent.ciphertext!).bytes),
                 entry: write.json,
                 entryId: write.json!['id'] as String,
-                // Kept through the write: a resolve that can't be done yet meets these siblings again
-                extra: {_mergedKey: ?cached?.extra[_mergedKey]},
               );
+        // What this phone had of the item stays known: a resolve that can't be done yet meets these siblings again
+        work.items[sent.id] = _carrying(work.items[sent.id]!, cached);
         // The server holds this revision's tags, or there are none to hold
         if (matching != null &&
             !sent.deleted &&
