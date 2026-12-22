@@ -630,6 +630,7 @@ class KmSpaceSync {
       final work = stored.copy();
       await _pull(work, SpaceItemCrypto(space: space, keyring: old), chain, now);
       await _checkManifest(work, stored, chain, now);
+      var baseline = work.copy();
 
       var rotated = <KeyRef>{};
       var keyring = old;
@@ -717,6 +718,7 @@ class KmSpaceSync {
       // Nothing marked is a replacement that stopped, or none: the keys opened through the chain are the new ones
 
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
+      final ownWrites = <String, ({int revision, String hash})>{};
       var rewritten = 0;
       var batches = 0;
       var wrote = false;
@@ -750,18 +752,54 @@ class KmSpaceSync {
                 json: work.items[id]!.entry,
               ),
           ];
+          void recordOwnWrites() {
+            for (final write in writes) {
+              final item = work.items[write.id];
+              if (item != null && !item.deleted && item.revision == write.revision) {
+                ownWrites[write.id] = (revision: item.revision, hash: item.hash);
+              }
+            }
+          }
+
           try {
             await _send(work, writes, crypto, keyring, now);
           } on KmError catch (e) {
             if (e.problem != KmProblem.stale) {
               rethrow;
             }
+            recordOwnWrites();
             // Another writer got there first: read the space again, take what it wrote, and plan again
             await _pull(work, crypto, chain, now);
-            await _checkManifest(work, stored, chain, now);
+            // Items this run already re-wrapped in an earlier batch are not yet in the server's manifest because
+            // _signManifest waits for the last batch; restore them to listed() when the server echoed them unchanged.
+            final unchangedOwn = <String>{
+              for (final MapEntry(key: id, value: own) in ownWrites.entries)
+                if (!work.staged.containsKey(id) &&
+                    work.items[id] != null &&
+                    !work.items[id]!.deleted &&
+                    work.items[id]!.revision == own.revision &&
+                    work.items[id]!.hash == own.hash &&
+                    work.items[id]!.heldSince == null &&
+                    work.items[id]!.extra[_heldKey] != true)
+                  id,
+            };
+            await _checkManifest(work, baseline, chain, now);
+            for (final id in unchangedOwn) {
+              final item = work.items[id];
+              final own = ownWrites[id]!;
+              if (item != null && !item.deleted && item.revision == own.revision && item.hash == own.hash) {
+                work.items[id] = item.listed();
+              }
+            }
+            ownWrites.removeWhere((id, own) {
+              final item = work.items[id];
+              return item == null || item.deleted || item.revision != own.revision || item.hash != own.hash;
+            });
+            baseline = work.copy();
             lostRace = true;
             continue;
           }
+          recordOwnWrites();
           wrote = true;
           rewritten += chunk.length;
           batches++;

@@ -348,21 +348,21 @@ class _SpaceRig {
     return result;
   }
 
-  SpaceItemCrypto _itemCrypto() => SpaceItemCrypto(
+  SpaceItemCrypto _itemCrypto({int keyVersion = 1, Uint8List? key}) => SpaceItemCrypto(
     space: space,
     keyring: SpaceKeyring.fromKeys(
       space: space,
       member: alice.id,
-      spaceKeyVersion: 1,
+      spaceKeyVersion: keyVersion,
       spaceKey: Uint8List.fromList(spaceKey),
       collectionKeys: {
-        collection: {1: Uint8List.fromList(collectionKey)},
+        collection: {keyVersion: Uint8List.fromList(key ?? collectionKey)},
       },
     ),
   );
 
-  Future<SpaceSealedItem> sealLogin(Login login, {required int revision}) async {
-    final crypto = _itemCrypto();
+  Future<SpaceSealedItem> sealLogin(Login login, {required int revision, int keyVersion = 1, Uint8List? key}) async {
+    final crypto = _itemCrypto(keyVersion: keyVersion, key: key);
     try {
       return await crypto.sealItem(
         itemId: kmItemId(login.id, owner),
@@ -402,7 +402,9 @@ void main() {
   final space = uuid(0x5a);
   final everyone = uuid(0xe0);
   final spaceKey = _seq(32, 11);
+  final spaceKeyV2 = _seq(32, 12);
   final everyoneKey = _seq(32, 42);
+  final everyoneKeyV2 = _seq(32, 43);
   late Person alice;
   late Person bob;
   late Uint8List aliceKx1Priv;
@@ -415,8 +417,12 @@ void main() {
     aliceSig1Priv = _seq(64, 53);
     alice = Person(1, kx1PublicKey: await Kx1.publicKeyOf(aliceKx1Priv));
     bob = Person(2, kx1PublicKey: await Kx1.publicKeyOf(bobKx1Priv));
-    seals = SealRegistry(space, keyOf: (ref, version) => Uint8List.fromList(ref.isSpace ? spaceKey : everyoneKey));
-    await seals.prepare(keys: [const KeyRef.space(), KeyRef.collection(everyone)], versions: [1], people: [alice, bob]);
+    seals = SealRegistry(
+      space,
+      keyOf: (ref, version) =>
+          Uint8List.fromList(ref.isSpace ? (version == 1 ? spaceKey : spaceKeyV2) : (version == 1 ? everyoneKey : everyoneKeyV2)),
+    );
+    await seals.prepare(keys: [const KeyRef.space(), KeyRef.collection(everyone)], versions: [1, 2], people: [alice, bob]);
   });
 
   Future<_SpaceRig> newRig() async {
@@ -658,5 +664,155 @@ void main() {
     expect(cached.entry?['password'], 'pw-2');
     expect(cached.heldSince, isNull);
     expect(second.doc.logins.single.password, 'pw-2');
+  });
+
+  test('multi-batch replaceKeys 409 retry keeps earlier batch writes listed and signs them into the manifest', () async {
+    final rig = await newRig();
+    final ids = [uuid(0x111), uuid(0x112), uuid(0x113), uuid(0x114)];
+    final itemIds = [for (final id in ids) kmItemId(id, rig.owner)];
+    final v1Sealed = <SpaceSealedItem>[];
+    for (var i = 0; i < ids.length; i++) {
+      final sealed = await rig.sealLogin(_login(ids[i], name: 'Item $i', password: 'pw-$i'), revision: 1);
+      v1Sealed.add(sealed);
+      rig.server.putSealed(id: itemIds[i], kind: KmKind.login, collectionId: everyone, revision: 1, sealed: sealed);
+    }
+    rig.server.setManifest(alice, 1, [
+      for (var i = 0; i < ids.length; i++)
+        ServerItemState.live(itemId: uuidBytes(itemIds[i]), revision: 1, ciphertext: v1Sealed[i].ciphertext),
+    ]);
+    await rig.runSync();
+
+    // Rotate space and collection keys to version 2 (resuming re-wrap across 4 stale items)
+    rig.chain
+      ..remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)])
+      ..keys(alice, [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    // Pre-seal concurrent v2 writes for item 2 and item 4 that will trigger 409 on batch 2 and again on retry
+    final concurrent2 = await rig.sealLogin(
+      _login(ids[1], name: 'Item 1', password: 'other-writer-1', updatedAt: 2000),
+      revision: 2,
+      keyVersion: 2,
+      key: everyoneKeyV2,
+    );
+    final concurrent4 = await rig.sealLogin(
+      _login(ids[3], name: 'Item 3', password: 'other-writer-3', updatedAt: 2000),
+      revision: 2,
+      keyVersion: 2,
+      key: everyoneKeyV2,
+    );
+
+    var batchCalls = 0;
+    final outcome = await rig.sync.replaceKeys(
+      now: rig.nowMs + 1000,
+      readNames: (_, _) async => const {},
+      batchSize: 1,
+      onBatch: (done, total) {
+        batchCalls++;
+        if (batchCalls == 1) {
+          // Batch 1 just wrote item 1 at rev 2; another writer beats us on item 2 and signs counter 2 (still listing item 1 at rev 1)
+          rig.server.putSealed(id: itemIds[1], kind: KmKind.login, collectionId: everyone, revision: 2, sealed: concurrent2);
+          rig.server.setManifest(alice, 2, [
+            ServerItemState.live(itemId: uuidBytes(itemIds[0]), revision: 1, ciphertext: v1Sealed[0].ciphertext),
+            ServerItemState.live(itemId: uuidBytes(itemIds[1]), revision: 2, ciphertext: concurrent2.ciphertext),
+            ServerItemState.live(itemId: uuidBytes(itemIds[2]), revision: 1, ciphertext: v1Sealed[2].ciphertext),
+            ServerItemState.live(itemId: uuidBytes(itemIds[3]), revision: 1, ciphertext: v1Sealed[3].ciphertext),
+          ]);
+        } else if (batchCalls == 2) {
+          // Batch 1 of retry just wrote item 3 at rev 2; another writer beats us on item 4 and signs counter 3
+          rig.server.putSealed(id: itemIds[3], kind: KmKind.login, collectionId: everyone, revision: 2, sealed: concurrent4);
+          rig.server.setManifest(alice, 3, [
+            ServerItemState.live(itemId: uuidBytes(itemIds[0]), revision: 1, ciphertext: v1Sealed[0].ciphertext),
+            ServerItemState.live(itemId: uuidBytes(itemIds[1]), revision: 2, ciphertext: concurrent2.ciphertext),
+            ServerItemState.live(itemId: uuidBytes(itemIds[2]), revision: 1, ciphertext: v1Sealed[2].ciphertext),
+            ServerItemState.live(itemId: uuidBytes(itemIds[3]), revision: 2, ciphertext: concurrent4.ciphertext),
+          ]);
+        }
+      },
+    );
+
+    expect(outcome.rewritten, 2);
+    expect(outcome.held, 0);
+    expect(outcome.batches, 2);
+
+    // Every item — including Batch 1's item 1 and retry Batch 1's item 3 — is listed, unheld, and in the signed manifest
+    final finalManifest = rig.server.manifest!;
+    expect(finalManifest.counter, 4);
+    for (final id in itemIds) {
+      final cached = rig.cache.items[id]!;
+      final onServer = rig.server.items[id]!;
+      expect(cached.revision, 2);
+      expect(cached.keyVersion, 2);
+      expect(cached.heldSince, isNull);
+      expect(cached.hash, onServer.ciphertextHashB64);
+      final entry = finalManifest.entryFor(uuidBytes(id));
+      expect(entry, isNotNull);
+      expect(entry!.revision, 2);
+      expect(b64urlEncode(entry.ciphertextHash), onServer.ciphertextHashB64);
+    }
+  });
+
+  test('multi-batch replaceKeys compares a second 409 against the manifest verified on the first 409', () async {
+    final rig = await newRig();
+    final ids = [uuid(0x115), uuid(0x116), uuid(0x117), uuid(0x118)];
+    final itemIds = [for (final id in ids) kmItemId(id, rig.owner)];
+    final v1Sealed = <SpaceSealedItem>[];
+    for (var i = 0; i < ids.length; i++) {
+      final sealed = await rig.sealLogin(_login(ids[i], name: 'Item $i', password: 'pw-$i'), revision: 1);
+      v1Sealed.add(sealed);
+      rig.server.putSealed(id: itemIds[i], kind: KmKind.login, collectionId: everyone, revision: 1, sealed: sealed);
+    }
+    final manifestV1 = [
+      for (var i = 0; i < ids.length; i++)
+        ServerItemState.live(itemId: uuidBytes(itemIds[i]), revision: 1, ciphertext: v1Sealed[i].ciphertext),
+    ];
+    rig.server.setManifest(alice, 1, manifestV1);
+    await rig.runSync();
+
+    rig.chain
+      ..remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)])
+      ..keys(alice, [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    final concurrent2 = await rig.sealLogin(
+      _login(ids[1], name: 'Item 1', password: 'other-1', updatedAt: 2000),
+      revision: 2,
+      keyVersion: 2,
+      key: everyoneKeyV2,
+    );
+    final concurrent4 = await rig.sealLogin(
+      _login(ids[3], name: 'Item 3', password: 'other-3', updatedAt: 2000),
+      revision: 2,
+      keyVersion: 2,
+      key: everyoneKeyV2,
+    );
+
+    var batchCalls = 0;
+    await expectLater(
+      rig.sync.replaceKeys(
+        now: rig.nowMs + 1000,
+        readNames: (_, _) async => const {},
+        batchSize: 1,
+        onBatch: (done, total) {
+          batchCalls++;
+          if (batchCalls == 1) {
+            rig.server.putSealed(id: itemIds[1], kind: KmKind.login, collectionId: everyone, revision: 2, sealed: concurrent2);
+            rig.server.setManifest(alice, 2, [
+              ServerItemState.live(itemId: uuidBytes(itemIds[0]), revision: 1, ciphertext: v1Sealed[0].ciphertext),
+              ServerItemState.live(itemId: uuidBytes(itemIds[1]), revision: 2, ciphertext: concurrent2.ciphertext),
+              ServerItemState.live(itemId: uuidBytes(itemIds[2]), revision: 1, ciphertext: v1Sealed[2].ciphertext),
+              ServerItemState.live(itemId: uuidBytes(itemIds[3]), revision: 1, ciphertext: v1Sealed[3].ciphertext),
+            ]);
+          } else if (batchCalls == 2) {
+            // Trigger a second 409 while rolling the server manifest back from counter 2 to counter 1
+            rig.server.putSealed(id: itemIds[3], kind: KmKind.login, collectionId: everyone, revision: 2, sealed: concurrent4);
+            rig.server.setManifest(alice, 1, manifestV1);
+          }
+        },
+      ),
+      throwsA(
+        isA<SpaceSyncError>()
+            .having((e) => e.issue, 'issue', SpaceSyncIssue.older)
+            .having((e) => e.manifest, 'manifest', SpaceManifestProblem.rolledBack),
+      ),
+    );
   });
 }
