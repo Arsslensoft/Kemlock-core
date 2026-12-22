@@ -1,0 +1,27 @@
+{
+  "v": 2,
+  "anchors": {
+    "00000000-0000-4000-8000-000000000010": {
+      "epoch": 1,
+      "links": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ",
+      "compared": true
+    }
+  },
+  "anchorOwners": {
+    "00000000-0000-4000-8000-000000000010": {
+      "seq": 1,
+      "link": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "owners": {
+        "00000000-0000-4000-8000-000000000001": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"
+      }
+    }
+  },
+  "exportPolicies": {
+    "00000000-0000-4000-8000-000000000010": {
+      "disableExport": true,
+      "epoch": 1,
+      "seq": 1,
+      "at": 1732000000000
+    }
+  }
+}

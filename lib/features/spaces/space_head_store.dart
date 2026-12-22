@@ -76,6 +76,9 @@ const keySpaceAnchorsSynced = 'backmycodes_space_anchors';
 /// The version of the value.
 const spaceAnchorsFormat = 2;
 
+/// The version of the `forgotten` tombstones member.
+const spaceAnchorsForgottenFormat = 1;
+
 /// What the last verified chain of a space said of exporting its items, as this account read it: [disableExport], from the
 /// chain's record [seq] of its [epoch], read at [at] (milliseconds since the epoch).
 final class RememberedExportPolicy {
@@ -142,11 +145,21 @@ final class SpaceAnchors {
     this.extra = const {},
     Set<String> compared = const {},
     Map<String, RememberedExportPolicy> exportPolicies = const {},
+    Map<String, int> forgotten = const {},
+    Map<String, int> rememberedAt = const {},
   ]) : _anchors = Map.unmodifiable(anchors),
        // A record of a comparison means nothing without the anchor it was made for, nor does a remembered export policy
        _compared = Set.unmodifiable(compared.where(anchors.containsKey)),
        _exportPolicies = Map.unmodifiable({
          for (final entry in exportPolicies.entries)
+           if (anchors.containsKey(entry.key)) entry.key: entry.value,
+       }),
+       _forgotten = Map.unmodifiable({
+         for (final entry in forgotten.entries)
+           if (!anchors.containsKey(entry.key)) entry.key: entry.value,
+       }),
+       _rememberedAt = Map.unmodifiable({
+         for (final entry in rememberedAt.entries)
            if (anchors.containsKey(entry.key)) entry.key: entry.value,
        });
 
@@ -187,8 +200,17 @@ final class SpaceAnchors {
         read[key] = ChainAnchor.fromJson(value);
       }
     }
-    final extra = extraKeys(json, const {'v', 'anchors', _exportPoliciesKey, _anchorOwnersKey});
-    return SpaceAnchors(_withOwners(read, json[_anchorOwnersKey]), extra, compared, _readPolicies(json[_exportPoliciesKey]));
+    final withOwners = _withOwners(read, json[_anchorOwnersKey]);
+    final forgotten = _readForgotten(json[_forgottenKey]);
+    final rememberedAt = _readRememberedAt(json[_rememberedAtKey]);
+    // Resolve overlap if an older build kept `forgotten` in `extra` alongside a stale anchor
+    for (final MapEntry(key: space, value: forgottenAt) in forgotten.entries) {
+      if (withOwners.containsKey(space) && forgottenAt >= (rememberedAt[space] ?? 0)) {
+        withOwners.remove(space);
+      }
+    }
+    final extra = extraKeys(json, const {'v', 'anchors', _exportPoliciesKey, _anchorOwnersKey, _forgottenKey, _rememberedAtKey});
+    return SpaceAnchors(withOwners, extra, compared, _readPolicies(json[_exportPoliciesKey]), forgotten, rememberedAt);
   }
 
   /// [anchors] with the Owners of the `anchorOwners` member, each only for an anchor still at the record they were taken at.
@@ -255,6 +277,49 @@ final class SpaceAnchors {
     return policies;
   }
 
+  /// Reads the versioned `forgotten` member: `{"v": 1, "spaces": {<uuid>: <forgottenAt epoch ms>}}`. A future
+  /// version (`v > spaceAnchorsForgottenFormat`) throws [MalformedException] so this build never overwrites it.
+  static Map<String, int> _readForgotten(Object? json) {
+    if (json == null) {
+      return const {};
+    }
+    if (json is! Map<String, Object?>) {
+      return const {};
+    }
+    final version = json['v'];
+    if (version is int && version > spaceAnchorsForgottenFormat) {
+      throw MalformedException('the forgotten space anchors are of version $version');
+    }
+    if (version != spaceAnchorsForgottenFormat) {
+      return const {};
+    }
+    final spaces = json['spaces'];
+    if (spaces is! Map<String, Object?>) {
+      return const {};
+    }
+    final out = <String, int>{};
+    for (final MapEntry(:key, :value) in spaces.entries) {
+      if (isUuidText(key) && value is int && value >= 0) {
+        out[key] = value;
+      }
+    }
+    return out;
+  }
+
+  /// Reads the `rememberedAt` member: `{<uuid>: <epoch ms>}`. Malformed entries are ignored.
+  static Map<String, int> _readRememberedAt(Object? json) {
+    if (json is! Map<String, Object?>) {
+      return const {};
+    }
+    final out = <String, int>{};
+    for (final MapEntry(:key, :value) in json.entries) {
+      if (isUuidText(key) && value is int && value >= 0) {
+        out[key] = value;
+      }
+    }
+    return out;
+  }
+
   static const _comparedKey = 'compared';
 
   /// The top-level member that carries the remembered export policies. Not a field of each space's entry: a build from before
@@ -265,16 +330,33 @@ final class SpaceAnchors {
   /// The top-level member that carries the Owners of each anchor, for the same reason.
   static const _anchorOwnersKey = 'anchorOwners';
 
+  /// The versioned top-level member that carries forgotten-space tombstones so leaving a space propagates across synced copies.
+  static const _forgottenKey = 'forgotten';
+
+  /// The top-level member that records when each live anchor was remembered, so re-joining a space overrides an older tombstone.
+  static const _rememberedAtKey = 'rememberedAt';
+
   final Map<String, ChainAnchor> _anchors;
   final Set<String> _compared;
   final Map<String, RememberedExportPolicy> _exportPolicies;
+  final Map<String, int> _forgotten;
+  final Map<String, int> _rememberedAt;
 
   /// Keys this version doesn't know, kept as they were.
   final Map<String, Object?> extra;
 
   Map<String, ChainAnchor> get anchors => _anchors;
 
+  /// Spaces forgotten on this or a synced device, mapped to their tombstone timestamp (epoch ms).
+  Map<String, int> get forgotten => _forgotten;
+
+  /// Whether [space] currently carries a forgotten-space tombstone.
+  bool isForgotten(String space) => _forgotten.containsKey(space);
+
   int get length => _anchors.length;
+
+  /// Whether there are no anchors, no forgotten-space tombstones, and no unknown keys to carry.
+  bool get isEmpty => _anchors.isEmpty && _forgotten.isEmpty && extra.isEmpty;
 
   /// The anchor accepted for [space], or null.
   ChainAnchor? of(String space) => _anchors[space];
@@ -285,13 +367,48 @@ final class SpaceAnchors {
   ///
   /// [compared] is true only where a fingerprint was just compared, and the record then stays with the space. False keeps
   /// what was recorded before and never makes the record: remembering a chain that was only read leaves it uncompared.
-  SpaceAnchors remembering(String space, ChainAnchor anchor, {bool afterFence = false, bool compared = false}) {
+  /// Joining a new or previously forgotten space clears any tombstone and stamps [at] (defaulting to now, strictly above
+  /// any prior tombstone) so re-joining propagates across synced copies. Advancing an already-live space leaves its
+  /// `rememberedAt` timestamp unchanged so a routine sync on a lagging device cannot resurrect a space another device forgot.
+  SpaceAnchors remembering(String space, ChainAnchor anchor, {bool afterFence = false, bool compared = false, int? at}) {
     final held = _anchors[space];
     final wasCompared = _compared.contains(space);
     if (held != null && !afterFence && held.seq > anchor.seq) {
-      return compared && !wasCompared ? SpaceAnchors(_anchors, extra, {..._compared, space}, _exportPolicies) : this;
+      return compared && !wasCompared
+          ? SpaceAnchors(_anchors, extra, {..._compared, space}, _exportPolicies, _forgotten, _rememberedAt)
+          : this;
     }
-    return SpaceAnchors({..._anchors, space: anchor}, extra, {..._compared, if (compared) space}, _exportPolicies);
+    if (held != null) {
+      // Routine head advancement for an already-live space: keep `_rememberedAt` unchanged so a lagging device
+      // syncing the space cannot stamp a newer timestamp and resurrect a space another device already forgot.
+      return SpaceAnchors(
+        {..._anchors, space: anchor},
+        extra,
+        {..._compared, if (compared) space},
+        _exportPolicies,
+        _forgotten,
+        _rememberedAt,
+      );
+    }
+    final prevForgotten = _forgotten[space];
+    var stamped = at ?? DateTime.now().millisecondsSinceEpoch;
+    if (prevForgotten != null && stamped <= prevForgotten) {
+      stamped = prevForgotten + 1;
+    }
+    final nextForgotten = prevForgotten == null
+        ? _forgotten
+        : {
+            for (final entry in _forgotten.entries)
+              if (entry.key != space) entry.key: entry.value,
+          };
+    return SpaceAnchors(
+      {..._anchors, space: anchor},
+      extra,
+      {..._compared, if (compared) space},
+      _exportPolicies,
+      nextForgotten,
+      {..._rememberedAt, space: stamped},
+    );
   }
 
   /// The export policy remembered for [space], or null.
@@ -307,12 +424,13 @@ final class SpaceAnchors {
     if (held != null && !policy.supersedes(held)) {
       return this;
     }
-    return SpaceAnchors(_anchors, extra, _compared, {..._exportPolicies, space: policy});
+    return SpaceAnchors(_anchors, extra, _compared, {..._exportPolicies, space: policy}, _forgotten, _rememberedAt);
   }
 
   /// These anchors with the export policies of [other] as well, the one from the chain further on where both have one
   /// ([RememberedExportPolicy.newer]). The anchors themselves are these.
-  SpaceAnchors withPoliciesOf(SpaceAnchors other) => SpaceAnchors(_anchors, extra, _compared, _policiesWith(other));
+  SpaceAnchors withPoliciesOf(SpaceAnchors other) =>
+      SpaceAnchors(_anchors, extra, _compared, _policiesWith(other), _forgotten, _rememberedAt);
 
   Map<String, RememberedExportPolicy> _policiesWith(SpaceAnchors other) {
     final merged = {..._exportPolicies};
@@ -351,47 +469,91 @@ final class SpaceAnchors {
     final merged = <String, ChainAnchor>{};
     final compared = <String>{};
     final forked = <String>{};
-    for (final space in {..._anchors.keys, ...other._anchors.keys}) {
+    final forgotten = <String, int>{};
+    final rememberedAt = <String, int>{};
+    final allSpaces = {..._anchors.keys, ...other._anchors.keys, ..._forgotten.keys, ...other._forgotten.keys};
+    for (final space in allSpaces) {
       final mine = _anchors[space];
       final theirs = other._anchors[space];
-      final minesCompared = _compared.contains(space);
-      final theirsCompared = other._compared.contains(space);
-      if (mine == null || theirs == null) {
-        merged[space] = (mine ?? theirs)!;
-        if (mine == null ? theirsCompared : minesCompared) {
+      final myForgotten = _forgotten[space];
+      final theirForgotten = other._forgotten[space];
+      final latestForgotten = myForgotten == null
+          ? theirForgotten
+          : theirForgotten == null
+          ? myForgotten
+          : (myForgotten >= theirForgotten ? myForgotten : theirForgotten);
+      final myRemembered = mine == null ? null : (_rememberedAt[space] ?? 0);
+      final theirRemembered = theirs == null ? null : (other._rememberedAt[space] ?? 0);
+      final latestRemembered = myRemembered == null
+          ? theirRemembered
+          : theirRemembered == null
+          ? myRemembered
+          : (myRemembered >= theirRemembered ? myRemembered : theirRemembered);
+
+      // A tombstone at or after the latest anchor timestamp suppresses resurrection across synced copies.
+      if (latestForgotten != null && (latestRemembered == null || latestForgotten >= latestRemembered)) {
+        forgotten[space] = latestForgotten;
+        continue;
+      }
+
+      // Only anchors strictly newer than any tombstone participate (explicit re-join clears the tombstone).
+      final activeMine = mine != null && (latestForgotten == null || (myRemembered ?? 0) > latestForgotten) ? mine : null;
+      final activeTheirs = theirs != null && (latestForgotten == null || (theirRemembered ?? 0) > latestForgotten) ? theirs : null;
+      final minesCompared = activeMine != null && _compared.contains(space);
+      final theirsCompared = activeTheirs != null && other._compared.contains(space);
+
+      final activeMyTs = activeMine != null ? _rememberedAt[space] : null;
+      final activeTheirTs = activeTheirs != null ? other._rememberedAt[space] : null;
+      final keptTs = activeMyTs == null
+          ? activeTheirTs
+          : activeTheirTs == null
+          ? activeMyTs
+          : (activeMyTs >= activeTheirTs ? activeMyTs : activeTheirTs);
+      if (keptTs != null) {
+        rememberedAt[space] = keptTs;
+      }
+
+      if (activeMine == null || activeTheirs == null) {
+        merged[space] = (activeMine ?? activeTheirs)!;
+        if (activeMine == null ? theirsCompared : minesCompared) {
           compared.add(space);
         }
         continue;
       }
-      final shared = mine.links.length < theirs.links.length ? mine.links.length : theirs.links.length;
+      final shared = activeMine.links.length < activeTheirs.links.length ? activeMine.links.length : activeTheirs.links.length;
       var agree = true;
       for (var i = 0; i < shared && agree; i++) {
-        agree = constantTimeEquals(mine.links[i], theirs.links[i]);
+        agree = constantTimeEquals(activeMine.links[i], activeTheirs.links[i]);
       }
       if (agree) {
         // At one record the same chain: the copy that keeps the Owners is the one to take
-        final sameRecord = theirs.links.length == mine.links.length;
-        final takeTheirs = theirs.links.length > mine.links.length || (sameRecord && mine.owners == null && theirs.owners != null);
-        merged[space] = takeTheirs ? theirs : mine;
+        final sameRecord = activeTheirs.links.length == activeMine.links.length;
+        final takeTheirs =
+            activeTheirs.links.length > activeMine.links.length ||
+            (sameRecord && activeMine.owners == null && activeTheirs.owners != null);
+        merged[space] = takeTheirs ? activeTheirs : activeMine;
         if (minesCompared || theirsCompared) {
           compared.add(space);
         }
-      } else if (theirs.epoch > mine.epoch) {
-        merged[space] = theirs;
+      } else if (activeTheirs.epoch > activeMine.epoch) {
+        merged[space] = activeTheirs;
         if (theirsCompared) {
           compared.add(space);
         }
       } else {
-        merged[space] = mine;
+        merged[space] = activeMine;
         if (minesCompared) {
           compared.add(space);
         }
-        if (theirs.epoch == mine.epoch) {
+        if (activeTheirs.epoch == activeMine.epoch) {
           forked.add(space);
         }
       }
     }
-    return (anchors: SpaceAnchors(merged, {...other.extra, ...extra}, compared, _policiesWith(other)), forked: forked);
+    return (
+      anchors: SpaceAnchors(merged, {...other.extra, ...extra}, compared, _policiesWith(other), forgotten, rememberedAt),
+      forked: forked,
+    );
   }
 
   /// [ours] and [theirs], two copies of the carried value as the sync reads them, merged by [mergedWith] and written
@@ -400,16 +562,30 @@ final class SpaceAnchors {
   static Map<String, Object?> mergeValues(Object? ours, Object? theirs) =>
       SpaceAnchors.fromJson(ours).mergedWith(SpaceAnchors.fromJson(theirs)).anchors.toJson();
 
-  /// These anchors without [space]'s, for a space this device left or was removed from.
-  SpaceAnchors forgetting(String space) => SpaceAnchors(
-    {
-      for (final entry in _anchors.entries)
-        if (entry.key != space) entry.key: entry.value,
-    },
-    extra,
-    _compared,
-    _exportPolicies,
-  );
+  /// These anchors without [space]'s, for a space this device left or was removed from, recording a tombstone at
+  /// [now] (epoch ms, defaulting to now) so synced copies do not resurrect the forgotten anchor.
+  SpaceAnchors forgetting(String space, [int? now]) {
+    final prevRemembered = _rememberedAt[space];
+    final prevForgotten = _forgotten[space];
+    var stamped = now ?? DateTime.now().millisecondsSinceEpoch;
+    if (prevRemembered != null && stamped <= prevRemembered) {
+      stamped = prevRemembered + 1;
+    }
+    if (prevForgotten != null && stamped < prevForgotten) {
+      stamped = prevForgotten;
+    }
+    return SpaceAnchors(
+      {
+        for (final entry in _anchors.entries)
+          if (entry.key != space) entry.key: entry.value,
+      },
+      extra,
+      _compared,
+      _exportPolicies,
+      {..._forgotten, space: stamped},
+      _rememberedAt,
+    );
+  }
 
   Map<String, Object?> toJson() => {
     'v': spaceAnchorsFormat,
@@ -419,6 +595,8 @@ final class SpaceAnchors {
     ...extra,
     if (_ownersJson(_anchors).isNotEmpty) _anchorOwnersKey: _ownersJson(_anchors),
     if (_exportPolicies.isNotEmpty) _exportPoliciesKey: {for (final MapEntry(:key, :value) in _exportPolicies.entries) key: value.toJson()},
+    if (_forgotten.isNotEmpty) _forgottenKey: {'v': spaceAnchorsForgottenFormat, 'spaces': _forgotten},
+    if (_rememberedAt.isNotEmpty) _rememberedAtKey: _rememberedAt,
   };
 }
 
