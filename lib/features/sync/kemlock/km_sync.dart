@@ -298,7 +298,7 @@ class KmScopeSync {
     final seenAt = min(now, state.lastSyncAt ?? now);
     final siblings = await _pull(work, seenAt, now);
     await _checkManifest(work, stored, now);
-    final joined = await _mergeSiblings(work, stored, siblings, now, seenAt);
+    final joined = await _mergeSiblings(work, siblings, now);
 
     final owner = crypto.owner;
     final localEntries = kmEntriesOf(local);
@@ -318,7 +318,6 @@ class KmScopeSync {
               for (final MapEntry(:key, :value) in work.items.entries)
                 if (value.deleted && value.heldSince == null)
                   Tombstone(id: value.entryId ?? idByUuid[key] ?? key, at: min(value.deletedAt ?? now, now)),
-              ...joined.tombstones,
             ],
     );
     final merged = mergeScope(
@@ -331,7 +330,7 @@ class KmScopeSync {
     // An item new here names no file of another owner's item
     final mergedDoc = kmWithoutForeignFiles(merged.doc, isNew: (id) => _isNew(work, kmItemId(id, owner)));
 
-    final plan = _plan(work, local, mergedDoc, forced: joined.ids);
+    final plan = _plan(work, local, mergedDoc, forced: joined);
     final guard = checkRemovals(
       removals: plan.removals,
       removedHere: plan.removedHere,
@@ -349,7 +348,7 @@ class KmScopeSync {
 
     var doc = mergedDoc;
     var wrote = await _send(work, plan.writes, now);
-    await _resolve(joined.ids, plan.writes);
+    await _resolve(joined, plan.writes);
     final files = this.files;
     if (files != null) {
       files.refused
@@ -590,32 +589,25 @@ class KmScopeSync {
 
   // ─── Siblings ──────────────────────────────────────────────────────────
 
-  /// Merges each item's siblings into its head, on this phone, with the field merge every sync uses: a head that
-  /// is live and readable here is merged with each live sibling it can open (copies changed at the same time are ordered by
-  /// their content, so the result never depends on which is the head), and a deleted
-  /// sibling takes part as a deletion at the time the server dated it, which an edit made after it outlives. The
-  /// merge is put in the cache's copy of the head, so the run's merge sees it as the server's copy, and the item
-  /// is written as the next revision whatever the merge changed, as the server wants before it drops the siblings.
+  /// Merges each item's same-revision siblings into its head, on this phone, with the field merge every sync uses: a head
+  /// that is live and readable here is merged with each live sibling at the head's revision that it can open (copies changed
+  /// at the same time are ordered by their content, so the result never depends on which is the head). The merge is put in
+  /// the cache's copy of the head, so the run's merge sees it as the server's copy, and the item is written as the next
+  /// revision whatever the merge changed, as the server wants before it drops the siblings.
   ///
-  /// A set is left for a version of this app that can read it when its head isn't a live, listed entry here, or a
-  /// version is another kind, another entry, or doesn't open. A version that is a copy of an older revision this phone held is only
-  /// left out of the merge: it is what the head replaced, so one such version never keeps a set from being resolved.
-  Future<({Set<String> ids, List<Tombstone> tombstones})> _mergeSiblings(
-    KmCache work,
-    KmCache stored,
-    List<KmSiblingSet> sets,
-    int now,
-    int seenAt,
-  ) async {
+  /// Only same-revision siblings represent a concurrent write against the manifest-verified head. Any lower-revision sibling
+  /// is a historical version already superseded by the head (or a server replay of an old revision): it is skipped without
+  /// decrypting or merging, while still letting the set resolve so stale siblings are dropped. A deleted sibling, a sibling
+  /// at a higher revision than the manifest-verified head, or one of another kind, another entry, or that doesn't open leaves
+  /// the whole set unresolved.
+  Future<Set<String>> _mergeSiblings(KmCache work, List<KmSiblingSet> sets, int now) async {
     final ids = <String>{};
-    final tombstones = <Tombstone>[];
     for (final set in sets) {
       final head = work.items[set.itemId];
       if (head == null || !head.applied) {
         continue;
       }
       var ours = (kind: head.kind, json: head.entry!);
-      final gone = <Tombstone>[];
       var readable = true;
       for (final version in set.versions) {
         if (version.kind != head.kind) {
@@ -627,15 +619,16 @@ class KmScopeSync {
           readable = false;
           break;
         }
-        final sum = b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes);
-        // A sibling may be of another revision than the head's: a resolution can name one of a higher revision, and a server
-        // that took a write at the head's revision before the head moved on holds a lower one. A lower one that is a copy this
-        // phone held is one the server kept, which a merge would bring back: that version alone is left out of the merge (the head
-        // replaced it, and the resolve below drops it), and the rest of the set is merged as usual
         if (version.revision < head.revision) {
-          final held = stored.items[set.itemId];
-          if (held != null && held.revision == version.revision && held.hash == sum) continue;
+          // Historical or replayed lower revision: never merge back into head, but let the set resolve so it is dropped
+          continue;
         }
+        if (version.revision > head.revision) {
+          // Higher than the manifest-verified head without manifest proof: refuse and leave the set unresolved
+          readable = false;
+          break;
+        }
+        final sum = b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes);
         final opened = await _open(version, sum, null);
         if (!opened.applied || opened.entryId != head.entryId) {
           readable = false;
@@ -648,9 +641,8 @@ class KmScopeSync {
       }
       work.items[set.itemId] = head.withEntry(ours.json);
       ids.add(set.itemId);
-      tombstones.addAll(gone);
     }
-    return (ids: ids, tombstones: tombstones);
+    return ids;
   }
 
   /// [ours] and [theirs], two versions of one entry, as one: `mergeScope`'s, with the key copies combined first.
