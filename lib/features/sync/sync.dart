@@ -386,15 +386,21 @@ Map<String, Object?> withSeenSeq(Map<String, Object?> state, int? seq) => seq ==
 /// written again when that changed. Throws what [WebDav] and
 /// [decryptSyncFile] throw; see [problemOf].
 ///
-/// A file that counts less than [seen], or omits `seq` once [seen] says this
-/// device saw a counted file, is older than one this device saw, as a server
-/// hands back when it means to bring back entries deleted since: it is read
-/// again, as when a write loses a race, and if it is still older or uncounted,
-/// the sync stops with an `older` [SyncFileError] and writes nothing. Before
-/// any count has been seen ([seen] is null), a legacy file without `seq` is
-/// still merged and written back with `seq: 1`. Two devices of this version
-/// can't stop each other: each counts on from the file it read, and a write
-/// that raced another fails on its ETag.
+/// A file that counts less than [seen] is older than one this device saw, as a
+/// server hands back when it means to bring back entries deleted since: it is
+/// read again, as when a write loses a race, and if it is still older, the sync
+/// stops with an `older` [SyncFileError] and writes nothing. Before any count
+/// has been seen ([seen] is null), a legacy file without `seq` is merged, and
+/// counted once it is written. Two devices of this version can't stop each
+/// other: each counts on from the file it read, and a write that raced another
+/// fails on its ETag.
+///
+/// A file without `seq` once [seen] says this device saw a counted one is
+/// refused too, since it may be a replay. An older version of the app that made
+/// the file again writes the same, so this is no dead end: the sync stops with a
+/// [SyncFileProblem.missing] error marked [SyncFileError.uncounted], and with
+/// [allowMissingFile] the file is merged with this device's entries and counted
+/// on from [seen].
 ///
 /// A file that is gone once [seen] says this device saw one is read the same way: the server may have handed back "not found" to
 /// start the file again without the tombstones the other devices wrote, which brings their deleted entries back. It is read again,
@@ -422,10 +428,11 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
     }
     final remoteDoc = remote == null ? null : await decryptSyncFile(remote.text, key);
     final count = remoteDoc?.seq;
-    if (seen != null && remoteDoc != null && (count == null || count < seen)) {
+    final uncounted = seen != null && remoteDoc != null && count == null;
+    if ((uncounted && !allowMissingFile) || (seen != null && count != null && count < seen)) {
       // Perhaps a copy the server hasn't caught up on yet: read it again
       if (attempt < _attempts) continue;
-      throw const SyncFileError(SyncFileProblem.older);
+      throw uncounted ? const SyncFileError(SyncFileProblem.missing, uncounted: true) : const SyncFileError(SyncFileProblem.older);
     }
     final merged = mergeScope(
       await combineKeyCopies(local, remoteDoc, now: at),
@@ -435,7 +442,8 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
       anchors: anchors,
       deletedAt: deletedAt,
     );
-    if (remoteDoc != null && sameDoc(merged.doc, remoteDoc) && _sameAnchors(merged.doc, remoteDoc)) {
+    // An uncounted file the person let in is written even unchanged, or the next run would stop on it again
+    if (remoteDoc != null && !uncounted && sameDoc(merged.doc, remoteDoc) && _sameAnchors(merged.doc, remoteDoc)) {
       return (doc: merged.doc, known: merged.known, seq: count ?? seen);
     }
     final base = max(count ?? 0, seen ?? 0);

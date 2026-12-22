@@ -33,7 +33,7 @@ void main() {
     target = SyncTarget(dav: _dav, file: syncFile, key: b64(key));
   });
 
-  test('a sync file missing seq is refused as older once seq has been seen (L6)', () async {
+  test('a sync file missing seq is refused once seq has been seen, until the person lets it in (L6)', () async {
     final first = await syncScope(webDav, target, Lists(accounts: [_acct('a')]), const [], now: 1000);
     expect(first.seq, 1);
 
@@ -44,10 +44,45 @@ void main() {
 
     await expectLater(
       syncScope(webDav, target, Lists(accounts: [_acct('a')]), first.known, now: 2000, seen: first.seq),
-      throwsA(isA<SyncFileError>().having((e) => e.problem, 'problem', SyncFileProblem.older)),
+      throwsA(
+        isA<SyncFileError>()
+            .having((e) => e.problem, 'problem', SyncFileProblem.missing)
+            .having((e) => e.uncounted, 'uncounted', isTrue),
+      ),
     );
     expect(server.requests.where((r) => r.method == 'PUT').length, writes, reason: 'nothing is written on rollback');
-    expect(problemOf(const SyncFileError(SyncFileProblem.older)), SyncProblem.older);
+    expect(problemOf(const SyncFileError(SyncFileProblem.missing, uncounted: true)), SyncProblem.missing);
+
+    final restarted = await syncScope(
+      webDav,
+      target,
+      Lists(accounts: [_acct('a')]),
+      first.known,
+      now: 3000,
+      seen: first.seq,
+      allowMissingFile: true,
+    );
+    expect(restarted.doc.accounts.map((a) => a.id), unorderedEquals(['a', 'deleted']), reason: 'what the file held is kept');
+    expect(restarted.seq, 2);
+    expect((await decryptSyncFile(server.files[_path]!.text, key)).seq, 2);
+  });
+
+  test('an uncounted file that adds nothing is still counted once the person lets it in', () async {
+    final first = await syncScope(webDav, target, Lists(accounts: [_acct('a')]), const [], now: 1000);
+    server.put(_path, await encryptSyncFile(SyncDoc(accounts: [_acct('a')]), key));
+
+    final restarted = await syncScope(
+      webDav,
+      target,
+      Lists(accounts: [_acct('a')]),
+      first.known,
+      now: 2000,
+      seen: first.seq,
+      allowMissingFile: true,
+    );
+
+    expect(restarted.seq, 2);
+    expect((await decryptSyncFile(server.files[_path]!.text, key)).seq, 2);
   });
 
   test('a sync file with seq below seen is refused as older', () async {

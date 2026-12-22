@@ -78,22 +78,29 @@ enum SyncFileProblem {
   /// scope (`SyncDoc.seq`).
   older,
 
-  /// The file this device saw in the scope is gone from the folder. A fresh start would bring back what the other devices
-  /// deleted, so the sync stops until the person is asked (`syncScope`'s `allowMissingFile`).
+  /// The file this device saw in the scope is gone from the folder, or one with no count is in its place
+  /// ([SyncFileError.uncounted]). A fresh start, or a merge of that file, could bring back what the other devices deleted, so
+  /// the sync stops until the person is asked (`syncScope`'s `allowMissingFile`).
   missing,
 }
 
 /// A sync file that can't be read, and why.
 class SyncFileError implements Exception {
-  const SyncFileError(this.problem);
+  const SyncFileError(this.problem, {this.uncounted = false});
 
   final SyncFileProblem problem;
+
+  /// With [SyncFileProblem.missing]: the folder has a file, but one without the count this device saw, as an older version of
+  /// the app writes when it makes the file again, or as a server replaying an old file hands back. A host may word its
+  /// question for it; `allowMissingFile` then merges that file.
+  final bool uncounted;
 
   String get message => switch (problem) {
     SyncFileProblem.format => 'Not a Kemlock sync file.',
     SyncFileProblem.key => 'Wrong sync passphrase or key.',
     SyncFileProblem.older => 'The sync file is older than one this device already synced.',
-    SyncFileProblem.missing => 'The sync file this device synced before is gone.',
+    SyncFileProblem.missing =>
+      uncounted ? 'The sync file was made again without its count.' : 'The sync file this device synced before is gone.',
   };
 
   @override
