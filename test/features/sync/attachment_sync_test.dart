@@ -8,7 +8,9 @@ import 'dart:typed_data';
 import 'package:kemlock_core/crypto/attachment_core.dart';
 import 'package:kemlock_core/crypto/bytes.dart';
 import 'package:kemlock_core/features/sync/attachment_sync.dart';
+import 'package:kemlock_core/features/sync/sync.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
+import 'package:kemlock_core/features/sync/sync_personal.dart';
 import 'package:kemlock_core/features/sync/webdav.dart';
 import 'package:kemlock_core/models/secure_note.dart';
 import 'package:kemlock_core/models/vault_file.dart';
@@ -290,6 +292,108 @@ void main() {
       final failed = await sync.deleteRemoved(dav, {a.entry.id}, const SyncDoc());
 
       expect(failed, [a.entry.id]);
+    });
+  });
+
+  group('scope isolation (L8)', () {
+    test('scopedAttachmentKey preserves personal ids and isolates space scopes with safe file-store keys', () {
+      const id = 'att-personal-1';
+      expect(scopedAttachmentKey(id), id);
+      expect(scopedAttachmentKey(id, scope: ''), id);
+      expect(scopedAttachmentKey(id, scope: personalScope), id);
+      expect(scopedAttachmentKey(id, scope: kemlockScope), id);
+
+      final spaceA = scopedAttachmentKey(id, scope: 'space-a');
+      final spaceB = scopedAttachmentKey(id, scope: 'space-b');
+      expect(spaceA, isNot(id));
+      expect(spaceB, isNot(id));
+      expect(spaceA, isNot(spaceB));
+      expect(RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(spaceA), isTrue);
+      expect(RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(spaceB), isTrue);
+    });
+
+    test('a space item naming a personal attachment id cannot skip fetch, upload, or overwrite the personal attachment', () async {
+      final personal = await attach(128, name: 'secret.pdf');
+      final spaceSync = sync.forScope('space-1');
+
+      // Space doc references the exact id of the personal attachment
+      final colliding = NoteAttachment(
+        id: personal.entry.id,
+        name: 'spoof.pdf',
+        size: personal.entry.size,
+        key: personal.entry.key,
+        addedAt: 2,
+      );
+      final spaceDoc = SyncDoc(
+        notes: [
+          _note('space-note', [colliding]),
+        ],
+      );
+
+      // Personal scope sees its own attachment as present; space scope sees it as missing
+      expect(await sync.missing(spaceDoc), isEmpty);
+      expect(await spaceSync.missing(spaceDoc), [colliding]);
+
+      // Uploading in the space scope must NOT read or exfiltrate the personal attachment
+      await spaceSync.upload(dav, Lists(notes: spaceDoc.notes));
+      expect(server.blobs.containsKey(pathOf(colliding)), isFalse);
+
+      // Fetching a distinct file under the same id in the space stores it under the space key and keeps personal intact
+      final spaceSealed = await sealAttachment(_bytes(64), name: 'space.bin', now: 10);
+      final spaceAttachment = NoteAttachment(
+        id: personal.entry.id,
+        name: 'space.bin',
+        size: spaceSealed.entry.size,
+        key: spaceSealed.entry.key,
+        sha256: spaceSealed.entry.sha256,
+        addedAt: 10,
+      );
+      server.blobs[pathOf(spaceAttachment)] = spaceSealed.sealed;
+
+      final fetched = await spaceSync.fetch(dav, spaceAttachment);
+      expect(fetched, spaceSealed.sealed);
+      expect(await spaceSync.missing(SyncDoc(notes: [_note('space-note', [spaceAttachment])])), isEmpty);
+      expect(await store.readSealed(vault, personal.entry.id), personal.sealed, reason: 'personal attachment is untouched');
+      expect(await store.readSealed(vault, scopedAttachmentKey(personal.entry.id, scope: 'space-1')), spaceSealed.sealed);
+    });
+
+    test('two spaces naming the same attachment id stay isolated from each other', () async {
+      final sealedA = await sealAttachment(_bytes(40), name: 'a.bin', now: 1);
+      final syncA = sync.forScope('space-a');
+      final syncB = sync.forScope('space-b');
+      await store.writeSealed(vault, syncA.storageKey(sealedA.entry.id), sealedA.sealed);
+
+      final doc = SyncDoc(
+        notes: [
+          _note('n1', [sealedA.entry]),
+        ],
+      );
+      expect(await syncA.missing(doc), isEmpty);
+      expect(await syncB.missing(doc), [sealedA.entry]);
+    });
+
+    test('runWebDavScope with a space scope isolates missing and upload checks from personal attachments', () async {
+      final personal = await attach(64, name: 'mine.bin');
+      const spaceId = 'space-shared';
+      final target = SyncTarget(dav: dav, file: spaceFile(spaceId), key: b64(randomBytes(32)));
+      final local = Lists(
+        notes: [
+          _note('n-space', [personal.entry]),
+        ],
+      );
+
+      final run = await runWebDavScope(
+        webDav: WebDav(server.client),
+        target: target,
+        local: local,
+        state: const ScopeState(known: []),
+        now: 1000,
+        files: sync,
+        scope: spaceId,
+      );
+
+      expect(server.blobs.containsKey(pathOf(personal.entry)), isFalse, reason: 'personal file is not uploaded into space folder');
+      expect(run.missing, [personal.entry], reason: 'space still treats the personal attachment id as missing');
     });
   });
 }

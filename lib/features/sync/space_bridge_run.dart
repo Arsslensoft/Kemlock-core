@@ -73,7 +73,16 @@ Future<BridgedRun> runBridged({
 }) async {
   // The file step on [lists] after [kept] state: the ordinary run of a WebDAV space, or, for a joining phone, one read
   Future<PersonalRun> fileStep(Lists lists, ScopeState kept) => writeFile
-      ? runWebDavScope(webDav: webDav, target: target, local: lists, state: kept, now: now, files: files, fetchFiles: fetchFiles)
+      ? runWebDavScope(
+          webDav: webDav,
+          target: target,
+          local: lists,
+          state: kept,
+          now: now,
+          files: files?.forScope(scope),
+          fetchFiles: fetchFiles,
+          scope: scope,
+        )
       : readWebDavOnce(webDav, target, lists, kept, now);
 
   // 1. The server space first, so a copy it says is closed, or an account that is no member, is known before the file is touched
