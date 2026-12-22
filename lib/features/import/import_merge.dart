@@ -234,16 +234,16 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
     final secret = codeSecret(account);
     final at = secret == null ? null : index[secret];
     if (at == null) {
-      if (liveIds.contains(account.id)) {
-        final fresh = account.copyWith(id: (newId ?? newUuid)());
-        liveIds.add(fresh.id);
-        added.add(fresh);
-      } else {
-        liveIds.add(account.id);
-        added.add(account);
+      final entry = liveIds.contains(account.id) ? account.copyWith(id: (newId ?? newUuid)()) : account;
+      liveIds.add(entry.id);
+      if (secret != null) index[secret] = held.length + added.length;
+      added.add(entry);
+    } else if (at < held.length) {
+      if (raisedCounter(held[at], account) case final counter?) {
+        held[at] = held[at].copyWith(counter: counter);
       }
-    } else if (raisedCounter(held[at], account) case final counter?) {
-      held[at] = held[at].copyWith(counter: counter);
+    } else if (raisedCounter(added[at - held.length], account) case final counter?) {
+      added[at - held.length] = added[at - held.length].copyWith(counter: counter);
     }
   }
   final liveServices = liveItems(services);
@@ -269,13 +269,20 @@ List<Passkey> newPasskeys(ImportPreview preview, List<Passkey> current) {
 }
 
 /// The keys of [preview] that [current] doesn't hold, by [keyIdentity]: a
-/// PGP key by its fingerprint, any other by its key pair.
-List<VaultKey> newKeys(ImportPreview preview, List<VaultKey> current) {
+/// PGP key by its fingerprint, any other by its key pair. A key whose id is
+/// already held by a live key (or an earlier imported key) gets a fresh id
+/// from [newId] (a UUID by default), so two keys never share an id.
+List<VaultKey> newKeys(ImportPreview preview, List<VaultKey> current, {String Function()? newId}) {
   final held = {for (final key in liveItems(current)) keyIdentity(key)};
-  return [
-    for (final key in preview.keys)
-      if (held.add(keyIdentity(key))) key,
-  ];
+  final heldIds = _heldIds(current, preview.keys);
+  final out = <VaultKey>[];
+  for (final key in preview.keys) {
+    if (!held.add(keyIdentity(key))) continue;
+    final added = heldIds.contains(key.id) ? key.copyWith(id: (newId ?? newUuid)()) : key;
+    heldIds.add(added.id);
+    out.add(added);
+  }
+  return out;
 }
 
 /// The PGP keys of [preview] that are keys [current] holds, by [keyIdentity],
@@ -291,13 +298,21 @@ List<VaultKey> keysToCombine(ImportPreview preview, List<VaultKey> current) {
 }
 
 /// The on-key accounts of [preview] that [current] doesn't hold, by key and
-/// name, each once (openspec: add-security-key-codes, decision 10).
-List<KeyAccount> newKeyAccounts(ImportPreview preview, List<KeyAccount> current) {
+/// name, each once (openspec: add-security-key-codes, decision 10). An
+/// account whose id is already held by a live account (or an earlier imported
+/// one) gets a fresh id from [newId] (a UUID by default), so two accounts
+/// never share an id.
+List<KeyAccount> newKeyAccounts(ImportPreview preview, List<KeyAccount> current, {String Function()? newId}) {
   final held = {for (final account in liveItems(current)) (account.device, account.name)};
-  return [
-    for (final account in preview.keyAccounts)
-      if (held.add((account.device, account.name))) account,
-  ];
+  final heldIds = _heldIds(current, preview.keyAccounts);
+  final out = <KeyAccount>[];
+  for (final account in preview.keyAccounts) {
+    if (!held.add((account.device, account.name))) continue;
+    final added = heldIds.contains(account.id) ? account.copyWith(id: (newId ?? newUuid)()) : account;
+    heldIds.add(added.id);
+    out.add(added);
+  }
+  return out;
 }
 
 /// The notes of [preview] that [current] doesn't hold, by id. An attachment no longer names the server file of the export's
