@@ -20,6 +20,7 @@
 // Pure Dart, no Flutter package.
 library;
 
+import '../../core/websites.dart' show normaliseWebsite;
 import '../../crypto/account/encoding.dart' show Owner;
 import '../../models/backup_service.dart';
 import '../../models/contact.dart';
@@ -267,8 +268,21 @@ final class MergeChoices {
     count(MergeLeftOutKind.documents, missing('documents', _sameDocument));
     count(MergeLeftOutKind.backupCodes, missing('codes', _sameBackupCode));
     count(MergeLeftOutKind.passkeys, missing('passkeys', _samePasskeyEntry));
-    final sites = {for (final rule in _rulesOf(result)) rule.uri};
-    count(MergeLeftOutKind.websites, {for (final item in removed) ..._rulesOf(item.item).map((rule) => rule.uri)}.difference(sites).length);
+    final there = _rulesOf(result);
+    final addresses = {for (final rule in there) rule.uri};
+    final hosts = {
+      for (final rule in there)
+        if (rule.match == null) rule.host,
+    };
+    count(
+      MergeLeftOutKind.websites,
+      {
+        for (final item in removed)
+          for (final rule in _rulesOf(item.item))
+            // A bare host says nothing a fuller address on that host doesn't
+            if (!addresses.contains(rule.uri) && !(rule.isBareDefault && hosts.contains(rule.host))) rule.uri,
+      }.length,
+    );
     if (result is Login) {
       Set<String> passwords(Login login) =>
           {?login.password, for (final old in login.previousPasswords ?? const <PreviousPassword>[]) old.password}..remove('');
@@ -485,8 +499,45 @@ const _uncounted = {
   'file',
 };
 
+/// The addresses a web body holds in `urls`, which a login's `websites` reduces to hosts.
+List<String> _urlsIn(Login login) => [
+  if (login.extra['urls'] case final List<Object?> urls)
+    for (final url in urls)
+      if (url is String && url.trim().isNotEmpty) url,
+];
+
+/// The rules of [login], with the full addresses of a body that keeps them in `urls` alone (a web login with no `uris`).
+List<WebsiteRule> _addressRules(Login login) {
+  final urls = _urlsIn(login);
+  if (login.uris != null || urls.isEmpty) return login.rules;
+  return reconcileRules([for (final url in urls) WebsiteRule(url)], login.websites ?? const []);
+}
+
+/// [out], a merged login with no rules, with the `urls` of every one of the [copies] joined: its `websites` hold their hosts
+/// alone, and the full addresses are only there. A host no address names is listed as it is, so both members agree.
+Login _joinedUrls(Login out, List<Login> copies) {
+  final hosts = out.websites ?? const <String>[];
+  final urls = {
+    for (final login in copies)
+      for (final url in _urlsIn(login))
+        if (normaliseWebsite(url) case final host when host == null || hosts.contains(host)) url,
+  };
+  if (urls.isEmpty) return out;
+  final named = {for (final url in urls) ?normaliseWebsite(url)};
+  return out.copyWith(
+    extra: {
+      ...out.extra,
+      'urls': [
+        ...urls,
+        for (final host in hosts)
+          if (!named.contains(host)) host,
+      ],
+    },
+  );
+}
+
 List<WebsiteRule> _rulesOf(Object item) => switch (item) {
-  final Login login => login.rules,
+  final Login login => _addressRules(login),
   final OtpAccount code => code.rules,
   final BackupService service => service.rules,
   _ => const [],
@@ -774,9 +825,12 @@ Login _mergedLogin(Login kept, Map<String, String?> text, List<Login> all, List<
     note: text.containsKey('note') ? text['note'] ?? unset : keep,
     passwordChangedAt: text.containsKey('password') ? pickedPassword.passwordChangedAt ?? unset : keep,
   );
-  final rules = mergeRules([kept.rules, for (final login in others) login.rules]);
+  // With rules on any copy the result is read by its `uris`, so an address held in `urls` alone has to be among them
+  final withRules = [kept, ...others].any((login) => login.uris != null);
+  final rules = mergeRules([for (final login in [kept, ...others]) withRules ? _addressRules(login) : login.rules]);
   final sites = websitesOf(rules);
   out = out.copyWith(websites: sites.websites ?? unset, uris: sites.uris ?? unset);
+  if (sites.uris == null && others.isNotEmpty) out = _joinedUrls(out, [kept, ...others]);
   final tags = <String>{...?kept.tags, for (final login in others) ...?login.tags}.toList();
   out = out.copyWith(tags: tags.isEmpty ? unset : tags, pinned: joined.any((login) => login.isPinned) ? true : keep);
   // A login the kept one doesn't link to a code keeps the link of the copy that goes (the newest first): the link is not lost
