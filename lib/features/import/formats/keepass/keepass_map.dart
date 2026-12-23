@@ -174,9 +174,12 @@ class _Mapper {
     }
     for (final string in entry.strings) {
       if (_extraUrl.hasMatch(string.key)) {
-        consumed.add(string.key);
+        // Taken only as a website: an app's address or a command stays as a field
         final extra = string.value.trim();
-        if (extra.isNotEmpty && _isWebUrl(extra)) urls.add(extra);
+        if (extra.isNotEmpty && _isWebUrl(extra)) {
+          urls.add(extra);
+          consumed.add(string.key);
+        }
       }
     }
     final sites = splitSiteRules([for (final one in urls) WebsiteRule(one)]);
