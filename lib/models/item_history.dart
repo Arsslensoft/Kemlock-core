@@ -58,6 +58,8 @@ const _outside = {
   'updatedAt',
   historyKey,
   'previousPasswords',
+  // An old web import's passkeys, moved to items of their own since: their private keys belong in no version
+  'passkeys',
   'trashedAt',
   'pinned',
   'favorite',
@@ -235,11 +237,31 @@ T keepingChange<T extends VaultEntry<T>>(T next, T old, {required int at}) {
     return next;
   }
   final versions = _read(oldBody);
-  if (versions.isNotEmpty && !versions.first.conflict && jsonEquals(versions.first.data, was)) {
+  if (versions.isNotEmpty && !versions.first.conflict && holdsContent(next, versions.first, was)) {
     return next;
   }
   return withVersions(next, _with(versions, ItemVersion(at: old.changedAt > 0 ? old.changedAt : at, data: was)));
 }
+
+/// Whether [version] of [entry] holds [content], the content of a copy read by this model. The web vault records the body as
+/// it was stored, which may hold empty lists, or old names of members, that the model reads away: it is read the same way here.
+bool holdsContent<T extends VaultEntry<T>>(T entry, ItemVersion version, Map<String, Object?> content) {
+  if (jsonEquals(version.data, content)) {
+    return true;
+  }
+  try {
+    final read = _rebuild(entry, {...version.data, 'id': entry.id, 'addedAt': version.at});
+    return jsonEquals(contentOf(read.toJson()), content);
+  } catch (_) {
+    // Another person's writing, which this model can't read
+    return false;
+  }
+}
+
+/// Whether [loser] is a File item saved before its file was up, and says nothing else that [winner] doesn't: the first half
+/// of one save, which took nothing from anybody.
+bool _awaitedItsFile(Object loser, Map<String, Object?> lost, Map<String, Object?> kept) =>
+    loser is VaultFile && loser.file.id.isEmpty && jsonEquals({...lost}..remove('file'), {...kept}..remove('file'));
 
 /// [winner], the copy a sync kept, holding [loser]'s content as a conflict version when the merge discarded a copy that said
 /// something else. Nothing is recorded when the contents are the same, when the loser's content is already one of the
@@ -251,11 +273,12 @@ T keepingConflict<T extends VaultEntry<T>>(T winner, T loser) {
   }
   final winnerBody = winner.toJson();
   final lost = contentOf(loser.toJson());
-  if (jsonEquals(lost, contentOf(winnerBody))) {
+  final kept = contentOf(winnerBody);
+  if (jsonEquals(lost, kept) || _awaitedItsFile(loser, lost, kept)) {
     return winner;
   }
   final versions = _read(winnerBody);
-  if (versions.any((version) => jsonEquals(version.data, lost))) {
+  if (versions.any((version) => holdsContent(winner, version, lost))) {
     return winner;
   }
   return withVersions(winner, _with(versions, ItemVersion(at: loser.changedAt, data: lost, conflict: true)));
@@ -420,7 +443,8 @@ List<VersionChange> changesSince(VaultEntry<dynamic> entry, ItemVersion version)
   if (kind == null) {
     return const [];
   }
-  final was = _flat(kind, version.data);
+  // A version recorded before a key was left out of versions doesn't show it
+  final was = _flat(kind, contentOf(version.data));
   final now = _flat(kind, contentOf(entry.toJson()));
   final out = <VersionChange>[];
   for (final MapEntry(:key, :value) in was.entries) {

@@ -34,8 +34,10 @@ their secrets are not meant to be rolled back, and a one-time code's counter cha
 
 `data` is the item's body without the keys that are about the item rather than its content. Never in `data`:
 
-`id`, `spaceId`, `addedAt`, `updatedAt`, `history`, `previousPasswords`, `trashedAt`, `pinned`, `favorite`, `tags`,
+`id`, `spaceId`, `addedAt`, `updatedAt`, `history`, `previousPasswords`, `passwordHistory`, `passkeys`, `trashedAt`, `pinned`, `favorite`, `tags`,
 `links`, `passwordChangedAt`, `healthIgnore`, `codeWarning`, `source`.
+
+`passwordHistory` and `passkeys` are what an old web import wrote; they become `previousPasswords` and items of their own.
 
 Files are never in a version: a note's `attachments` list is left out whole, and a File item's `file` keeps only
 its `name`, `size` and `type` (never its id or key), so the person can tell which file it was. Old file blobs are
@@ -78,7 +80,9 @@ login's `previousPasswords` the same way.
 The merge adds nothing when:
 
 - the two contents are the same (a change to a pin or a tag only);
-- the loser's content is already one of the winner's versions. That is the normal case of one device editing
+- the loser is a File item whose file wasn't up yet, the first half of the save that made it;
+- the loser's content is already one of the winner's versions, each read through the model first: the web vault records
+  the body as stored, with empty lists or old names of members the model reads away. That is the normal case of one device editing
   after the other (the editing device's history holds the version it started from), and the case of a merge run
   again.
 

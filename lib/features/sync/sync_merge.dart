@@ -770,10 +770,24 @@ VaultEntry<Object?>? joinedCopies(VaultEntry<Object?> winner, VaultEntry<Object?
   // The history may be too full, or the content too big, to have taken the loser's
   if (versioned) {
     final lost = contentOf(loser.toJson());
-    final kept = jsonEquals(lost, contentOf(joined.toJson())) || versionsOf(joined).any((version) => jsonEquals(version.data, lost));
+    final kept = jsonEquals(lost, contentOf(joined.toJson())) || _holds(joined, lost);
     if (!kept) return null;
   }
   return _withLinksOf(joined, loser);
+}
+
+/// Whether one of the versions of [entry] holds [content].
+bool _holds(VaultEntry<Object?> entry, Map<String, Object?> content) {
+  bool any<T extends VaultEntry<T>>(T entry) => versionsOf(entry).any((version) => holdsContent<T>(entry, version, content));
+  return switch (entry) {
+    final Login entry => any<Login>(entry),
+    final SecureNote entry => any<SecureNote>(entry),
+    final PaymentCard entry => any<PaymentCard>(entry),
+    final Identity entry => any<Identity>(entry),
+    final Contact entry => any<Contact>(entry),
+    final VaultFile entry => any<VaultFile>(entry),
+    _ => false,
+  };
 }
 
 T _withVersionsOf<T extends VaultEntry<T>>(T winner, T loser) => keepingConflict<T>(unitingHistory<T>(winner, loser), loser);
