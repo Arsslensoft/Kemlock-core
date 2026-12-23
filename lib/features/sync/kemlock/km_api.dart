@@ -1414,7 +1414,7 @@ class KmSessionHolder {
     return stored;
   }
 
-  Future<void> _doRenew(KmApi api, Uri server, KmSession used, DateTime Function() clock) async {
+  Future<void> _doRenew(KmApi api, Uri server, KmSession used, DateTime Function() clock, {bool again = false}) async {
     final held = await _stored();
     if (held.tokens.refresh != used.tokens.refresh) {
       _take(held);
@@ -1426,6 +1426,11 @@ class KmSessionHolder {
     try {
       tokens = await api.refresh(server, refresh);
     } on KmError catch (e) {
+      // The answer may be all that was lost, and the token used with it: the server takes it again from the same key
+      // for a minute only, so it is asked once more now rather than at the next request
+      if (e.problem == KmProblem.network && !e.handshakeFailed && !again) {
+        return _doRenew(api, server, used, clock, again: true);
+      }
       // A refresh token the server doesn't know is a session that is over
       if (e.problem == KmProblem.auth) throw KmError(KmProblem.sessionEnded, status: e.status, message: e.message, reason: 'expired');
       rethrow;
