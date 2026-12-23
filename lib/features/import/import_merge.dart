@@ -137,6 +137,29 @@ class ImportPreview {
         files: payload.files,
       );
 
+  /// This preview with [more] listed as left out as well.
+  ImportPreview leavingOut(List<ImportSkip> more) => more.isEmpty
+      ? this
+      : ImportPreview(
+          accounts: accounts,
+          backupServices: backupServices,
+          skipped: skipped + more.length,
+          passkeys: passkeys,
+          keys: keys,
+          notes: notes,
+          keyAccounts: keyAccounts,
+          contacts: contacts,
+          logins: logins,
+          cards: cards,
+          identities: identities,
+          files: files,
+          skips: [...skips, ...more],
+          notices: notices,
+          units: units,
+          unitOf: unitOf,
+          cuts: cuts,
+        );
+
   /// The accounts kept on a security key, by name: "on your key, not in
   /// this file". Like passkeys, only ever added.
   final List<KeyAccount> keyAccounts;

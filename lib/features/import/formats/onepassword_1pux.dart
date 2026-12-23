@@ -40,7 +40,7 @@ class _Field {
   final Object? value;
   final String? text;
 
-  bool get secret => kind == 'concealed' || kind == 'totp' || kind == 'creditCardNumber';
+  bool get secret => kind == 'concealed' || kind == 'totp' || kind == 'creditCardNumber' || kind == 'sshKey';
 }
 
 _Field _field(Map<String, Object?> raw) {
@@ -59,6 +59,11 @@ _Field _field(Map<String, Object?> raw) {
       for (final key in ['street', 'zip', 'city', 'state', 'country']) textOf(address[key]),
     ].nonNulls.join(', ');
     if (text.isEmpty) text = null;
+  } else if (kind == 'email' && inner is Map<String, Object?>) {
+    // Newer files hold the address with its provider
+    text = textOf(inner['email_address']);
+  } else if (kind == 'sshKey' && inner is Map<String, Object?>) {
+    text = textOf(inner['privateKey']);
   } else if (inner is Map<String, Object?> || inner is List<Object?>) {
     text = null;
   } else {
@@ -110,6 +115,10 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
     for (final section in _list(details['sections']))
       for (final field in _list(_map(section)['fields'])) _field(_map(field)),
   ];
+  // Kemlock takes no file from an export: each one an item held is listed
+  for (final field in fields) {
+    if (field.kind == 'file') sink.skip(title, SkipReason.file, detail: textOf(_map(field.value)['fileName']));
+  }
   _Field? byId(String id) => fields.where((field) => field.id == id && field.text != null).firstOrNull;
   String? text(String id) => byId(id)?.text;
   // The fields no part of the item took, as custom fields
@@ -285,12 +294,11 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
       }
     default:
       // Secure notes, and every category that has no item of its own: its fields go with the note
-      final extra = [
-        for (final field in fields)
-          if (field.value is! Map<String, Object?>) ?_custom(field),
-      ];
+      final extra = [for (final field in fields) ?_custom(field)];
       sink.addNote(title: title, text: note, tags: tags, pinned: pinned, fields: extra, addedAt: addedAt, updatedAt: updatedAt);
-      if (category == '006') sink.skip(title, SkipReason.file);
+      if (category == '006') {
+        sink.skip(title, SkipReason.file, detail: textOf(_map(details['documentAttributes'])['fileName']));
+      }
   }
 }
 

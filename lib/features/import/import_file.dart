@@ -17,6 +17,7 @@ import '../../vault/vault_export.dart';
 import '../../vault/vault_store.dart' show DeriveKey, deriveVaultKey;
 import 'formats/cxf.dart';
 import 'formats/dashlane_csv.dart' show bundleText;
+import 'formats/import_extras.dart';
 import 'import_merge.dart';
 import 'importers.dart';
 import 'password_managers.dart';
@@ -82,9 +83,13 @@ class DetectedImport {
 
 /// A file's text as the importers read it, once the archive it may come in is opened.
 class OpenedImport {
-  const OpenedImport({required this.text, required this.archive});
+  const OpenedImport({required this.text, required this.archive, this.leftOut = const []});
 
   final String text;
+
+  /// The names of the files in another manager's archive that no reader takes, its items' attachments among them. Pass them to
+  /// [readImport], which lists them as left out.
+  final List<String> leftOut;
 
   /// The archive an export with attached files comes in, when it did.
   final ExportArchive? archive;
@@ -96,8 +101,8 @@ OpenedImport openImportFile(Uint8List bytes) {
   ExportArchive? archive;
   if (isExportArchive(bytes)) {
     // Another manager's archive (1Password's `.1pux`, Proton Pass's, Dashlane's) hands over the text of what it holds
-    final foreign = foreignArchiveText(bytes);
-    if (foreign != null) return OpenedImport(text: foreign, archive: null);
+    final foreign = _foreignArchive(bytes);
+    if (foreign != null) return OpenedImport(text: foreign.text, archive: null, leftOut: foreign.leftOut);
     try {
       archive = readExportArchive(bytes);
     } on ExportArchiveError {
@@ -119,7 +124,32 @@ const _foreignCsvLimit = 8;
 /// damaged: the caller reads it as Kemlock's, which says why it can't). A 1PUX's `export.data` and the `data.json` of Proton Pass's
 /// (and Bitwarden's zip export) are read as they are; Dashlane's CSV files (each `.csv` of the archive) as one bundle.
 /// Throws [ImportReadError] when an entry of the archive is damaged or over the limit.
-String? foreignArchiveText(Uint8List bytes) {
+String? foreignArchiveText(Uint8List bytes) => _foreignArchive(bytes)?.text;
+
+/// The names (without folders) of the files in another manager's archive that are not read, since Kemlock takes no file from
+/// one; none for any other file. For a host that opens the archive with [foreignArchiveText] (see [leftOutSkips]).
+List<String> foreignArchiveLeftOut(Uint8List bytes) => _foreignArchive(bytes)?.leftOut ?? const [];
+
+/// What lists [leftOut] as files left out of an import, but for those [listed] names already: a reader lists an attachment its
+/// data tells of, under the name the archive has it by or after a `<id>__`.
+List<ImportSkip> leftOutSkips(List<String> leftOut, List<ImportSkip> listed) {
+  final named = [
+    for (final skip in listed)
+      if (skip.reason == SkipReason.file) ?skip.detail,
+  ];
+  final out = <ImportSkip>[];
+  for (final name in leftOut) {
+    final at = named.indexWhere((detail) => name == detail || name.endsWith('__$detail'));
+    if (at >= 0) {
+      named.removeAt(at);
+    } else {
+      out.add(ImportSkip(name, SkipReason.file));
+    }
+  }
+  return out;
+}
+
+({String text, List<String> leftOut})? _foreignArchive(Uint8List bytes) {
   final Archive archive;
   try {
     archive = ZipDecoder().decodeBytes(bytes);
@@ -144,7 +174,12 @@ String? foreignArchiveText(Uint8List bytes) {
   final data =
       files.where((file) => baseName(file) == 'export.data').firstOrNull ??
       files.where((file) => baseName(file) == 'data.json').firstOrNull;
-  if (data != null) return read(data);
+  // Every file but [taken] and what the archive itself keeps about the export
+  List<String> others(Set<ArchiveFile> taken) => [
+    for (final file in files)
+      if (!taken.contains(file) && !_bookkeeping(file.name)) baseName(file),
+  ];
+  if (data != null) return (text: read(data), leftOut: others({data}));
   final csv = files.where((file) => baseName(file).toLowerCase().endsWith('.csv')).toList();
   if (csv.isEmpty) return null;
   // Dashlane's archive has a handful of CSV files: more is not one, and the files read must fit the total an archive may hold
@@ -154,7 +189,12 @@ String? foreignArchiveText(Uint8List bytes) {
     declared += file.size < 0 ? archiveTotalLimit + 1 : file.size;
     if (declared > archiveTotalLimit) throw const ImportReadError(ImportProblem.archive);
   }
-  return bundleText('dashlane', {for (final file in csv) baseName(file): read(file)});
+  return (text: bundleText('dashlane', {for (final file in csv) baseName(file): read(file)}), leftOut: others(csv.toSet()));
+}
+
+bool _bookkeeping(String path) {
+  final name = path.split('/').last;
+  return name == 'export.attributes' || name.startsWith('.') || path.startsWith('__MACOSX/');
 }
 
 /// What [text] is, without decrypting it: a Kemlock export (encrypted or plain) or something the importers read; null when it is
@@ -218,6 +258,7 @@ Future<ImportPreview> readImport(
   String Function()? newId,
   int? now,
   Map<String, int>? csvMapping,
+  List<String> leftOut = const [],
 }) async {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final makeId = newId ?? newUuid;
@@ -231,7 +272,7 @@ Future<ImportPreview> readImport(
     if (_readsAsManager.contains(detected.source)) {
       // Another password manager's export: every item comes with its id, and the codes of its logins with theirs
       final managed = await readPasswordManager(detected.source!, text, password: typed, mapping: csvMapping, newId: newId, now: at);
-      return ImportPreview.ofForeign(managed);
+      return ImportPreview.ofForeign(managed).leavingOut(leftOutSkips(leftOut, managed.skips));
     }
     final result = await parseForeignExport(text, password: typed, newId: newId, now: at);
     if (result.source == ImportSource.cxf || result.source == ImportSource.csv) return ImportPreview.ofForeign(result);
