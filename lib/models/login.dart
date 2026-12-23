@@ -1,3 +1,5 @@
+import 'package:collection/collection.dart';
+
 import 'custom_field.dart';
 import 'health_ignore.dart';
 import 'item_link.dart';
@@ -35,6 +37,38 @@ class PreviousPassword {
   @override
   String toString() => 'PreviousPassword(until: $until)';
 }
+
+/// The previous passwords of a body: `previousPasswords`, joined by the `passwordHistory` the web vault once wrote for the
+/// same thing (`[{password, replacedAt}]`, ISO times). [converted] says that `passwordHistory` was read whole and is not to be
+/// written back; one that holds anything else stays as it was.
+({List<PreviousPassword>? previous, bool converted}) _previousPasswords(Map<String, Object?> json) {
+  final held = switch (json['previousPasswords']) {
+    final List<Object?> list => [
+      for (final item in list)
+        if (item is Map<String, Object?>) PreviousPassword.fromJson(item),
+    ],
+    _ => null,
+  };
+  final history = json['passwordHistory'];
+  if (history is! List || !history.every((item) => item is Map<String, Object?> && item['password'] is String)) {
+    return (previous: held, converted: false);
+  }
+  final known = {for (final past in held ?? const <PreviousPassword>[]) past.password, asString(json['password']), ''};
+  final added = <PreviousPassword>[];
+  for (final item in history.cast<Map<String, Object?>>()) {
+    final password = item['password']! as String;
+    if (known.add(password)) {
+      final until = item['until'] ?? item['replacedAt'] ?? item['lastUsedDate'];
+      added.add(PreviousPassword(password: password, until: _epochMillis(until)));
+    }
+  }
+  if (added.isEmpty) return (previous: held, converted: true);
+  final all = [...?held, ...added];
+  mergeSort(all, compare: (a, b) => b.until.compareTo(a.until));
+  return (previous: all.take(previousPasswordsKept).toList(), converted: true);
+}
+
+int _epochMillis(Object? time) => time is String ? DateTime.tryParse(time)?.millisecondsSinceEpoch ?? 0 : asInt(time) ?? 0;
 
 /// A site's sign-in kept in the vault (openspec: logins): a name, the
 /// username and the password, the websites AutoFill fills it on, and an
@@ -80,13 +114,7 @@ class Login implements Trashable<Login> {
     spaceId: asOptionalString(json['spaceId']),
     accountId: asOptionalString(json['accountId']),
     passwordChangedAt: asInt(json['passwordChangedAt']),
-    previousPasswords: switch (json['previousPasswords']) {
-      final List<Object?> list => [
-        for (final item in list)
-          if (item is Map<String, Object?>) PreviousPassword.fromJson(item),
-      ],
-      _ => null,
-    },
+    previousPasswords: _previousPasswords(json).previous,
     codeWarning: asBool(json['codeWarning']),
     source: asOptionalString(json['source']),
     addedAt: asInt(json['addedAt']) ?? 0,
@@ -94,7 +122,7 @@ class Login implements Trashable<Login> {
     trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
     links: readLinks(json['links']),
     fields: readFields(json['fields']),
-    extra: extraKeysOfBody(json, _keys),
+    extra: extraKeysOfBody(json, {..._keys, if (_previousPasswords(json).converted) 'passwordHistory'}),
   );
 
   static const _keys = {
