@@ -282,6 +282,24 @@ void main() {
       expect(edited['urls'], ['http://localhost:3000/app', 'https://bank.example/login', 'shop.example']);
     });
 
+    test('drops the full address of a rule the person removed, while its host stays', () {
+      final login = Login.fromJson({
+        'id': 'l1',
+        'name': 'Bank',
+        'websites': ['bank.example'],
+        'uris': [
+          {'uri': 'https://bank.example/login'},
+          {'uri': 'https://bank.example/x'},
+        ],
+        'urls': ['https://bank.example/login', 'https://bank.example/x'],
+        'addedAt': 1,
+      });
+
+      final edited = login.copyWith(uris: const [WebsiteRule('https://bank.example/login')]).toJson();
+
+      expect(edited['urls'], ['https://bank.example/login']);
+    });
+
     test('drops the address of a host in uris alone that the person removed', () {
       final login = Login.fromJson({
         'id': 'l1',

@@ -278,16 +278,19 @@ Map<String, Object?> extraWithUrls(Map<String, Object?> extra, Websites before, 
 
 /// The addresses of [held] that still stand: those of a host of one of [addresses] (hosts, or the addresses of rules on the
 /// default one), those with no host, and those whose host `websites` doesn't list and the person wasn't shown ([before]), which
-/// are not ours to drop. Then each of [addresses] that no held one stands for.
+/// are not ours to drop. One that was a rule's address [before] and is none of [addresses] was removed. Then each of
+/// [addresses] that no held one stands for.
 List<Object?> _urlsKept(List<Object?> held, List<String> addresses, Websites before) {
   final listed = {for (final address in addresses) _hostKey(address)};
   final shown = {
     for (final website in before.websites ?? const <String>[]) _hostKey(website),
     for (final rule in before.uris ?? const <WebsiteRule>[]) _hostKey(rule.uri),
   };
+  final removed = {for (final rule in before.uris ?? const <WebsiteRule>[]) rule.uri}..removeAll(addresses);
   final covered = <String>{};
   final out = <Object?>[];
   for (final url in held) {
+    if (removed.contains(url)) continue;
     final host = url is String ? normaliseWebsite(url) : null;
     if (url is! String || host == null) {
       out.add(url);
