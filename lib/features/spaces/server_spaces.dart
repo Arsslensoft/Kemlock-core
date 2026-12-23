@@ -655,13 +655,14 @@ class KmSpaceSync {
   /// 2. If a key is marked, replaces the marked keys this account may replace: those it holds, for a collection one it
   ///    may edit, and the space key for an Owner or Admin. The rest stay marked, for a member who may ([left]); while
   ///    the space key is among those, none is replaced, since the server takes no write then. Every item of a replaced
-  ///    collection that the signed manifest lists is opened with the old key first, and the record isn't sent when one
-  ///    can't be ([KeyReplacementProblem.unreadable], naming them), unless [holdUnreadable] names it: then it is named
-  ///    held, so that an item nobody can open doesn't keep a key in use for good, which no client can delete while the key
-  ///    is marked. An item that opens is never held for being named there. Then makes the new keys, seals them to the members entitled to
+  ///    collection that the signed manifest lists, or that a member who may write it signed since, is opened with the old
+  ///    key first, and the record isn't sent while any live item of those collections would be left closed
+  ///    ([KeyReplacementProblem.unreadable], naming them), unless [holdUnreadable] names it: then it is named held, so
+  ///    that an item nobody can open doesn't keep a key in use for good, which no client can delete while the key is
+  ///    marked. An item that can be carried over is never held for being named there. Then makes the new keys, seals them to the members entitled to
   ///    them, signs the `keys` record, runs it against the state and the authority rules, and sends it with the boxes,
-  ///    the names ([readNames] gives the text of every name, which are sealed again under a new space key) and the live
-  ///    items this phone didn't accept, named held. The server then takes item writes under the new versions.
+  ///    the names ([readNames] gives the text of every name, which are sealed again under a new space key) and the items
+  ///    [holdUnreadable] named, named held. The server then takes item writes under the new versions.
   /// 3. Re-wraps each accepted item of a collection whose key version moved, from the plaintext the cache holds, under
   ///    a fresh item key and the collection's new key, in batches of [batchSize] guarded by the revision replaced, the
   ///    cache saved after each. A batch that loses a race (a 409) reads the space again, which takes the other writer's
@@ -727,7 +728,7 @@ class KmSpaceSync {
             for (final key in marked)
               if (!key.isSpace) key.collection!,
           };
-          final held = await _openListed(work, served, SpaceItemCrypto(space: space, keyring: old), replaced, holdUnreadable);
+          final held = await _openListed(work, served, chain, SpaceItemCrypto(space: space, keyring: old), replaced, holdUnreadable);
           final built = await buildKeysRecord(state: chain, signer: me.id, rotate: marked, at: now ~/ 1000, makeKey: makeKey, names: names);
           final signed = await signRecord(built.entry, account.sig1PrivateKey);
           try {
@@ -961,20 +962,22 @@ class KmSpaceSync {
 
   bool _resealedOutcome(SpaceReportMetaOutcome? outcome) => outcome is SpaceReportMetaWritten || outcome is SpaceReportMetaUnchanged;
 
-  /// Before a `keys` record: opens, with the keys it replaces, every copy of an item of the collections [replaced] that the
-  /// verified manifest lists as [served] has it and that [work] doesn't hold as accepted, and takes it into [work]. Returns
-  /// the items to name held, which no manifest lists. Throws a [KeyReplacementError] of [KeyReplacementProblem.unreadable]
-  /// when a listed one can't be opened and [holdUnreadable] doesn't name it: once the key is replaced nobody could open it.
+  /// Before a `keys` record: opens, with the keys it replaces, every copy of an item of the collections [replaced] that
+  /// [work] doesn't hold as accepted, and takes it into [work] when the verified manifest lists it as [served] has it, or
+  /// when it is a newer write than the manifest's, signed by a member who may make it now. Whatever is left out would be
+  /// closed to everyone once the key is replaced, so it throws a [KeyReplacementError] of
+  /// [KeyReplacementProblem.unreadable] naming them, unless [holdUnreadable] does: those are returned, to be named held.
   Future<List<String>> _openListed(
     KmCache work,
     Map<String, KmWireItem> served,
+    SpaceState chain,
     SpaceItemCrypto crypto,
     Set<String> replaced,
     Set<String> holdUnreadable,
   ) async {
     final listed = _record(work)?.manifest;
     final held = <String>[];
-    final unreadable = <String>[];
+    final leftOut = <String>[];
     for (final wire in served.values) {
       final item = work.items[wire.id];
       final collection = wire.collectionId ?? item?.extra[_collectionKey];
@@ -992,21 +995,27 @@ class KmSpaceSync {
       }
       final entry = listed?.entryFor(uuidBytes(wire.id));
       final vouched = entry != null && !entry.deleted && entry.revision == wire.revision && b64urlEncode(entry.ciphertextHash) == sum;
-      // Under a key older than the one replaced there is nothing left to lose: named held, as before
-      if (!vouched || wire.keyVersion != crypto.keyring.currentVersion(collection)) {
-        held.add(wire.id);
-        continue;
-      }
-      final opened = await _openToReseal(crypto, wire, sum, collection);
+      // A write no manifest lists yet (its writer didn't get to signing one, or the marked key kept the server from
+      // taking it) is a good one all the same: nothing behind what this phone saw, listed or saw deleted
+      final accepted = _acceptedItem(item);
+      final signed =
+          !vouched &&
+          (entry == null || entry.revision < wire.revision) &&
+          (work.deleted.revisionOf(uuidBytes(wire.id)) ?? 0) < wire.revision &&
+          (accepted == null || accepted.revision < wire.revision || (accepted.revision == wire.revision && accepted.hash == sum)) &&
+          await _signedByWriter(chain, wire, accepted);
+      final opened = (vouched || signed) && wire.keyVersion == crypto.keyring.currentVersion(collection)
+          ? await _openToReseal(crypto, wire, sum, collection)
+          : null;
       if (opened == null) {
-        (holdUnreadable.contains(wire.id) ? held : unreadable).add(wire.id);
+        (holdUnreadable.contains(wire.id) ? held : leftOut).add(wire.id);
         continue;
       }
       work.staged.remove(wire.id);
       work.items[wire.id] = opened;
     }
-    if (unreadable.isNotEmpty) {
-      throw KeyReplacementError.unreadable(Set.unmodifiable(unreadable..sort()));
+    if (leftOut.isNotEmpty) {
+      throw KeyReplacementError.unreadable(Set.unmodifiable(leftOut..sort()));
     }
     return held..sort();
   }

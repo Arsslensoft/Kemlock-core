@@ -1296,8 +1296,13 @@ void main() {
     final swapped = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'swapped', updatedAt: 2000), revision: 1);
     rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: swapped);
     rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    await expectLater(
+      rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys),
+      throwsA(isA<KeyReplacementError>().having((e) => e.items, 'items', {itemId})),
+    );
+    expect(rig.server.appended, isEmpty);
 
-    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys, holdUnreadable: {itemId});
 
     expect(rig.server.appended.single['held'], [itemId]);
     expect(outcome.rewritten, 0);
@@ -1632,5 +1637,22 @@ void main() {
       expect(result.doc.logins.map((login) => login.password), ['pw-1']);
       expect(rig.cache.items[theirs]!.heldSince, isNotNull);
     }
+  });
+
+  test('a replacement takes a signed write that no manifest lists yet', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x14b));
+    final unlisted = kmItemId(uuid(0x14c), rig.owner);
+    final sealed = await rig.sealLogin(_login(uuid(0x14c), name: 'New', password: 'pw-new'), revision: 1);
+    rig.server.putSealed(id: unlisted, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: sealed);
+    await signStored(rig, unlisted, alice, aliceSig1Priv);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+
+    expect(rig.server.appended.single['held'], isNull);
+    expect(outcome.held, 0);
+    expect(outcome.rewritten, 2);
+    expect((await rig.openServerItem(rig.server.items[unlisted]!, key: everyoneKeyV2))['password'], 'pw-new');
   });
 }
