@@ -189,4 +189,16 @@ void main() {
       expect(kmReadable('future-thing', {'id': 'acc-1'}, id, user), isFalse, reason: 'a kind this version does not read');
     });
   });
+
+  test('a value the model cannot take makes an entry unmodelled, and nothing throws', () {
+    expect(kmModels(KmKind.otp, {'id': 'acc-1', 'trashedAt': 9000000000000000}), isTrue);
+    expect(
+      kmModels(KmKind.backupCodes, {
+        'id': 'svc-1',
+        'serviceName': 'a',
+        'codes': [1, null, 'abc'],
+      }),
+      isTrue,
+    );
+  });
 }
