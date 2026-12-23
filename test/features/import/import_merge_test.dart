@@ -294,6 +294,16 @@ void main() {
       expect(newPasskeys(preview, [held]).map((p) => p.id), ['x2']);
     });
 
+    test('gives a passkey the vault has in the Trash that one’s id, so it comes back', () {
+      final trashed = held.movedToTrash(5);
+      final preview = ImportPreview(accounts: const [], backupServices: const [], passkeys: [_passkey('new', 'github.com', 'c1')]);
+
+      final added = newPasskeys(preview, [trashed]);
+
+      expect(added.single.id, 'p1');
+      expect(addingImported([trashed], added).single.isTrashed, isFalse);
+    });
+
     test('adds a passkey whose credential id is held under another relying party', () {
       final preview = ImportPreview(accounts: const [], backupServices: const [], passkeys: [_passkey('x1', 'gitlab.com', 'c1')]);
 

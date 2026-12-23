@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:collection/collection.dart';
 
@@ -353,28 +354,47 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
 }
 
 /// The passkeys of [preview] that [current] doesn't hold, by relying party
-/// and credential id (or by id), each once.
+/// and credential id (or by id), each once. One the vault has in the Trash comes
+/// under that one's id, so [addingImported] brings it back.
 List<Passkey> newPasskeys(ImportPreview preview, List<Passkey> current) {
   String key(Passkey passkey) => jsonEncode(passkeyTagInput(passkey).values);
   final heldIds = _heldIds(current, preview.passkeys);
   final held = {for (final passkey in liveItems(current)) key(passkey)};
+  final trashed = {
+    for (final passkey in current)
+      if (passkey.isTrashed) key(passkey): passkey,
+  };
   return [
     for (final passkey in preview.passkeys)
-      if (!heldIds.contains(passkey.id) && held.add(key(passkey))) passkey,
+      if (!heldIds.contains(passkey.id) && held.add(key(passkey)))
+        switch (passkey.isTrashed ? null : trashed[key(passkey)]) {
+          // The counter a site has seen never goes back
+          final back? => passkey.copyWith(id: back.id, signCount: max(passkey.signCount, back.signCount)),
+          null => passkey,
+        },
   ];
 }
 
 /// The keys of [preview] that [current] doesn't hold, by [keyIdentity]: a
 /// PGP key by its fingerprint, any other by its key pair. A key whose id is
 /// already held by a live key (or an earlier imported key) gets a fresh id
-/// from [newId] (a UUID by default), so two keys never share an id.
+/// from [newId] (a UUID by default), so two keys never share an id. A key the
+/// vault has in the Trash comes under that one's id, so [addingImported] brings it
+/// back: the vault's own copy when the two differ, so that no half of it is lost.
 List<VaultKey> newKeys(ImportPreview preview, List<VaultKey> current, {String Function()? newId}) {
   final held = {for (final key in liveItems(current)) keyIdentity(key)};
   final heldIds = _heldIds(current, preview.keys);
+  final trashed = {
+    for (final key in current)
+      if (key.isTrashed) keyIdentity(key): key,
+  };
   final out = <VaultKey>[];
   for (final key in preview.keys) {
     if (!held.add(keyIdentity(key))) continue;
-    final added = heldIds.contains(key.id) ? key.copyWith(id: (newId ?? newUuid)()) : key;
+    final back = key.isTrashed ? null : trashed[keyIdentity(key)];
+    final added = back != null
+        ? (back.privateKey == key.privateKey ? key.copyWith(id: back.id) : back.withTrashedAt(null))
+        : (heldIds.contains(key.id) ? key.copyWith(id: (newId ?? newUuid)()) : key);
     heldIds.add(added.id);
     out.add(added);
   }
