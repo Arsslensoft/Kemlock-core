@@ -1783,7 +1783,8 @@ class KmSpaceSync {
     }
     try {
       final json = jsonDecode(utf8.decode(await crypto.openItem(wire.toKem1(), collection)));
-      if (!kmReadable(wire.kind, json, wire.id, owner)) {
+      // Read and written once here: a value the model can't take would otherwise fail the whole run, for every member
+      if (!kmReadable(wire.kind, json, wire.id, owner) || _asModel(wire.kind, json as Map<String, Object?>) == null) {
         return opaque();
       }
       final entry = json as Map<String, Object?>;
@@ -1802,6 +1803,15 @@ class KmSpaceSync {
         return opaque();
       }
       rethrow;
+    }
+  }
+
+  /// [json], an entry of [kind], as this version's model writes it, or null when the model can't read or write it.
+  Map<String, Object?>? _asModel(String kind, Map<String, Object?> json) {
+    try {
+      return kmEntriesOf(kmDocOf([(kind: kind, json: json)])).single.json;
+    } catch (_) {
+      return null;
     }
   }
 

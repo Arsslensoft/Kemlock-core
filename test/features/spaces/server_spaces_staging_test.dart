@@ -412,15 +412,26 @@ class _SpaceRig {
     ),
   );
 
-  Future<SpaceSealedItem> sealLogin(Login login, {required int revision, int keyVersion = 1, Uint8List? key, String? into}) async {
+  Future<SpaceSealedItem> sealLogin(Login login, {required int revision, int keyVersion = 1, Uint8List? key, String? into}) =>
+      sealJson(KmKind.login, login.toJson(), revision: revision, keyVersion: keyVersion, key: key, into: into);
+
+  /// [json] sealed as the item of [kind] whose entry id is its `id`, as another client wrote it.
+  Future<SpaceSealedItem> sealJson(
+    String kind,
+    Map<String, Object?> json, {
+    required int revision,
+    int keyVersion = 1,
+    Uint8List? key,
+    String? into,
+  }) async {
     final crypto = _itemCrypto(keyVersion: keyVersion, key: key, into: into);
     try {
       return await crypto.sealItem(
-        itemId: kmItemId(login.id, owner),
+        itemId: kmItemId(json['id']! as String, owner),
         revision: revision,
-        kind: KmKind.login,
+        kind: kind,
         collection: into ?? collection,
-        plaintext: Uint8List.fromList(utf8.encode(jsonEncode(login.toJson()))),
+        plaintext: Uint8List.fromList(utf8.encode(jsonEncode(json))),
       );
     } finally {
       crypto.keyring.dispose();
@@ -1292,5 +1303,29 @@ void main() {
     expect(rig.cache.items[itemId]!.revision, 1);
     expect(rig.cache.items[itemId]!.heldSince, isNotNull);
     expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 1);
+  });
+
+  /// Puts the entries [entries], each of its kind, on the server at revision 1, all listed.
+  Future<void> listed(_SpaceRig rig, List<(String, Map<String, Object?>)> entries) async {
+    final states = <ServerItemState>[];
+    for (final (kind, json) in entries) {
+      final itemId = kmItemId(json['id']! as String, rig.owner);
+      final sealed = await rig.sealJson(kind, json, revision: 1);
+      rig.server.putSealed(id: itemId, kind: kind, collectionId: everyone, revision: 1, sealed: sealed);
+      states.add(ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: sealed.ciphertext));
+    }
+    rig.server.setManifest(alice, 1, states);
+  }
+
+  test('an item with a value the model cannot take leaves the rest of the space syncing', () async {
+    final rig = await newRig();
+    await listed(rig, [
+      (KmKind.login, {..._login(uuid(0x13e), name: 'Bad', password: 'x').toJson(), 'trashedAt': 9000000000000000}),
+      (KmKind.login, _login(uuid(0x13f), name: 'Good', password: 'pw-1').toJson()),
+    ]);
+
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.map((login) => login.name), contains('Good'));
   });
 }
