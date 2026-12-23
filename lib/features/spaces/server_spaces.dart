@@ -1045,7 +1045,7 @@ class KmSpaceSync {
       // taking it) is a good one all the same: nothing behind what this phone saw, listed or saw deleted
       final signed =
           !vouched &&
-          (byFormer || entry == null || entry.revision < wire.revision) &&
+          (byFormer || entry == null || entry.revision < wire.revision || (isUnvouchedEntry(entry) && entry.revision == wire.revision)) &&
           (work.deleted.revisionOf(uuidBytes(wire.id)) ?? 0) < wire.revision &&
           (accepted == null || accepted.revision < wire.revision || holds) &&
           await _signedByWriter(chain, wire, accepted);
@@ -2161,6 +2161,11 @@ class KmSpaceSync {
     if (check.problem != null) {
       throw SpaceSyncError(SpaceSyncIssue.older, manifest: check.problem, detail: check.detail);
     }
+    // The current manifest's signer may no longer write: the first device that may signs over it, since until one does a
+    // device that accepted nothing yet takes none of what only that manifest vouches for
+    if (fetched != null && !mayWriteItems(chain, fetched.signer)) {
+      healed = true;
+    }
     // Before anything of [work] changes, so that it can be read again and checked as it was
     final verdicts = <String, ItemVerdict>{};
     // Back at or below a tombstone the server keeps no longer: an id made again, or an old copy served once more
@@ -2219,6 +2224,20 @@ class KmSpaceSync {
       }
       final serverHeld = staged != null ? staged.extra[_heldKey] == true : existing?.extra[_heldKey] == true;
       final copy = staged ?? existing;
+      // An entry that only names the item vouches for nothing. A device that accepted the copy at that revision takes it as
+      // listed, and signs next with its hash
+      final named = check.manifest.entryFor(finding.itemId);
+      final accepted = _acceptedItem(existing);
+      if (verdict == ItemVerdict.unlisted &&
+          !serverHeld &&
+          named != null &&
+          isUnvouchedEntry(named) &&
+          accepted != null &&
+          accepted.revision == named.revision &&
+          _holds(accepted, staged)) {
+        verdict = ItemVerdict.expected;
+        healed = true;
+      }
       // A former writer's listing vouches for what this phone accepted already, and for a write a member who may write now
       // signed. Anything else it lists is held, which never stops the run
       if (check.byFormer &&
@@ -2303,7 +2322,8 @@ class KmSpaceSync {
   /// records for them. Another copy at the listed revision is a swap, whoever signed it, and an item that doesn't open never
   /// takes the place of one that did.
   Future<bool> _signedUnlisted(SpaceState chain, KmWireItem? wire, KmCachedItem copy, KmCachedItem? accepted, ManifestEntry? entry) async {
-    if (wire == null || wire.held || (entry != null && entry.revision >= wire.revision)) {
+    // An entry that only names the item vouches for no copy, so a signature does at that revision too
+    if (wire == null || wire.held || (entry != null && entry.revision >= wire.revision + (isUnvouchedEntry(entry) ? 1 : 0))) {
       return false;
     }
     final sum = wire.deleted ? '' : b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
@@ -2382,8 +2402,8 @@ class KmSpaceSync {
       b64urlEncode(entry.ciphertextHash) == item.extra[_refusedHashKey];
 
   /// What a manifest this phone signs says of [item], or null when it leaves it out: only an item no manifest listed and
-  /// this phone never accepted.
-  ServerItemState? _listing(String id, KmCachedItem item, Manifest? previous) {
+  /// this phone never accepted. [previous] is the manifest held, [byFormer] that a former writer signed it.
+  ServerItemState? _listing(String id, KmCachedItem item, Manifest? previous, {required bool byFormer}) {
     ServerItemState state(int revision, String sum) => ServerItemState(
       itemId: uuidBytes(id),
       revision: revision,
@@ -2396,8 +2416,16 @@ class KmSpaceSync {
     }
     // A held item keeps the entry the last manifest had, or the copy this phone accepted where that says nothing or less.
     // Left out, the server could withhold it from a device that never had it, or hand that device an older copy
-    final listed = previous?.entryFor(uuidBytes(id));
-    if (item.extra[_unacceptedKey] != true && (listed == null || item.revision > listed.revision)) {
+    var listed = previous?.entryFor(uuidBytes(id));
+    // What a former writer's manifest says is never signed on: a live item is only named, with no hash, which vouches for no
+    // copy, so it isn't dropped either ([isUnvouchedEntry]); a deletion is left out
+    if (byFormer && listed != null) {
+      listed = listed.deleted
+          ? null
+          : ManifestEntry(itemId: listed.itemId, revision: listed.revision, ciphertextHash: Uint8List(32), deleted: false);
+    }
+    if (item.extra[_unacceptedKey] != true &&
+        (listed == null || item.revision > listed.revision || (item.revision == listed.revision && isUnvouchedEntry(listed)))) {
       return state(item.revision, item.hash);
     }
     return listed == null
@@ -2465,12 +2493,11 @@ class KmSpaceSync {
   /// ([_listing]).
   Future<void> _signManifest(KmCache work) async {
     final record = _record(work);
-    // What a former writer's manifest lists is never signed on: only what this phone accepted is
-    final previous = work.extra[_formerManifestKey] == true ? null : record?.manifest;
+    final byFormer = work.extra[_formerManifestKey] == true;
     final manifest = buildSpaceManifest(
       owner: owner,
       counter: (record?.counter ?? 0) + 1,
-      items: [for (final MapEntry(:key, :value) in work.items.entries) ?_listing(key, value, previous)],
+      items: [for (final MapEntry(:key, :value) in work.items.entries) ?_listing(key, value, record?.manifest, byFormer: byFormer)],
     );
     final signature = await manifestCrypto.sign(manifest, account.sig1PrivateKey);
     try {
