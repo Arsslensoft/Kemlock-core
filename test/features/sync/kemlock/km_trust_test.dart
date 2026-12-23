@@ -44,7 +44,7 @@ class _Keys implements KmKeyWrapper {
   }
 }
 
-final _root = Uint8List.fromList(List.filled(32, 7));
+final _root = Uint8List.fromList(List.filled(64, 7));
 final _account = List.filled(16, 1);
 final _device = List.filled(16, 2);
 final _tag = kmTrustTag('main', 'account');
