@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:kemlock_core/crypto/account/legacy_ids.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_kinds.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_sync.dart';
 import 'package:kemlock_core/features/sync/removal_guard.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
@@ -604,6 +605,31 @@ void main() {
       expect(result.skipped, 1);
       expect(phone.ids, [_a]);
     });
+
+    for (final deleted in [true, false]) {
+      test('another owner’s ${deleted ? 'deletion' : 'item'} under an entry’s id neither removes it nor stops the run', () async {
+        final w = _world();
+        final phone = KmPhone(w.server, clock: w.clock, lists: Lists(accounts: [acct(_a), acct(_b)]));
+        final itemId = kmItemId(_a, phone.crypto.owner);
+        w.server.items[itemId] = FakeItem(
+          id: itemId,
+          owner: 'space:00000000-0000-4000-8000-0000000000ff',
+          kind: 'otp',
+          revision: 1,
+          keyVersion: 1,
+          seq: 1,
+          ciphertext: deleted ? null : Uint8List(40),
+          itemKey: deleted ? null : Uint8List(60),
+        );
+
+        await phone.run();
+        final run = await phone.run();
+
+        expect(phone.ids, [_a, _b]);
+        expect(w.server.items[kmItemId(_b, phone.crypto.owner)], isNotNull);
+        expect(kmBlockedItemsOf(run.state), {_a}, reason: 'the server holds the id for another owner, and it is told');
+      });
+    }
 
     test('an item with another owner or another format is left alone', () async {
       final w = _world();

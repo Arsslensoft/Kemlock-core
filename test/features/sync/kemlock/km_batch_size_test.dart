@@ -57,6 +57,34 @@ void main() {
     expect(pages, 1);
   });
 
+  test('one read of the changes brings no more than a vault holds', () {
+    final item = KmWireItem.fromJson({
+      'id': '3f2c9a71-e4b0-4856-8a00-0000000000a1',
+      'owner': 'user:00000000-0000-4000-8000-000000000001',
+      'kind': 'otp',
+      'revision': 1,
+      'keyVersion': 1,
+      'deleted': false,
+      'ciphertext': base64Url.encode(List.filled(40, 0)).replaceAll('=', ''),
+      'itemKey': base64Url.encode(List.filled(60, 0)).replaceAll('=', ''),
+    });
+    KmSyncPage page(String cursor) => KmSyncPage(items: [item], cursor: cursor, more: true);
+    final tooMuch = throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.server));
+
+    final standing = KmPageGuard();
+    expect(() => standing.check(page('c1'), since: 'c1'), tooMuch);
+
+    final many = KmPageGuard(maxItems: 2)
+      ..check(page('c1'))
+      ..check(page('c2'), since: 'c1');
+    expect(() => many.check(page('c3'), since: 'c2'), tooMuch);
+
+    final large = KmPageGuard(maxBytes: 100)
+      ..check(page('c1'))
+      ..check(page('c2'), since: 'c1');
+    expect(() => large.check(page('c3'), since: 'c2'), tooMuch);
+  });
+
   test('a page too large to read is asked for again with fewer items', () async {
     final w = _world();
     final one = KmPhone(

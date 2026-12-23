@@ -1,8 +1,10 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
 import 'package:kemlock_core/features/sync/kemlock/km_account.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_backend.dart';
@@ -35,6 +37,20 @@ class _Values implements KmVaultValues {
 }
 
 late KmTestAccount _test;
+
+/// [inner], saying when it is closed.
+class _Closing extends http.BaseClient {
+  _Closing(this.inner, this.onClose);
+
+  final http.Client inner;
+  final void Function() onClose;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) => inner.send(request);
+
+  @override
+  void close() => onClose();
+}
 
 KmAccount _account() => KmAccount(
   accountId: _test.userId,
@@ -118,6 +134,57 @@ void main() {
       expect(rig.session.extra[endedKey], isNull);
     });
 
+    test('a lock while a renewal is out lets it finish, save and reach storage before the client closes', () async {
+      final rig = await _rig(accessExpiresAt: 0);
+      final before = rig.session.tokens.refresh;
+      final out = Completer<void>();
+      final answer = Completer<void>();
+      rig.server.respond = (request) async {
+        if (request.url.path.endsWith('/auth/token')) {
+          if (!out.isCompleted) out.complete();
+          await answer.future;
+        }
+        return rig.server.handle(request);
+      };
+      final heldAtClose = <String>[];
+      var flushed = false;
+      final host = KmHost(
+        values: rig.values,
+        clientFor: (pin) => _Closing(rig.server.client, () => heldAtClose.add(rig.session.tokens.refresh)),
+        proofsFor: (session) async => KmDpop(rig.key),
+        flush: () async {
+          flushed = true;
+        },
+      );
+      final run = host.sync(kmTarget, const Lists(), const ScopeState(known: []), now: 1).then((_) {}, onError: (Object _) {});
+      await out.future;
+
+      host.dispose();
+      answer.complete();
+      await host.settle();
+      await run;
+
+      expect(flushed, isTrue);
+      expect(heldAtClose.first, isNot(before), reason: 'the renewed session was sealed when the client closed');
+    });
+
+    test('a run started again after a lost connection uses the renewed session, not the token it spent', () async {
+      final rig = await _rig(accessExpiresAt: 0);
+      var lost = false;
+      rig.server.respond = (request) async {
+        if (!lost && request.url.path.endsWith('/sync')) {
+          lost = true;
+          throw http.ClientException('the connection was lost');
+        }
+        return rig.server.handle(request);
+      };
+
+      await _sync(rig);
+
+      expect(lost, isTrue);
+      expect(rig.server.refreshes, 1);
+    });
+
     test('with no session sealed, the phone says it is signed out', () async {
       final rig = await _rig();
       rig.values.remove(keyKemlockSession);
@@ -154,6 +221,47 @@ void main() {
 
     expect(rig.server.manifest, isNotNull);
     await expectLater(rig.host.acceptRestored('a-space'), throwsArgumentError);
+  });
+
+  test('after a restore is accepted, what was deleted since the backup is deleted again, and what was added is sent', () async {
+    final rig = await _rig();
+    final kept = acct('6f9619ff-8b86-4d01-b42d-00c04fc964ff');
+    final gone = acct('6f9619ff-8b86-4d01-b42d-00c04fc964aa');
+    final added = acct('6f9619ff-8b86-4d01-b42d-00c04fc964bb');
+    final now = DateTime.utc(2026, 11, 22).millisecondsSinceEpoch;
+    final first = await rig.host.sync(kmTarget, Lists(accounts: [kept, gone]), const ScopeState(known: []), now: now);
+    final backup = {
+      for (final item in rig.server.items.values) item.id: (item.revision, item.ciphertext, item.itemKey),
+    };
+    final second = await rig.host.sync(
+      kmTarget,
+      Lists(accounts: [kept, added]),
+      ScopeState(known: first.known, lastSyncAt: now),
+      now: now + 1000,
+    );
+    rig.server.items.removeWhere((id, _) => !backup.containsKey(id));
+    for (final item in rig.server.items.values) {
+      final (revision, ciphertext, itemKey) = backup[item.id]!;
+      item
+        ..revision = revision
+        ..ciphertext = ciphertext
+        ..itemKey = itemKey;
+    }
+    rig.server
+      ..manifest = null
+      ..manifestCounter = 0;
+    final state = ScopeState(known: second.known, lastSyncAt: now + 1000);
+    await expectLater(
+      rig.host.sync(kmTarget, second.doc, state, now: now + 2000),
+      throwsA(isA<KmSyncError>().having((e) => e.issue, 'issue', KmSyncIssue.older)),
+    );
+
+    await rig.host.acceptRestored();
+    final third = await rig.host.sync(kmTarget, second.doc, state, now: now + 3000);
+
+    expect(third.doc.accounts.map((account) => account.id), unorderedEquals([kept.id, added.id]));
+    expect(rig.server.items[added.id]!.deleted, isFalse, reason: 'sent again');
+    expect(rig.server.items.values.where((item) => item.deleted), hasLength(1), reason: 'deleted there again');
   });
 
   group('a session the server ends', () {

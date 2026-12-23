@@ -566,12 +566,15 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other, {required int ceil
 }
 
 /// When each item of [doc] that is in the Trash last changed, which is when it was trashed, by id.
-Map<String, int> _trashedChanges(Lists? doc) {
+Map<String, int> _trashedChanges(Lists? doc) => entryChanges(doc, trashedOnly: true);
+
+/// When each entry of [doc] last changed, by id; of the entries in the Trash alone with [trashedOnly].
+Map<String, int> entryChanges(Lists? doc, {bool trashedOnly = false}) {
   final out = <String, int>{};
   if (doc == null) return out;
   void note<T extends Trashable<T>>(List<T> items) {
     for (final item in items) {
-      if (item.isTrashed) out[item.id] = item.changedAt;
+      if (!trashedOnly || item.isTrashed) out[item.id] = item.changedAt;
     }
   }
 

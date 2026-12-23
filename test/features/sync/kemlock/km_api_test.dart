@@ -550,6 +550,23 @@ void main() {
       expect(connection.session.tokens.refresh, 'r2');
     });
 
+    test('a renewal a proxy answered 502 is asked once more with the same token', () async {
+      final sent = <String>[];
+      final api = _api((request) async {
+        if (request.url.path.endsWith('/auth/token')) {
+          sent.add((jsonDecode(request.body) as Map<String, Object?>)['refreshToken']! as String);
+          return sent.length == 1 ? _problem(502, 'internal') : _json(tokens(2));
+        }
+        return _json({'items': [], 'cursor': 'c', 'more': false});
+      });
+      final connection = KmConnection(api: api, server: _server, session: session(expires: 0), save: (_) async {});
+
+      await connection.call((token) => api.sync(_server, token));
+
+      expect(sent, ['r1', 'r1']);
+      expect(connection.session.tokens.refresh, 'r2');
+    });
+
     test('a 401 without WWW-Authenticate DPoP invalid_token is not renewed or replayed', () async {
       for (final headers in <Map<String, String>>[
         const {},

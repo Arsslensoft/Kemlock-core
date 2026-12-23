@@ -73,10 +73,11 @@ class KmMoveFilesStep {
       for (var attempt = 1; ; attempt++) {
         final read = view ??= await server.read();
         final cached = read.items[itemId];
-        if (cached == null || (!cached.deleted && (!cached.applied || (cached.kind != KmKind.note && cached.kind != KmKind.file)))) {
+        if (cached == null ||
+            (!cached.deleted && !cached.foreign && (!cached.applied || (cached.kind != KmKind.note && cached.kind != KmKind.file)))) {
           throw KmMoveError(KmMoveIssue.unreadable, detail: itemId);
         }
-        if (cached.deleted) {
+        if (cached.deleted || cached.foreign) {
           skipped.add(noteId);
           break;
         }

@@ -163,4 +163,60 @@ void main() {
     expect(w.server.items[_b]!.deleted, isFalse);
     expect(w.phone.ids, [_a, _b]);
   });
+
+  test('a signed copy of an item deleted longer ago than tombstones are kept is held, not taken back', () async {
+    final w = _world([_a, _b]);
+    await w.phone.run();
+    final old = w.server.items[_b]!;
+    final (ciphertext, itemKey, signature) = (old.ciphertext, old.itemKey, old.signature);
+    w.phone.lists = Lists(accounts: [acct(_a)]);
+    await w.phone.run();
+    w.clock.ms += const Duration(days: 200).inMilliseconds;
+    w.server.items.remove(_b);
+    w.phone.lists = Lists(accounts: [acct(_a), acct(_c)]);
+    await w.phone.run();
+
+    w.server.write(id: _b, kind: 'otp', revision: 1, ciphertext: ciphertext, itemKey: itemKey, signature: signature);
+    await w.phone.run();
+
+    expect(w.phone.ids, [_a, _c]);
+    expect(KmScopeSync.heldIn(w.phone.cache).single.id, _b);
+  });
+
+  test('a held item is released though another device’s manifest was stored first', () async {
+    final w = _world([_a]);
+    await w.phone.run();
+    final write = await _write(w.phone.crypto as SigningKmCrypto, _c, signed: false);
+    w.server.write(id: _c, kind: 'otp', revision: 1, ciphertext: write.ciphertext, itemKey: write.itemKey);
+    await w.phone.run();
+    var refused = false;
+    w.server.respond = (request) async {
+      if (!refused && request.method == 'PUT' && request.url.path.contains('/manifests/')) {
+        refused = true;
+        return w.server.problem(409, 'stale-manifest');
+      }
+      return w.server.handle(request);
+    };
+
+    await w.phone.scope.releaseHeld(_c, keep: true, now: w.clock.tick());
+
+    expect(_published(w.server).entryFor(uuidBytes(_c))!.revision, 2);
+    expect(KmScopeSync.heldIn(w.phone.cache), isEmpty);
+  });
+
+  test('an item held by a version that checked no signature is judged by it', () async {
+    final w = _world([_a]);
+    await w.phone.run();
+    final signed = await _write(w.phone.crypto as SigningKmCrypto, _c);
+    w.server.write(id: _c, kind: 'otp', revision: 1, ciphertext: signed.ciphertext, itemKey: signed.itemKey);
+    await w.phone.run();
+    expect(w.phone.ids, [_a]);
+    // The cache as that version left it, and the item as the server has it: the run would not be sent it again
+    w.server.items[_c]!.signature = signed.signature;
+    (w.phone.stored! as Map<String, Object?>).remove('judged');
+
+    await w.phone.run();
+
+    expect(w.phone.ids, [_a, _c]);
+  });
 }

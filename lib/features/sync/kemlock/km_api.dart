@@ -615,12 +615,28 @@ class KmSiblingSet {
   final List<KmWireItem> versions;
 }
 
-/// Stops a read of the changes that would never end: a page that says more follow but holds nothing or doesn't move
-/// the cursor, or more pages than [KmApi.maxSyncPages]. [since] is the cursor the page was asked with, [pages] how many
-/// came so far.
-void kmCheckPage(KmSyncPage page, {String? since, required int pages}) {
-  if (page.more && (page.items.isEmpty || page.cursor == since || pages >= KmApi.maxSyncPages)) {
-    throw const KmError(KmProblem.server, message: 'the server keeps saying more follows');
+/// Watches one read of the changes, and stops one that would never end or brings more than a vault holds: a page that
+/// says more follow but holds nothing or doesn't move the cursor, or more items or bytes than [maxItems] and [maxBytes].
+class KmPageGuard {
+  KmPageGuard({this.maxItems = KmApi.maxSyncItems, this.maxBytes = KmApi.maxSyncBytes});
+
+  final int maxItems;
+  final int maxBytes;
+  var _items = 0;
+  var _bytes = 0;
+
+  /// Takes [page] in, which was asked with the cursor [since].
+  void check(KmSyncPage page, {String? since}) {
+    if (page.more && (page.items.isEmpty || page.cursor == since)) {
+      throw const KmError(KmProblem.server, message: 'the server keeps saying more follows');
+    }
+    _items += page.items.length;
+    for (final item in page.items) {
+      _bytes += item.ciphertext?.length ?? 0;
+    }
+    if (_items > maxItems || _bytes > maxBytes) {
+      throw const KmError(KmProblem.server, message: 'the server sends more than a vault holds');
+    }
   }
 }
 
@@ -703,8 +719,12 @@ class KmApi {
   /// The most items one batch carries, the server's limit.
   static const batchSize = 500;
 
-  /// The most pages one read of the changes takes: enough for any vault, and an end to a server that always has one more.
-  static const maxSyncPages = 100000;
+  /// The most items one read of the changes brings, deletions included: far more than a vault holds, and few enough to
+  /// keep in memory.
+  static const maxSyncItems = 100000;
+
+  /// The most bytes of ciphertext one read of the changes brings.
+  static const maxSyncBytes = 256 * 1024 * 1024;
 
   /// About the most bytes of one batch: the server takes 6 MiB, and a slow line should get one through in time.
   static const batchBytes = 1024 * 1024;
@@ -1358,6 +1378,9 @@ class KmSessionHolder {
   /// The session as it is now.
   KmSession get session => _session;
 
+  /// The renewal under way, its save included; null when there is none.
+  Future<void>? get renewing => _renewing;
+
   /// Takes what the store holds now, unless a renewal is writing it.
   Future<void> reread() async {
     final load = this.load;
@@ -1426,9 +1449,10 @@ class KmSessionHolder {
     try {
       tokens = await api.refresh(server, refresh);
     } on KmError catch (e) {
-      // The answer may be all that was lost, and the token used with it: the server takes it again from the same key
-      // for a minute only, so it is asked once more now rather than at the next request
-      if (e.problem == KmProblem.network && !e.handshakeFailed && !again) {
+      // The answer may be all that was lost, and the token used with it: the server takes it again from the same key,
+      // so it is asked once more now rather than at the next request. A 5xx says no more: a proxy may answer one after
+      // the server renewed
+      if (!again && ((e.problem == KmProblem.network && !e.handshakeFailed) || e.status >= 500)) {
         return _doRenew(api, server, used, clock, again: true);
       }
       // A refresh token the server doesn't know is a session that is over

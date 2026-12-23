@@ -82,7 +82,8 @@ class KmMoveCopy {
             final cached = read.items[item.itemId];
             if (cached == null) {
               writes.add(_write(item, item.json, revision: 1));
-            } else if (cached.deleted) {
+            } else if (cached.deleted || cached.foreign) {
+              // Another owner's item under the id: the first Kemlock sync sends the entry, or reports that it can't
               gone.add(item.entryId);
             } else if (!cached.applied) {
               // A damaged item of this move's own, named by an earlier check, is sent again over itself

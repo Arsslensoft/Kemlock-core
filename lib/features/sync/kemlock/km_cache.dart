@@ -34,6 +34,16 @@ const kmForgottenKey = 'forgotten';
 /// account's spaces too.
 const kmOwnerKey = 'foreignOwner';
 
+/// The key of the cache's extra that holds [KmCache.restoredDeletions].
+const kmRestoredDeletionsKey = 'restoredDeletions';
+
+/// The key of the cache's extra that says the items it holds back were judged by their write signatures. Without it they
+/// are from a version that checked none.
+const kmJudgedKey = 'judged';
+
+/// The key of the cache's extra that holds [KmCache.gone].
+const kmGoneKey = 'gone';
+
 /// One item as this phone holds it.
 class KmCachedItem {
   const KmCachedItem({
@@ -317,6 +327,58 @@ class KmCache {
     knew: knew,
     extra: {...extra},
   );
+
+  /// By item id, when the entries this phone saw deleted were deleted: kept when a restored server's copy is taken as
+  /// the base ([KmHost.acceptRestored]), so the next run deletes them there again.
+  Map<String, int> get restoredDeletions => {
+    if (extra[kmRestoredDeletionsKey] case final Map<String, Object?> kept)
+      for (final MapEntry(:key, :value) in kept.entries) key: ?asInt(value),
+  };
+
+  /// The ids of the items this phone saw deleted and keeps no tombstone of any more. Kept for good, so that a server
+  /// can't bring one back with a write this account signed before it was deleted. Stored as one string of 16 bytes each.
+  Set<String> get gone {
+    final kept = extra[kmGoneKey];
+    if (kept is! String) return {};
+    try {
+      final bytes = b64urlDecode(kept);
+      return {for (var at = 0; at + 16 <= bytes.length; at += 16) uuidText(bytes.sublist(at, at + 16))};
+    } on MalformedException {
+      return {};
+    }
+  }
+
+  /// Drops the tombstones older than the server keeps them at [now], and what [deleted] records of them: a server that
+  /// purged one takes its id again from revision 1. Their ids are remembered in [gone]. For a cache [copy] made.
+  void dropDeletions(int now) {
+    final old = [
+      for (final MapEntry(:key, :value) in items.entries)
+        if (value.deleted && (value.deletedAt ?? now) < now - tombstoneTtlMs) key,
+    ];
+    final own = [
+      for (final id in old)
+        if (!items[id]!.foreign) id,
+    ];
+    old.forEach(items.remove);
+    if (own.isEmpty) return;
+    deleted = deleted.without(own.map(uuidBytes));
+    extra[kmGoneKey] = b64urlEncode([for (final id in {...gone, ...own}) ...uuidBytes(id)]);
+  }
+
+  /// What is left of this cache when a restored server's copy is taken as the base: the deletions of the vault's own
+  /// items, dated as this phone holds them, or [now], and [gone]. Null when there is neither.
+  KmCache? forRestored(int now) {
+    final deletions = {
+      ...restoredDeletions,
+      for (final MapEntry(:key, :value) in items.entries)
+        if (value.deleted && !value.foreign && value.heldSince == null) key: value.deletedAt ?? now,
+    };
+    final kept = {
+      if (deletions.isNotEmpty) kmRestoredDeletionsKey: deletions,
+      if (extra[kmGoneKey] case final String ids) kmGoneKey: ids,
+    };
+    return kept.isEmpty ? null : KmCache(extra: kept);
+  }
 
   /// The ids of the live items this version reads ([knows]) that the cache holds as opaque because the version that stored it
   /// didn't know their kind: the server won't send them again, so a run reads the whole vault once to open them.

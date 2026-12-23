@@ -86,4 +86,21 @@ void main() {
     expect(() => build(Owner.user('00000000-0000-4000-8000-000000000001'), Uint8List(16)), throwsA(isA<MalformedException>()));
     expect(() => build(Owner.space('00000000-0000-4000-8000-000000000001'), null), throwsA(isA<MalformedException>()));
   });
+
+  test('a number or a kind off the wire that can’t be signed is malformed, not an argument error', () {
+    ItemWriteStatement statement({String kind = 'login', int writerKeyVersion = 1}) => ItemWriteStatement(
+      owner: Owner.user('00000000-0000-4000-8000-000000000001'),
+      itemId: Uint8List(16),
+      kind: kind,
+      revision: 1,
+      deleted: true,
+      envelopeHash: Uint8List(32),
+      writer: Uint8List(16),
+      writerKeyVersion: writerKeyVersion,
+    );
+
+    expect(() => statement(kind: 'lögin'), throwsA(isA<MalformedException>()));
+    expect(() => statement(writerKeyVersion: -1), throwsA(isA<MalformedException>()));
+    expect(() => itemWriteEnvelopeHash(keyVersion: -1, ciphertext: [1], itemKey: [1]), throwsA(isA<MalformedException>()));
+  });
 }
