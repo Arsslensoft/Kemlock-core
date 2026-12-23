@@ -1252,8 +1252,6 @@ class KmScopeSync {
 
   // ─── Step 5: the batches ───────────────────────────────────────────────
 
-  /// Seals and sends [writes] in batches, and puts what the server stored in [work]. Returns whether any
-  /// went.
   /// Seals and sends [writes] in batches, and puts what the server stored in [work]. With [taken], a new entry whose id the
   /// server holds for another owner is left out and noted there; without it, the refusal is thrown. Returns whether any went.
   Future<bool> _send(KmCache work, List<_Write> writes, int now, {KmTakenIds? taken}) async {
