@@ -107,11 +107,23 @@ enum SpaceManifestProblem {
 
   /// The server no longer has the manifest this device held.
   vanished,
+
+  /// Signed by a former writer, on a device that holds no manifest, while the space has items under keys made since they
+  /// could write: the space went on after them, so this may be made up. It clears once a member who may write syncs a
+  /// change from a device that holds the space, or finishes the key replacement there, which signs a new manifest.
+  formerSigner,
 }
 
 /// What checking the server's manifest found.
 final class SpaceManifestCheck {
-  const SpaceManifestCheck({required this.manifest, this.findings = const [], this.newer = false, this.problem, this.detail});
+  const SpaceManifestCheck({
+    required this.manifest,
+    this.findings = const [],
+    this.newer = false,
+    this.byFormer = false,
+    this.problem,
+    this.detail,
+  });
 
   /// The manifest the answer was compared with: the server's, the one this device held, or an empty one.
   final Manifest manifest;
@@ -121,6 +133,10 @@ final class SpaceManifestCheck {
 
   /// Whether the server's manifest is newer than the one held: keep it.
   final bool newer;
+
+  /// Set when [manifest] was signed by a member who may no longer write: what it lists vouches for nothing by itself, only
+  /// for what the device holds already.
+  final bool byFormer;
 
   /// Set when the manifest is refused: the run stops, keeps what it had, and the space shows as older data.
   final SpaceManifestProblem? problem;
@@ -133,14 +149,14 @@ final class SpaceManifestCheck {
 /// verified, [deleted] the ids it saw deleted and [answer] every item of the space the server sent, whether or not
 /// the device can open its collection. [fetched] is null when the server has no manifest for the space.
 ///
-/// **Who signed.** The bytes [record] holds were verified once and need nothing more, whatever became of their signer.
-/// Any other manifest is signed by a member who may write now, or by a removed member who could write when removed
-/// ([SpaceMember.formerBundle]): the space has no other manifest until its space key is replaced, since the server takes
-/// none while that key is marked. A removed member's is taken only until then, or by a device that holds none; after that
-/// their signature counts for nothing again, however many items a replacement that stopped left under old keys: they hold
-/// those keys, so a server working with them could make such a manifest up. A device behind such a replacement refuses the
-/// space as older data until a member who holds the manifest signs the next one. A member who is still in the space and
-/// may no longer write is refused.
+/// **Who signed.** The bytes [record] holds were verified once and need nothing more, whatever became of their signer
+/// ([recordByFormer] says what that was then). Any other manifest is signed by a member who may write now, or by a former
+/// writer, one removed or left without edit ([SpaceMember.formerBundle]): the space may have no other manifest, until
+/// another writer signs one, and it can sign none while the space key is marked. A former writer's is taken only until the
+/// space key is replaced, or by a device that holds none, and it is told apart ([SpaceManifestCheck.byFormer]): they may
+/// hold keys, and a server working with them could make it up, so it vouches for no item the device doesn't hold already.
+/// A device behind a replacement that stopped refuses the space as older data until a member who holds the manifest signs
+/// the next one.
 ///
 /// The signer's rights are not checked item by item. The last signer can't be blamed for an item: it re-lists every
 /// item of the space, so an item that changed since this device last synced may be another member's honest write (this
@@ -156,10 +172,14 @@ Future<SpaceManifestCheck> checkSpaceManifest({
   required DeletedItems deleted,
   required Iterable<ServerItemState> answer,
   required SpaceManifestCrypto crypto,
+  bool recordByFormer = false,
+  Iterable<({String collection, int keyVersion})> servedKeys = const [],
 }) async {
   Manifest? candidate;
+  var byFormer = false;
   if (fetched != null && record != null && constantTimeEquals(fetched.manifest, record.manifest.bytes)) {
     candidate = record.manifest;
+    byFormer = recordByFormer;
     if (candidate.owner != owner) {
       return _refused(record, owner, SpaceManifestProblem.malformed, 'a manifest of another owner');
     }
@@ -167,13 +187,18 @@ Future<SpaceManifestCheck> checkSpaceManifest({
     final signer = state.member(fetched.signer);
     final writer = signer != null && mayWriteItems(state, signer.id) ? signer.bundle : null;
     final former = signer != null && signer.formerWriter && (record == null || !signer.formerReplaced) ? signer.formerBundle : null;
-    final keys = [?writer?.sig1PublicKey, ?former?.sig1PublicKey];
+    // The key of a member who may write now first: what it verifies is theirs as a writer
+    final keys = [
+      if (writer != null) (key: writer.sig1PublicKey, former: false),
+      if (former != null) (key: former.sig1PublicKey, former: true),
+    ];
     if (keys.isEmpty) {
       return _refused(record, owner, SpaceManifestProblem.signerNotAllowed, '${fetched.signer} may not sign this space\'s manifest');
     }
-    for (final key in keys) {
+    for (final (:key, :former) in keys) {
       try {
         candidate = await crypto.verify(fetched.manifest, fetched.signature, key);
+        byFormer = former;
         break;
       } on CorruptedException {
         continue;
@@ -186,6 +211,15 @@ Future<SpaceManifestCheck> checkSpaceManifest({
     }
     if (candidate.owner != owner) {
       return _refused(record, owner, SpaceManifestProblem.malformed, 'a manifest of another owner');
+    }
+    // With nothing to compare it with, a former writer's manifest is believed only where a replacement that stopped would
+    // leave the space: nothing under a key made since
+    final since = signer?.replacedKeys;
+    if (byFormer &&
+        record == null &&
+        since != null &&
+        servedKeys.any((item) => state.collections.containsKey(item.collection) && item.keyVersion >= (since[item.collection] ?? 0))) {
+      return _refused(record, owner, SpaceManifestProblem.formerSigner, '${fetched.signer} lost edit before items here were made');
     }
   } else if (record != null) {
     return _refused(record, owner, SpaceManifestProblem.vanished, 'the server no longer has the manifest it had');
@@ -205,6 +239,7 @@ Future<SpaceManifestCheck> checkSpaceManifest({
         break;
       case ManifestVerdict.fork:
         // Two members signed one counter: the higher revision of each item, and the next write signs above both
+        byFormer = byFormer || recordByFormer;
         current = mergeSameCounter(record!.manifest, candidate);
         forked = [record.manifest, candidate];
     }
@@ -212,6 +247,7 @@ Future<SpaceManifestCheck> checkSpaceManifest({
   return SpaceManifestCheck(
     manifest: current,
     newer: newer,
+    byFormer: byFormer,
     // A member's swap of an item's content at the same revision is signed by nobody: it is held, not merged. Only a hash
     // one side of a fork lists is let in, so two homes that each signed their own copy don't hold each other's for ever
     findings: compareItems(manifest: current, deleted: deleted, answer: answer, acceptSiblings: false, alsoListed: forked),

@@ -48,9 +48,9 @@ enum KeyReplacementProblem {
   /// Items kept changing under the run, and it gave up for now; running it again resumes where it stopped.
   busy,
 
-  /// An item the signed manifest lists doesn't open with the key that was to be replaced, so no key was replaced: replacing
-  /// it would leave the item closed to everyone. [KeyReplacementError.items] names them; a run told to hold exactly those
-  /// goes on.
+  /// Some items can't be carried over to the new key: they don't open with the key that was to be replaced, or nothing says
+  /// a member who may write them did. No key was replaced, since replacing it would leave them closed to everyone.
+  /// [KeyReplacementError.items] names them; a run told to hold exactly those goes on.
   unreadable,
 }
 

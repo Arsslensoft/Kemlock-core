@@ -145,8 +145,11 @@ class _FakeSpaceServer {
   /// Set while the server fails every manifest sent to it.
   bool failManifests = false;
 
-  /// How many times the report data was asked for, which this server always fails.
+  /// How many times the report data was asked for, which this server fails unless [reportMeta] is set.
   int reportReads = 0;
+
+  /// The report data's answer, or null while the server fails to give it.
+  Map<String, Object?>? reportMeta;
 
   /// The `from` of each read of the chain.
   final chainReads = <String?>[];
@@ -256,7 +259,8 @@ class _FakeSpaceServer {
     }
     if (request.method == 'GET' && path == '$spacePrefix/report-meta') {
       reportReads++;
-      return http.Response('{}', 500);
+      final meta = reportMeta;
+      return meta == null ? http.Response('{}', 500) : _json(meta);
     }
     if (request.method == 'GET' && path == '/kem/v1/sync') {
       final since = int.tryParse(request.url.queryParameters['since'] ?? '');
@@ -1296,8 +1300,13 @@ void main() {
     final swapped = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'swapped', updatedAt: 2000), revision: 1);
     rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: swapped);
     rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    await expectLater(
+      rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys),
+      throwsA(isA<KeyReplacementError>().having((e) => e.items, 'items', {itemId})),
+    );
+    expect(rig.server.appended, isEmpty);
 
-    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys, holdUnreadable: {itemId});
 
     expect(rig.server.appended.single['held'], [itemId]);
     expect(outcome.rewritten, 0);
@@ -1467,7 +1476,7 @@ void main() {
     );
     rig.server.putSealed(id: good, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
     rig.server.putSealed(id: garbage, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: b);
-    rig.server.setManifest(bob, 1, [
+    rig.server.setManifest(alice, 1, [
       ServerItemState.live(itemId: uuidBytes(good), revision: 1, ciphertext: a.ciphertext),
       ServerItemState.live(itemId: uuidBytes(garbage), revision: 1, ciphertext: b.ciphertext),
     ]);
@@ -1533,5 +1542,207 @@ void main() {
     expect(kmServerFileId(sent.doc.notes.single.files.single), rig.server.files.keys.single);
     expect(kmUnsentFilesOf(sent.state), isEmpty);
     expect(sent.state.containsKey(kmUnsentFilesKey), isFalse);
+  });
+
+  /// Puts a tombstone of [itemId] at [revision] on the server, in [everyone].
+  void tombstone(_SpaceRig rig, String itemId, int revision) => rig.server.items[itemId] = _StoredSpaceItem(
+    id: itemId,
+    owner: rig.owner.toWire(),
+    kind: KmKind.login,
+    collectionId: everyone,
+    revision: revision,
+    keyVersion: 1,
+    seq: rig.server.nextSeq(),
+  );
+
+  test('a deleted item written again before its manifest is signed does not stop the space', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x146);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+    tombstone(rig, itemId, 2);
+    rig.server.setManifest(alice, 2, [ServerItemState.tombstone(itemId: uuidBytes(itemId), revision: 2)]);
+    await rig.runSync();
+
+    final again = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-back', updatedAt: rig.nowMs + 60000), revision: 3);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 3, sealed: again);
+    await signStored(rig, itemId, alice, aliceSig1Priv);
+
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.single.password, 'pw-back');
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 3);
+  });
+
+  const afterTombstones = Duration(days: 200);
+
+  test('an old signed copy of a deleted item does not come back once the server dropped its tombstone', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x147);
+    final itemId = await listedLogin(rig, entryId);
+    await signStored(rig, itemId, alice, aliceSig1Priv);
+    final old = rig.server.items[itemId]!;
+    await rig.runSync();
+    tombstone(rig, itemId, 2);
+    rig.server.setManifest(alice, 2, [ServerItemState.tombstone(itemId: uuidBytes(itemId), revision: 2)]);
+    await rig.runSync();
+    // Half a year on, the server and the manifest hold nothing of it, and neither does the cache
+    rig.server.items.remove(itemId);
+    rig.server.setManifest(alice, 3, []);
+    await rig.runSync(at: rig.nowMs + afterTombstones.inMilliseconds);
+
+    rig.server.items[itemId] = old..seq = rig.server.nextSeq();
+    final result = await rig.runSync();
+
+    expect(result.doc.logins, isEmpty);
+    expect(rig.cache.items[itemId]!.heldSince, isNotNull);
+  });
+
+  test('an id made again after the server dropped its deletion is taken once a manifest lists it', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x148);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+    tombstone(rig, itemId, 2);
+    rig.server.setManifest(alice, 2, [ServerItemState.tombstone(itemId: uuidBytes(itemId), revision: 2)]);
+    await rig.runSync();
+    rig.server.items.remove(itemId);
+    rig.server.setManifest(alice, 3, []);
+    await rig.runSync(at: rig.nowMs + afterTombstones.inMilliseconds);
+
+    final again = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-new', updatedAt: rig.nowMs), revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: again);
+    rig.server.setManifest(alice, 4, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: again.ciphertext)]);
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.single.password, 'pw-new');
+  });
+
+  test('a writer since made view-only leaves the space syncing, with what only their manifest vouches for held', () async {
+    final rig = await newRig();
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.edit);
+    final mine = kmItemId(uuid(0x149), rig.owner);
+    final theirs = kmItemId(uuid(0x14a), rig.owner);
+    final a = await rig.sealLogin(_login(uuid(0x149), name: 'Mail', password: 'pw-1'), revision: 1);
+    final b = await rig.sealLogin(_login(uuid(0x14a), name: 'Bank', password: 'pw-bob'), revision: 1);
+    rig.server.putSealed(id: mine, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
+    rig.server.putSealed(id: theirs, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: b);
+    await signStored(rig, mine, alice, aliceSig1Priv);
+    await signStored(rig, theirs, bob, bobSig1Priv);
+    rig.server.setManifest(bob, 1, [
+      ServerItemState.live(itemId: uuidBytes(mine), revision: 1, ciphertext: a.ciphertext),
+      ServerItemState.live(itemId: uuidBytes(theirs), revision: 1, ciphertext: b.ciphertext),
+    ]);
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.view);
+
+    for (var run = 0; run < 2; run++) {
+      final result = await rig.runSync();
+
+      expect(result.doc.logins.map((login) => login.password), ['pw-1']);
+      expect(rig.cache.items[theirs]!.heldSince, isNotNull);
+    }
+  });
+
+  test('a replacement takes a signed write that no manifest lists yet', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x14b));
+    final unlisted = kmItemId(uuid(0x14c), rig.owner);
+    final sealed = await rig.sealLogin(_login(uuid(0x14c), name: 'New', password: 'pw-new'), revision: 1);
+    rig.server.putSealed(id: unlisted, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: sealed);
+    await signStored(rig, unlisted, alice, aliceSig1Priv);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+
+    expect(rig.server.appended.single['held'], isNull);
+    expect(outcome.held, 0);
+    expect(outcome.rewritten, 2);
+    expect((await rig.openServerItem(rig.server.items[unlisted]!, key: everyoneKeyV2))['password'], 'pw-new');
+  });
+
+  test('a replacement does not take what only a removed writer\'s manifest vouches for', () async {
+    final rig = await newRig();
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.edit);
+    final good = kmItemId(uuid(0x14d), rig.owner);
+    final forged = kmItemId(uuid(0x14e), rig.owner);
+    final a = await rig.sealLogin(_login(uuid(0x14d), name: 'Mail', password: 'pw-1'), revision: 1);
+    final b = await rig.sealLogin(_login(uuid(0x14e), name: 'Bank', password: 'planted'), revision: 1);
+    rig.server.putSealed(id: good, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
+    rig.server.putSealed(id: forged, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: b);
+    await signStored(rig, good, alice, aliceSig1Priv);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    // After the removal, with the keys they kept
+    await signStored(rig, forged, bob, bobSig1Priv);
+    rig.server.setManifest(bob, 2, [
+      ServerItemState.live(itemId: uuidBytes(good), revision: 1, ciphertext: a.ciphertext),
+      ServerItemState.live(itemId: uuidBytes(forged), revision: 1, ciphertext: b.ciphertext),
+    ]);
+
+    await expectLater(
+      rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys),
+      throwsA(isA<KeyReplacementError>().having((e) => e.items, 'items', {forged})),
+    );
+    expect(rig.server.appended, isEmpty);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys, holdUnreadable: {forged});
+
+    expect(rig.server.appended.single['held'], [forged]);
+    expect(outcome.rewritten, 1);
+    expect(rig.server.items[forged]!.keyVersion, 1);
+  });
+
+  test('an item held for a write nobody listed stays in the manifest this phone signs', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x14f);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+    final madeUp = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'made-up', updatedAt: 2000), revision: 2);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: madeUp);
+    await rig.runSync();
+    expect(rig.cache.items[itemId]!.heldSince, isNotNull);
+
+    rig.local = Lists(
+      logins: [
+        ...rig.local.logins,
+        _login(uuid(0x150), name: 'Other', password: 'other', updatedAt: rig.nowMs),
+      ],
+    );
+    await rig.runSync();
+
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 1);
+  });
+
+  test('a resumed replacement says the report list is left under a key nobody holds', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x151));
+    await rig.runSync();
+    // The record was taken, and the run that sent it never learnt of it
+    rig.chain
+      ..remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)])
+      ..keys(alice, [const KeyRef.space(), KeyRef.collection(everyone)]);
+    rig.server.reportMeta = {'revision': 1, 'sealed': b64urlEncode(Uint8List(48)), 'keyVersion': 1};
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names);
+
+    expect(outcome.reportStale, isTrue);
+  });
+
+  test('an edit of an item whose move waits for a collection deleted meanwhile goes where the item is', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x152);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+    rig.state = ScopeState(
+      known: rig.state.known,
+      lastSyncAt: rig.state.lastSyncAt,
+      extra: withSpaceCollections(rig.state.extra, {...spaceCollectionsOf(rig.state.extra), entryId: finance}),
+    );
+    rig.local = Lists(logins: [rig.local.logins.single.withPassword('pw-2', rig.nowMs).stamped(rig.nowMs)]);
+
+    await rig.runSync();
+
+    expect(rig.server.items[itemId]!.revision, 2);
+    expect(rig.server.items[itemId]!.collectionId, everyone);
+    expect(spaceCollectionsOf(rig.state.extra)[entryId], everyone);
   });
 }
