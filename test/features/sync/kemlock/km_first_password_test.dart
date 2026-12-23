@@ -126,7 +126,13 @@ void main() {
 
   test('the Secret Key version that is sent is the one signed', () async {
     await changes.setFirstPassword(
-      profile: const KmProfile(userId: kmTestUser, email: 'me@example.com', hasPassword: false, canSetFirstPassword: true, secretKeyVersion: 1),
+      profile: const KmProfile(
+        userId: kmTestUser,
+        email: 'me@example.com',
+        hasPassword: false,
+        canSetFirstPassword: true,
+        secretKeyVersion: 1,
+      ),
       account: account,
       password: 'first password 12',
       secretKey: KmHeldSecretKey(v1: KmSecretKey.generate()),

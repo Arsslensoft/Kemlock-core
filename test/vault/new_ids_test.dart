@@ -45,9 +45,23 @@ final Map<String, _Make> _unversioned = {
     addedAt: 1,
     updatedAt: at,
   ),
-  'backup codes': (id, said, at) => BackupService(id: id, serviceName: 'Bank', codes: [BackupCode(code: said)], addedAt: 1, updatedAt: at),
-  'a key': (id, said, at) =>
-      VaultKey(id: id, name: 'Server', kind: KeyKind.ssh, algorithm: 'ed25519', privateKey: said, origin: 'generated', addedAt: 1, updatedAt: at),
+  'backup codes': (id, said, at) => BackupService(
+    id: id,
+    serviceName: 'Bank',
+    codes: [BackupCode(code: said)],
+    addedAt: 1,
+    updatedAt: at,
+  ),
+  'a key': (id, said, at) => VaultKey(
+    id: id,
+    name: 'Server',
+    kind: KeyKind.ssh,
+    algorithm: 'ed25519',
+    privateKey: said,
+    origin: 'generated',
+    addedAt: 1,
+    updatedAt: at,
+  ),
   'a key account': (id, said, at) => KeyAccount(id: id, device: '123', name: 'Bank', label: said, addedAt: 1, updatedAt: at),
 };
 
@@ -325,7 +339,9 @@ void main() {
     });
 
     test('a rename is no edit: a deletion made since the entry was last changed still wins', () {
-      final lists = Lists(logins: [Login(id: old, name: 'Bank', addedAt: 1, updatedAt: 10)]);
+      final lists = Lists(
+        logins: [Login(id: old, name: 'Bank', addedAt: 1, updatedAt: 10)],
+      );
 
       final renamed = withNewIds(lists, {old: moved}, now: 1000);
 

@@ -754,9 +754,7 @@ Login _keepLosingPassword(Login winner, Login other) {
 VaultEntry<Object?>? joinedCopies(VaultEntry<Object?> winner, VaultEntry<Object?> loser) {
   if (winner.runtimeType != loser.runtimeType) return null;
   final versioned = historyKindOf(winner) != null;
-  final same = versioned
-      ? jsonEquals(_filesOf(winner), _filesOf(loser))
-      : jsonEquals(_saidBy(winner, loser), _saidBy(loser, winner));
+  final same = versioned ? jsonEquals(_filesOf(winner), _filesOf(loser)) : jsonEquals(_saidBy(winner, loser), _saidBy(loser, winner));
   if (!same) return null;
   final VaultEntry<Object?> joined = switch ((winner, loser)) {
     (final Login a, final Login b) => _withVersionsOf<Login>(_withPasswordsOf(a, b), b),
