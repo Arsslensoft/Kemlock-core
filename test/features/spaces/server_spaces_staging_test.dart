@@ -1742,24 +1742,47 @@ void main() {
     expect(rig.cache.extra.containsKey('reportKeys'), isFalse);
   });
 
-  test('a kept space key has an end: after a month, or when the report settings no longer read', () async {
-    for (final unreadable in [false, true]) {
-      final rig = await reportRig();
-      rig.server.downAfterAppend = true;
-      await expectLater(rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys), throwsA(isA<KmError>()));
-      expect(rig.cache.extra.containsKey('reportKeys'), isTrue);
+  /// A replacement cut short after its record, the space key it replaced still kept.
+  Future<_SpaceRig> keptRig() async {
+    final rig = await reportRig();
+    rig.server.downAfterAppend = true;
+    await expectLater(rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys), throwsA(isA<KmError>()));
+    expect(rig.cache.extra.containsKey('reportKeys'), isTrue);
+    rig.server.down = false;
+    return rig;
+  }
 
-      rig.server.down = false;
-      if (unreadable) {
-        rig.server.reportMeta = {'revision': 1, 'sealed': b64urlEncode(Uint8List(48)), 'keyVersion': 1};
-      } else {
-        rig.nowMs += const Duration(days: 31).inMilliseconds;
-      }
-      await rig.runSync();
+  test('a space key kept past its month is tried once more, and seals the report settings', () async {
+    final rig = await keptRig();
+    rig.nowMs += const Duration(days: 31).inMilliseconds;
 
-      expect(rig.cache.extra.containsKey('reportKeys'), isFalse);
-      expect(rig.server.reportMeta!['keyVersion'], 1);
-    }
+    await rig.runSync();
+
+    expect(rig.server.reportMeta!['keyVersion'], 2);
+    expect(rig.cache.extra.containsKey('reportKeys'), isFalse);
+  });
+
+  test('a kept space key outlives a failing server for a month, and no longer', () async {
+    final rig = await keptRig();
+    // The report data can't be read now
+    rig.server.reportMeta = null;
+
+    await rig.runSync();
+    expect(rig.cache.extra.containsKey('reportKeys'), isTrue);
+
+    rig.nowMs += const Duration(days: 31).inMilliseconds;
+    await rig.runSync();
+    expect(rig.cache.extra.containsKey('reportKeys'), isFalse);
+  });
+
+  test('a kept space key is dropped when the report settings no longer read', () async {
+    final rig = await keptRig();
+    rig.server.reportMeta = {'revision': 1, 'sealed': b64urlEncode(Uint8List(48)), 'keyVersion': 1};
+
+    await rig.runSync();
+
+    expect(rig.cache.extra.containsKey('reportKeys'), isFalse);
+    expect(rig.server.reportMeta!['keyVersion'], 1);
   });
 
   /// Puts a tombstone of [itemId] at [revision] on the server, in [everyone].
