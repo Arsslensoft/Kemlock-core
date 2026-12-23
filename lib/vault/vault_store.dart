@@ -1373,6 +1373,13 @@ class VaultStore {
     return opened.plain;
   }
 
+  /// [_openSealed] of a JSON value.
+  Future<Object?> _readSealed(String storageKey, Map<String, Object?> stored, Uint8List secretKey, {required bool demand}) async {
+    final opened = await openSealedJson(stored, secretKey, storageKey: storageKey);
+    if (demand && !opened.verified) throw const AesGcmAuthError();
+    return opened.value;
+  }
+
   Future<void> _saveTo(String storageKey, Object? value, VaultSession session) async {
     if (_replacing != null) await _whileReplacing();
     var publicKey = session.publicKey;
@@ -1410,16 +1417,14 @@ class VaultStore {
     final raw = _store.getItem(storageKey);
     if (raw == null || raw.isEmpty) return null;
     final stored = jsonDecode(raw) as Map<String, Object?>;
-    final Uint8List plain;
     try {
-      plain = await _openSealed(storageKey, stored, session.secretKey, demand: session.authenticated);
+      return await _readSealed(storageKey, stored, session.secretKey, demand: session.authenticated);
     } on AesGcmAuthError {
       // Mid-replacement, a value not sealed again yet is still the previous key's
       final previous = await _previousKey(vault, session);
       if (previous == null) rethrow;
-      return jsonDecode(utf8.decode(await _openSealed(storageKey, stored, previous, demand: session.authenticated)));
+      return _readSealed(storageKey, stored, previous, demand: session.authenticated);
     }
-    return jsonDecode(utf8.decode(plain));
   }
 
   /// The replacement under way in [vault], when there is one and

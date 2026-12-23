@@ -54,16 +54,17 @@ const _authInfo = 'Kemlock sealed value v1';
 /// that passes for one the key's holder sealed.
 Uint8List sealAuthKey(Uint8List secretKey) => hkdfSha256(secretKey, salt: const [], info: utf8.encode(_authInfo));
 
-/// From this many bytes a value's cipher runs off the calling thread, where there are isolates: the AES is pure Dart, and a
-/// cache or a list of thousands of entries would stall the screen.
+/// From this many bytes a value is sealed and opened off the calling thread, where there are isolates: the ciphers and hashes
+/// are pure Dart, and a cache or a list of thousands of entries would stall the screen.
 const _backgroundFrom = 256 * 1024;
 
 // Each in a function of its own, so that what is sent to the isolate is these arguments and nothing else
-Future<({Uint8List nonce, Uint8List ct})> _encryptInBackground(Uint8List key, Uint8List data, Uint8List nonce) =>
-    runInBackground(() => aesGcmEncrypt(key, data, nonce: nonce), debugName: 'seal');
+Future<Map<String, String>> _sealInBackground(Uint8List plain, Uint8List publicKey, String storageKey, Uint8List? authKey) =>
+    runInBackground(() => _seal(plain, publicKey, storageKey, authKey), debugName: 'seal');
 
-Future<Uint8List> _decryptInBackground(Uint8List key, Uint8List nonce, Uint8List ct) =>
-    runInBackground(() => aesGcmDecrypt(key, nonce, ct), debugName: 'open');
+Future<({Uint8List plain, bool verified})> _openInBackground(_Sealed sealed) => runInBackground(() => _open(sealed), debugName: 'open');
+
+Future<({Object? value, bool verified})> _readInBackground(_Sealed sealed) => runInBackground(() => _read(sealed), debugName: 'open');
 
 /// The KEM message of the authenticated seal of [plain] under [nonce], stored as [storageKey].
 Uint8List _sealMessage(Uint8List authKey, String storageKey, List<int> nonce, List<int> plain) => Uint8List.fromList(
@@ -76,13 +77,45 @@ Uint8List _sealMessage(Uint8List authKey, String storageKey, List<int> nonce, Li
 /// make, which is all that can be made with the public key alone.
 ///
 /// Each seal has its own encapsulation, so its own data key.
-Future<Map<String, String>> sealValue(Uint8List plain, Uint8List publicKey, {required String storageKey, Uint8List? authKey}) async {
+Future<Map<String, String>> sealValue(Uint8List plain, Uint8List publicKey, {required String storageKey, Uint8List? authKey}) =>
+    plain.length < _backgroundFrom
+    ? _seal(plain, publicKey, storageKey, authKey)
+    : _sealInBackground(plain, publicKey, storageKey, authKey);
+
+Future<Map<String, String>> _seal(Uint8List plain, Uint8List publicKey, String storageKey, Uint8List? authKey) async {
   final nonce = randomBytes(12);
   final kem = MlKem1024.encapsulate(publicKey, authKey == null ? null : _sealMessage(authKey, storageKey, nonce, plain));
-  final sealed = plain.length < _backgroundFrom
-      ? await aesGcmEncrypt(kem.sharedSecret, plain, nonce: nonce)
-      : await _encryptInBackground(kem.sharedSecret, plain, nonce);
+  final sealed = await aesGcmEncrypt(kem.sharedSecret, plain, nonce: nonce);
   return {'kemCT': b64(kem.cipherText), 'nonce': b64(sealed.nonce), 'ct': b64(sealed.ct)};
+}
+
+/// A stored value with the keys that open it and check it. Not the vault's secret key, which stays on the calling thread,
+/// where a lock overwrites it.
+typedef _Sealed = ({String ct, String nonce, Uint8List secret, Uint8List? message, Uint8List authKey, String storageKey});
+
+_Sealed _sealedOf(Map<String, Object?> stored, Uint8List secretKey, String storageKey) {
+  final opened = MlKem1024.decapsulateWithMessage(unb64(stored['kemCT']! as String), secretKey);
+  return (
+    ct: stored['ct']! as String,
+    nonce: stored['nonce']! as String,
+    secret: opened.sharedSecret,
+    message: opened.message,
+    authKey: sealAuthKey(secretKey),
+    storageKey: storageKey,
+  );
+}
+
+Future<({Uint8List plain, bool verified})> _open(_Sealed sealed) async {
+  final nonce = unb64(sealed.nonce);
+  final plain = await aesGcmDecrypt(sealed.secret, nonce, unb64(sealed.ct));
+  final message = sealed.message;
+  final verified = message != null && constantTimeEquals(message, _sealMessage(sealed.authKey, sealed.storageKey, nonce, plain));
+  return (plain: plain, verified: verified);
+}
+
+Future<({Object? value, bool verified})> _read(_Sealed sealed) async {
+  final (:plain, :verified) = await _open(sealed);
+  return (value: jsonDecode(utf8.decode(plain)), verified: verified);
 }
 
 /// What [stored], a sealed value, holds, and whether its seal is
@@ -94,15 +127,18 @@ Future<({Uint8List plain, bool verified})> openSealedValue(
   Uint8List secretKey, {
   required String storageKey,
 }) async {
-  final nonce = unb64(stored['nonce']! as String);
-  final opened = MlKem1024.decapsulateWithMessage(unb64(stored['kemCT']! as String), secretKey);
-  final ct = unb64(stored['ct']! as String);
-  final plain = ct.length < _backgroundFrom
-      ? await aesGcmDecrypt(opened.sharedSecret, nonce, ct)
-      : await _decryptInBackground(opened.sharedSecret, nonce, ct);
-  final message = opened.message;
-  final verified = message != null && constantTimeEquals(message, _sealMessage(sealAuthKey(secretKey), storageKey, nonce, plain));
-  return (plain: plain, verified: verified);
+  final sealed = _sealedOf(stored, secretKey, storageKey);
+  return sealed.ct.length < _backgroundFrom ? _open(sealed) : _openInBackground(sealed);
+}
+
+/// [openSealedValue] of a JSON value, which is read where it is opened: a large one takes as long to read as to open.
+Future<({Object? value, bool verified})> openSealedJson(
+  Map<String, Object?> stored,
+  Uint8List secretKey, {
+  required String storageKey,
+}) async {
+  final sealed = _sealedOf(stored, secretKey, storageKey);
+  return sealed.ct.length < _backgroundFrom ? _read(sealed) : _readInBackground(sealed);
 }
 
 /// What the nonce of a wrap of a private key starts with when the values
