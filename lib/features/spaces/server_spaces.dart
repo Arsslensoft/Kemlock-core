@@ -655,7 +655,9 @@ class KmSpaceSync {
   ///    may edit, and the space key for an Owner or Admin. The rest stay marked, for a member who may ([left]); while
   ///    the space key is among those, none is replaced, since the server takes no write then. Every item of a replaced
   ///    collection that the signed manifest lists is opened with the old key first, and the record isn't sent when one
-  ///    can't be ([KeyReplacementProblem.unreadable]). Then makes the new keys, seals them to the members entitled to
+  ///    can't be ([KeyReplacementProblem.unreadable], naming them), unless [holdUnreadable] names it: then it is named
+  ///    held, so that an item nobody can open doesn't keep a key in use for good, which no client can delete while the key
+  ///    is marked. An item that opens is never held for being named there. Then makes the new keys, seals them to the members entitled to
   ///    them, signs the `keys` record, runs it against the state and the authority rules, and sends it with the boxes,
   ///    the names ([readNames] gives the text of every name, which are sealed again under a new space key) and the live
   ///    items this phone didn't accept, named held. The server then takes item writes under the new versions.
@@ -677,6 +679,7 @@ class KmSpaceSync {
     KeyMaker makeKey = randomKeyMaker,
     int batchSize = KmApi.batchSize,
     void Function(int done, int total)? onBatch,
+    Set<String> holdUnreadable = const {},
   }) async {
     requireHome();
     var chain = await _verifiedChain();
@@ -723,7 +726,7 @@ class KmSpaceSync {
             for (final key in marked)
               if (!key.isSpace) key.collection!,
           };
-          final held = await _openListed(work, served, SpaceItemCrypto(space: space, keyring: old), replaced);
+          final held = await _openListed(work, served, SpaceItemCrypto(space: space, keyring: old), replaced, holdUnreadable);
           final built = await buildKeysRecord(state: chain, signer: me.id, rotate: marked, at: now ~/ 1000, makeKey: makeKey, names: names);
           final signed = await signRecord(built.entry, account.sig1PrivateKey);
           try {
@@ -960,8 +963,14 @@ class KmSpaceSync {
   /// Before a `keys` record: opens, with the keys it replaces, every copy of an item of the collections [replaced] that the
   /// verified manifest lists as [served] has it and that [work] doesn't hold as accepted, and takes it into [work]. Returns
   /// the items to name held, which no manifest lists. Throws a [KeyReplacementError] of [KeyReplacementProblem.unreadable]
-  /// when a listed one can't be opened: once the key is replaced nobody could open it.
-  Future<List<String>> _openListed(KmCache work, Map<String, KmWireItem> served, SpaceItemCrypto crypto, Set<String> replaced) async {
+  /// when a listed one can't be opened and [holdUnreadable] doesn't name it: once the key is replaced nobody could open it.
+  Future<List<String>> _openListed(
+    KmCache work,
+    Map<String, KmWireItem> served,
+    SpaceItemCrypto crypto,
+    Set<String> replaced,
+    Set<String> holdUnreadable,
+  ) async {
     final listed = _record(work)?.manifest;
     final held = <String>[];
     final unreadable = <String>[];
@@ -989,14 +998,14 @@ class KmSpaceSync {
       }
       final opened = await _openToReseal(crypto, wire, sum, collection);
       if (opened == null) {
-        unreadable.add(wire.id);
+        (holdUnreadable.contains(wire.id) ? held : unreadable).add(wire.id);
         continue;
       }
       work.staged.remove(wire.id);
       work.items[wire.id] = opened;
     }
     if (unreadable.isNotEmpty) {
-      throw KeyReplacementError(KeyReplacementProblem.unreadable, (unreadable..sort()).join(', '));
+      throw KeyReplacementError.unreadable(Set.unmodifiable(unreadable..sort()));
     }
     return held..sort();
   }

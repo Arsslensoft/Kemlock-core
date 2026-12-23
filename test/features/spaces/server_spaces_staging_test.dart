@@ -1386,4 +1386,59 @@ void main() {
     expect(rig.server.chainReads, [null]);
     expect(after.chain.headSeq, head);
   });
+
+  /// A listed item of [everyone] nobody can open, and one that opens, after [bob], an editor who wrote the first, was removed.
+  Future<(String, String)> garbageFromARemovedEditor(_SpaceRig rig) async {
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.edit);
+    final good = kmItemId(uuid(0x142), rig.owner);
+    final garbage = kmItemId(uuid(0x143), rig.owner);
+    final a = await rig.sealLogin(_login(uuid(0x142), name: 'Mail', password: 'pw-1'), revision: 1);
+    final b = await rig.sealLogin(_login(uuid(0x143), name: 'Junk', password: 'junk'), revision: 1, key: everyoneKeyV2);
+    rig.server.putSealed(id: good, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
+    rig.server.putSealed(id: garbage, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: b);
+    rig.server.setManifest(bob, 1, [
+      ServerItemState.live(itemId: uuidBytes(good), revision: 1, ciphertext: a.ciphertext),
+      ServerItemState.live(itemId: uuidBytes(garbage), revision: 1, ciphertext: b.ciphertext),
+    ]);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    return (good, garbage);
+  }
+
+  test('garbage a removed editor wrote no longer blocks the replacement once it is named', () async {
+    final rig = await newRig();
+    final (good, garbage) = await garbageFromARemovedEditor(rig);
+    Set<String> unreadable = const {};
+    try {
+      await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+    } on KeyReplacementError catch (e) {
+      unreadable = e.items;
+    }
+    expect(unreadable, {garbage});
+    expect(rig.server.appended, isEmpty);
+
+    // Naming the item that opens as well doesn't hold it
+    final outcome = await rig.sync.replaceKeys(
+      now: rig.nowMs,
+      readNames: names,
+      makeKey: newKeys,
+      holdUnreadable: {...unreadable, good},
+    );
+
+    expect(rig.server.appended.single['held'], [garbage]);
+    expect(outcome.held, 1);
+    expect(outcome.rewritten, 1);
+    expect(rig.server.items[good]!.keyVersion, 2);
+    expect(rig.server.items[garbage]!.keyVersion, 1);
+  });
+
+  test('an item that does not open and was not named still refuses the replacement', () async {
+    final rig = await newRig();
+    final (good, garbage) = await garbageFromARemovedEditor(rig);
+
+    await expectLater(
+      rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys, holdUnreadable: {good}),
+      throwsA(isA<KeyReplacementError>().having((e) => e.items, 'items', {garbage})),
+    );
+    expect(rig.server.appended, isEmpty);
+  });
 }
