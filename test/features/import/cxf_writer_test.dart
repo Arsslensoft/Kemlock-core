@@ -810,6 +810,19 @@ void main() {
       });
     });
 
+    test('writes a bare host as an https URL, localhost and a one-label host too', () {
+      const login = Login(
+        id: 'l',
+        name: 'Dev',
+        uris: [WebsiteRule('bank.example'), WebsiteRule('localhost'), WebsiteRule('nas:5000'), WebsiteRule('http://plain.example')],
+        addedAt: _added,
+      );
+
+      final item = itemJson(writeCxf(const CxfExportItems(logins: [login]), now: _now));
+
+      expect((item['scope']! as Json)['urls'], ['https://bank.example', 'https://localhost', 'https://nas:5000', 'http://plain.example']);
+    });
+
     test('writes a scope for a login that has Android apps and no website', () {
       const login = Login(id: 'l', name: 'Bank', username: 'u', uris: [WebsiteRule('androidapp://com.bank.app')], addedAt: _added);
 

@@ -346,7 +346,8 @@ class _Writer {
         } else if (_androidApp(rule.uri) case final package?) {
           apps.add({'bundleId': package});
         } else {
-          urls.add(rule.uri);
+          // Another manager reads a URL: a bare host is written as the https address it is filled on
+          urls.add(rule.uri.contains('://') ? rule.uri : 'https://${rule.uri}');
         }
       }
     } else {
