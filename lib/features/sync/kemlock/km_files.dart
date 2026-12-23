@@ -283,9 +283,9 @@ Map<String, Object?> kmWithUnsentFiles(Map<String, Object?> extra, Set<String> u
 }
 
 /// Whether [e] is the server refusing this one file (no right to it, no such item, too large, not as it takes
-/// them), which is no reason to stop a run.
+/// them, or its space waiting for new keys), which is no reason to stop a run.
 bool _refusesFile(KmError e) =>
-    e.problem == KmProblem.tooLarge || (e.problem == KmProblem.auth && e.status == 403) || e.status == 404 || e.status == 422;
+    e.problem == KmProblem.tooLarge || (e.problem == KmProblem.auth && e.status == 403) || const {404, 422, 423}.contains(e.status);
 
 /// Whether [error], thrown by a write, means the server certainly stored nothing, so the files it was to name may be
 /// removed. An answer that never came, or one that couldn't be used, says nothing: the write may have been stored.
@@ -533,7 +533,8 @@ class KmFiles {
       return (fileId: start.fileId, tooLarge: false);
     } on KmError catch (e) {
       if (_refusesFile(e)) {
-        return (fileId: null, tooLarge: e.problem == KmProblem.tooLarge);
+        // A full storage is a 413 too, and the file goes up once there is room
+        return (fileId: null, tooLarge: e.problem == KmProblem.tooLarge && !(e.slug?.startsWith('storage-') ?? false));
       }
       rethrow;
     }
