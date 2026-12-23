@@ -394,7 +394,10 @@ void main() {
         Login(id: _id(3), name: 'Bank', addedAt: 1, spaceId: space, accountId: account, links: links);
 
     test('is named while a link or a login’s code holds the old id', () {
-      for (final naming in [login(account: from), login(links: [ItemLink(from)])]) {
+      for (final naming in [
+        login(account: from),
+        login(links: [ItemLink(from)]),
+      ]) {
         final lists = Lists(accounts: [code(to)], logins: [naming]);
 
         expect(renamesStillNamed(lists, {from: to}), {from});
@@ -403,7 +406,10 @@ void main() {
     });
 
     test('stays named where the naming entry may not be written yet', () {
-      final lists = Lists(accounts: [code(to)], logins: [login(space: 'family', account: from)]);
+      final lists = Lists(
+        accounts: [code(to)],
+        logins: [login(space: 'family', account: from)],
+      );
       bool vaultOnly(VaultEntry<Object?> entry) => entry.spaceId == null;
 
       final mended = withNewIds(lists, {from: to}, mayWrite: vaultOnly);
@@ -422,8 +428,13 @@ void main() {
     final owner = Owner.space(_id(0xaa));
     final moved = kmMovedId(_id(1), owner);
     Login login(String id, {String? space}) => Login(id: id, name: 'Bank', addedAt: 1, spaceId: space);
-    Map<String, String> refused(List<Login> logins) =>
-        kmRefusedIds(Lists(logins: logins), [_id(1)], owner, copyKey: _copyKey, random: () => _id(0x77));
+    Map<String, String> refused(List<Login> logins) => kmRefusedIds(
+      Lists(logins: logins),
+      [_id(1)],
+      owner,
+      copyKey: _copyKey,
+      random: () => _id(0x77),
+    );
 
     test('gets the id every device makes', () {
       expect(refused([login(_id(1))]), {_id(1): moved});

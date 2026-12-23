@@ -77,8 +77,9 @@ const _renameRounds = 16;
 String kmMovedId(String entryId, Owner owner) => kmItemId('taken:$entryId', owner);
 
 /// The key [kmRefusedIds] makes the ids of copies kept apart with, from the account's root key (`KmAccount.rootKey`): each
-/// device of the account derives the same one, and no server can. The root key is made once, when the account is, and a new
-/// password or Secret Key only seals it again.
+/// device of the account derives the same one, and no server can. A new password or Secret
+/// Key only seals the root key again; after a key replacement a device still on the old one chooses another id, and the
+/// entry is then kept twice, with nothing lost.
 Uint8List kmCopyKey(List<int> rootKey) {
   final userKey = deriveUserKey(rootKey);
   try {
