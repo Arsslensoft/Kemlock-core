@@ -43,9 +43,10 @@ class _Values implements KmVaultValues {
 }
 
 class _Rig {
-  _Rig(this.server);
+  _Rig(this.server, this.values);
 
   final FakeKemlockAccountServer server;
+  final _Values values;
   late final KmHost host;
 
   /// The token the phone's push channel gives now, or null for none.
@@ -94,7 +95,7 @@ Future<_Rig> _rig() async {
       opaqueEnrolled: true,
     ).toJson(),
   );
-  final rig = _Rig(server);
+  final rig = _Rig(server, values);
   rig.host = KmHost(
     values: values,
     clientFor: (pin) => server.client,
@@ -167,6 +168,18 @@ void main() {
       await rig.sync();
 
       expect(rig.server.pushTokens, [(kind: 'fcm', token: 'fcm-token-1', keys: null), (kind: 'fcm', token: 'fcm-token-2', keys: null)]);
+    });
+
+    test('a new sign-in, which makes a new device, is sent the same token again', () async {
+      final rig = await _rig();
+      await rig.sync();
+
+      final session = (await rig.values.load(keyKemlockSession))! as Map<String, Object?>;
+      await rig.values.save(keyKemlockSession, {...session, 'deviceId': '00000000-0000-4000-8000-0000000000d9'});
+      await rig.sync();
+      await rig.sync();
+
+      expect(rig.server.pushTokens, [(kind: 'fcm', token: 'fcm-token-1', keys: null), (kind: 'fcm', token: 'fcm-token-1', keys: null)]);
     });
 
     test('the keys of an endpoint go with it, and it is sent again once the phone has them', () async {

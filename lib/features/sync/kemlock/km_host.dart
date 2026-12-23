@@ -154,9 +154,9 @@ class KmHost implements KemlockBackend {
 
   final _clients = <http.Client>[];
 
-  /// The token the server holds for this phone, and where: a run on another server, or a token that changed,
-  /// registers it again.
-  ({String server, KmPushToken push})? _registered;
+  /// The token the server holds for this phone, where, and for which of its devices: a run on another server, a token that
+  /// changed, or a new sign-in, which makes a new device, registers it again.
+  ({String server, String device, KmPushToken push})? _registered;
   Future<void>? _registering;
 
   /// Completes when the push registration a run started is over, whether it worked or not.
@@ -549,8 +549,8 @@ class KmHost implements KemlockBackend {
         return;
       }
       await withAccount(target, (connection, account) async {
-        final held = _registered;
-        if (held != null && held.server == connection.server.toString() && held.push == push) {
+        final next = (server: connection.server.toString(), device: connection.session.deviceId, push: push);
+        if (_registered == next) {
           return;
         }
         Future<void> register(KmPushToken what) =>
@@ -565,7 +565,7 @@ class KmHost implements KemlockBackend {
           }
           await register((kind: push.kind, token: push.token, keys: null));
         }
-        _registered = (server: connection.server.toString(), push: push);
+        _registered = next;
       });
     } on Object {
       // Best effort: a failure never fails a run, and a token not yet registered is sent at the next one
