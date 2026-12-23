@@ -1233,6 +1233,21 @@ void main() {
     expect(result.doc.logins.single.password, 'pw-1');
   });
 
+  /// Signs the server's copy of [itemId] as a write of [writer]'s, whose private key is [privateKey].
+  Future<void> signStored(_SpaceRig rig, String itemId, Person writer, Uint8List privateKey) async {
+    final stored = rig.server.items[itemId]!;
+    final signed = await KmItemSigner(accountId: writer.id, keyVersion: writer.keyVersion, privateKey: privateKey).signed(
+      KmWireItem.fromJson(stored.toJson()),
+      owner: rig.owner.toWire(),
+      collectionId: stored.collectionId,
+    );
+    stored.signature = {
+      'writer': signed.writer,
+      'writerKeyVersion': signed.writerKeyVersion,
+      'writeSignature': b64urlEncode(signed.writeSignature!),
+    };
+  }
+
   test('every item a run writes carries a write signature of this account', () async {
     final rig = await newRig();
     rig.local = Lists(logins: [_login(uuid(0x13a), name: 'Mail', password: 'pw-1')]);
@@ -1242,5 +1257,40 @@ void main() {
     final wire = KmWireItem.fromJson(rig.server.items.values.single.toJson());
     expect(wire.writer, alice.id);
     expect(await kmVerifyItemWrite(wire, publicKey: alice.bundle.sig1PublicKey), isTrue);
+  });
+
+  test('an unlisted write signed by a member who may write is taken and listed', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x13b);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    final theirs = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-2', updatedAt: 2000), revision: 2);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: theirs);
+    await signStored(rig, itemId, alice, aliceSig1Priv);
+
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.single.password, 'pw-2');
+    expect(rig.cache.items[itemId]!.heldSince, isNull);
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 2);
+  });
+
+  test('an unlisted write signed by a member who may only view is held', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x13c);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    final theirs = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'poisoned', updatedAt: 2000), revision: 2);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: theirs);
+    await signStored(rig, itemId, bob, bobSig1Priv);
+
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.single.password, 'pw-1');
+    expect(rig.cache.items[itemId]!.revision, 1);
+    expect(rig.cache.items[itemId]!.heldSince, isNotNull);
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 1);
   });
 }
