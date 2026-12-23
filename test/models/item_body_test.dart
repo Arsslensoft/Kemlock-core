@@ -597,6 +597,25 @@ void main() {
     });
   });
 
+  test('backup codes written as texts, or not as a list, are read instead of thrown on', () {
+    List<String> read(Object? codes) => [
+      for (final code in BackupService.fromJson({'id': _a, 'serviceName': 's', 'codes': codes}).codes) code.code,
+    ];
+
+    expect(
+      read([
+        'abc',
+        {'code': 'def', 'used': true},
+        7,
+        null,
+      ]),
+      ['abc', 'def'],
+    );
+    expect(read('abc'), ['abc']);
+    expect(read(7), isEmpty);
+    expect(read(null), isEmpty);
+  });
+
   group('a File item', () {
     final body = {
       'id': _a,
