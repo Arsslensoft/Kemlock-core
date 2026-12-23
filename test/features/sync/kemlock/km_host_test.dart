@@ -168,6 +168,23 @@ void main() {
       expect(heldAtClose.first, isNot(before), reason: 'the renewed session was sealed when the client closed');
     });
 
+    test('a run started again after a lost connection uses the renewed session, not the token it spent', () async {
+      final rig = await _rig(accessExpiresAt: 0);
+      var lost = false;
+      rig.server.respond = (request) async {
+        if (!lost && request.url.path.endsWith('/sync')) {
+          lost = true;
+          throw http.ClientException('the connection was lost');
+        }
+        return rig.server.handle(request);
+      };
+
+      await _sync(rig);
+
+      expect(lost, isTrue);
+      expect(rig.server.refreshes, 1);
+    });
+
     test('with no session sealed, the phone says it is signed out', () async {
       final rig = await _rig();
       rig.values.remove(keyKemlockSession);
