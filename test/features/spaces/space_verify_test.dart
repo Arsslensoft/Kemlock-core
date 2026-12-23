@@ -479,6 +479,19 @@ void main() {
       expect((await verifyWith(longer, null)).ok, isTrue);
     });
 
+    test('a record the anchor holds is not checked against its signature again, and a later one is', () async {
+      final device = upTo(8);
+      final longer = upTo(8)..policies(alice, {'requireSso': false, 'twoStep': true});
+      // Every signature is wrong: only those of records past the anchor are read
+      final forged = [for (final signed in longer.entries) SignedChainEntry(signed.entry, Uint8List(signed.signature.length))];
+
+      final result = await verifyChain(space: space, entries: forged, anchor: anchorOf(device), crypto: crypto);
+
+      expect(result.problem, ChainProblem.badSignature);
+      expect(result.problemSeq, 8);
+      expect(result.accepted, hasLength(8));
+    });
+
     test('14: a chain that ends before the anchor is rolled back, and another record at an accepted seq is forked', () async {
       final device = upTo(13);
       final shorter = upTo(10);

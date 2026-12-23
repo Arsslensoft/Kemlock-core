@@ -228,6 +228,9 @@ typedef FenceCheck = bool Function(int epoch, String home, Uint8List promotion);
 /// record, with no divergence, is [ChainProblem.rolledBack]. [fenceCheck] holds a fence to its promotion record. [crypto]
 /// checks the signatures; production code uses the default.
 ///
+/// The signatures of a record the anchor already holds are not checked again (docs/crypto.md, "Incremental
+/// verification"); the rules are applied to every record.
+///
 /// It stops at the first entry that isn't accepted: the result holds the state before it and the reason.
 ///
 /// owner: to decide
@@ -276,7 +279,11 @@ Future<ChainResult> verifyChain({
       }
       state.checkPosition(entry);
       final signer = _signerBundle(state, entry);
-      await _checkSignatures(signed, signer, crypto);
+      // An equal link at a seq means the whole chain up to it is the one this device accepted, its signatures checked then.
+      // They say nothing of the state, and checking thousands of them again on every read is most of what a read costs
+      if (held == null || divergence != null) {
+        await _checkSignatures(signed, signer, crypto);
+      }
       if (entry.kind == ChainKind.recoveryKey && !await _guard(() => crypto.checkRecoveryKey(readRecoveryKey(entry.body)))) {
         throw const ChainRefusal(ChainProblem.invalid, 'a recovery key is a usable kx1 key');
       }
