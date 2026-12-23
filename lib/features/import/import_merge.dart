@@ -278,15 +278,36 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
     return secret == null || secrets.add(secret);
   }
 
-  final newAccounts = replace ? preview.accounts.length : preview.accounts.where(isNew).length;
+  final newAccounts = replace ? _replacing(preview.accounts, accounts).length : preview.accounts.where(isNew).length;
   final liveServices = liveItems(services);
-  final newServices = replace ? preview.backupServices.length : preview.backupServices.where((s) => !_isHeldList(s, liveServices)).length;
+  final newServices = replace
+      ? _replacing(preview.backupServices, services).length
+      : preview.backupServices.where((s) => !_isHeldList(s, liveServices)).length;
   return (newAccounts: newAccounts, duplicates: preview.accounts.length - newAccounts, newServices: newServices);
+}
+
+/// Whether a shared space holds [item]: it is its members', and replacing what one person has must not delete it for them all.
+bool _isShared(Object item) => switch (item) {
+  OtpAccount(:final spaceId) || BackupService(:final spaceId) => (spaceId ?? '').isNotEmpty,
+  _ => false,
+};
+
+/// The entries of [incoming] that replacing [current] adds: all but those a space of [current] holds already, under their id.
+List<T> _replacing<T extends VaultEntry<T>>(List<T> incoming, List<T> current) {
+  final kept = {
+    for (final item in current)
+      if (_isShared(item)) item.id,
+  };
+  return [
+    for (final item in incoming)
+      if (!kept.contains(item.id)) item,
+  ];
 }
 
 /// The vault's lists after the import: in [ImportMode.replace], the
 /// import's accounts and services (the vault's own services when
-/// [keepServices], as another app's backup holds none); in
+/// [keepServices], as another app's backup holds none), after those of
+/// shared spaces, which stay; in
 /// [ImportMode.merge], the vault's entries followed by the imported ones it
 /// doesn't have. Accounts match by their secret, so a held HOTP code takes
 /// the import's counter when that is higher, and services by id or by the
@@ -305,7 +326,11 @@ bool _isHeldList(BackupService service, List<BackupService> services) => service
   String Function()? newId,
 }) {
   if (mode == ImportMode.replace) {
-    return (accounts: preview.accounts, backupServices: keepServices ? services : preview.backupServices, accountIds: const {});
+    return (
+      accounts: [...accounts.where(_isShared), ..._replacing(preview.accounts, accounts)],
+      backupServices: keepServices ? services : [...services.where(_isShared), ..._replacing(preview.backupServices, services)],
+      accountIds: const {},
+    );
   }
   final held = [...accounts];
   final index = <String, int>{};

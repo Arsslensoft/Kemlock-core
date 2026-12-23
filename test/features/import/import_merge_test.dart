@@ -198,6 +198,18 @@ void main() {
     expect(preview.relinked(merged.accountIds).logins.map((login) => login.accountId), ['fresh', 'a1']);
   });
 
+  test('replacing keeps the codes and backup codes of shared spaces', () {
+    final shared = _account('s1', 'Team', 'AAAA').copyWith(spaceId: 'fam');
+    final sharedCodes = codes.copyWith(id: 'b-shared', spaceId: 'fam');
+    final preview = ImportPreview(accounts: [_account('s1', 'Team', 'BBBB'), gitlab], backupServices: const []);
+
+    final replaced = mergeImport(preview, accounts: [shared, github], services: [codes, sharedCodes], mode: ImportMode.replace);
+
+    expect(replaced.accounts, [shared, gitlab]);
+    expect(replaced.backupServices, [sharedCodes]);
+    expect(countImport(preview, accounts: [shared, github], services: const [], mode: ImportMode.replace).newAccounts, 1);
+  });
+
   group('a held HOTP code', () {
     ImportPreview preview(int counter) => ImportPreview(accounts: [_hotp('import', counter)], backupServices: const []);
 
