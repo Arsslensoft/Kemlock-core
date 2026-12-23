@@ -28,12 +28,16 @@ import 'sig2.dart';
 
 const _itemWriteLabel = 'kemlock/v1/item-write';
 
+/// Whether [value], a number off the wire, fits the four bytes it is signed as.
+bool _isU32(int value) => value >= 0 && value <= 0xffffffff;
+
 /// The hash of an envelope as written, which the statement carries: of the key
 /// version the item has on the wire, its ciphertext and its wrapped item key,
 /// or 32 zero bytes for a tombstone (no [ciphertext]).
 Uint8List itemWriteEnvelopeHash({required int keyVersion, List<int>? ciphertext, List<int>? itemKey}) {
   if (ciphertext == null && itemKey == null) return Uint8List(32);
   if (ciphertext == null || itemKey == null) throw const MalformedException('ciphertext and itemKey come together');
+  if (!_isU32(keyVersion)) throw const MalformedException('a key version is 0 to 4294967295');
   return Uint8List.fromList(hash.sha256.convert(concatBytes([u32be(keyVersion), lp(ciphertext), lp(itemKey)])).bytes);
 }
 
@@ -55,7 +59,10 @@ final class ItemWriteStatement {
        writer = copyBytes(requireLength(writer, 16, 'a writer id')),
        collection = collection == null ? null : copyBytes(requireLength(collection, 16, 'a collection id')) {
     if (revision < 1) throw const MalformedException('a revision starts at 1');
-    if (kind.isEmpty || kind.length > 64) throw const MalformedException('a kind is 1 to 64 bytes');
+    if (kind.isEmpty || kind.length > 64 || kind.codeUnits.any((unit) => unit > 0x7f)) {
+      throw const MalformedException('a kind is 1 to 64 ASCII bytes');
+    }
+    if (!_isU32(writerKeyVersion)) throw const MalformedException('a key version is 0 to 4294967295');
     if (deleted && this.envelopeHash.any((b) => b != 0)) throw const MalformedException('the hash of a tombstone is 32 zero bytes');
     if ((this.collection != null) != (owner.type == OwnerType.space)) {
       throw const MalformedException('a space’s item names its collection, a vault’s none');
