@@ -574,6 +574,7 @@ class SendsService {
           deletionAt: edit.deletionAt,
           password: proof,
           removePassword: proof == null && edit.removePassword,
+          keyVersion: version,
         );
         return await connection.call((token) => sends.update(connection.server, token, send.id, request));
       } finally {

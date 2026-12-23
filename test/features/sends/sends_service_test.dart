@@ -395,6 +395,9 @@ void main() {
       final made = await rig.service.make(NewSend.text(name: 'a', text: 'b', password: 'kept'));
       final row = (await rig.service.list()).single;
       await rig.service.update(row, SendEdit(name: 'a', notes: 'x', deletionAt: row.send.deletionAt));
+      // The key version the edit was sealed for goes with it, so the server refuses one a rotation has overtaken
+      final update = rig.sends.requests.lastWhere((request) => request.method == 'PUT');
+      expect((jsonDecode(utf8.decode(update.bodyBytes)) as Map<String, Object?>)['keyVersion'], _account().keyVersion);
       expect((await _open(rig, made.link, password: 'kept')).text, 'b');
     });
 

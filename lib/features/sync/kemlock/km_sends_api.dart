@@ -429,6 +429,7 @@ class KmSendUpdate {
     this.expiresAt,
     this.password,
     this.removePassword = false,
+    this.keyVersion,
   }) : assert(password == null || !removePassword, 'a new password or none, not both');
 
   final Uint8List meta;
@@ -447,6 +448,9 @@ class KmSendUpdate {
   /// Takes the password away.
   final bool removePassword;
 
+  /// The account's key version [meta] is sealed for; the server refuses a change for an older one, as a rotation makes.
+  final int? keyVersion;
+
   Map<String, Object?> toJson() => {
     'meta': b64urlEncode(meta),
     if (payload != null) 'payload': b64urlEncode(payload!),
@@ -457,6 +461,7 @@ class KmSendUpdate {
     'deletionAt': _seconds(deletionAt),
     if (password != null) 'password': sendProofText(password!),
     if (removePassword) 'removePassword': true,
+    'keyVersion': ?keyVersion,
   };
 }
 
