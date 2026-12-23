@@ -75,7 +75,8 @@ void main() {
     expect(fillsOn(site, 'https://www.acme.zendesk.com/', isShared: isSharedHost), isTrue);
     expect(fillsOn(site, 'https://evil.zendesk.com/', isShared: isSharedHost), isFalse);
     expect(fillsOn(site, 'https://zendesk.com/', isShared: isSharedHost), isFalse);
-    expect(phoneDomains(const [WebsiteRule('zendesk.com')], WebsiteKind.login, isShared: isSharedHost), ['=zendesk.com', '=www.zendesk.com']);
+    final phones = phoneDomains(const [WebsiteRule('zendesk.com')], WebsiteKind.login, isShared: isSharedHost);
+    expect(phones, ['=zendesk.com', '=www.zendesk.com']);
   });
 
   test('a Host rule saved without the www. it once lost fills there too, and one with it fills there alone', () {

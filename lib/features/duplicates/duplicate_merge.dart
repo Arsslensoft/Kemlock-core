@@ -418,8 +418,9 @@ final class MergeChoices {
 }
 
 /// [kept], a key, with what the [removed] copies of the same PGP key hold that it lacks (`combinedPgpKey`): a subkey or a
-/// secret a merge would otherwise remove with them, from copies of its own space alone when it is shared. Keys of other kinds come back as they are. Every host of the cleaner
-/// applies it to the key [MergeChoices.merged] or [MergeChoices.relink] made, before it saves it.
+/// secret a merge would otherwise remove with them, from copies of its own space alone when it is shared. Keys of other
+/// kinds come back as they are. Every host of the cleaner applies it to the key [MergeChoices.merged] or
+/// [MergeChoices.relink] made, before it saves it.
 Future<VaultKey> keepingKeyHalves(VaultKey kept, Iterable<VaultKey> removed) async {
   var out = kept;
   for (final other in removed) {
