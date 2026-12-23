@@ -584,22 +584,20 @@ class KmSpaceSync {
         }
         await files.deleteRemoved(kmCachedFileIds(stored), kmCachedFileIds(work));
       }
+      // Kept for good, and before a tombstone leaves the cache: once the server and the manifest have dropped it too,
+      // this is all that says an old signed copy of the item was deleted
+      work.deleted = work.deleted.recordingAll(
+        answer: [
+          for (final MapEntry(:key, :value) in work.items.entries)
+            if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+        ],
+        now: DateTime.fromMillisecondsSinceEpoch(now),
+      );
       work.items.removeWhere((_, item) => item.deleted && (item.deletedAt ?? now) < now - tombstoneTtlMs);
       if ((wrote || healed) && mayWriteItems(chain, me.id)) {
         await _signManifest(work);
       }
       work.forgetSent(_record(work)?.manifest);
-
-      final at = DateTime.fromMillisecondsSinceEpoch(now);
-      work.deleted = work.deleted
-          .recordingAll(
-            answer: [
-              for (final MapEntry(:key, :value) in work.items.entries)
-                if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
-            ],
-            now: at,
-          )
-          .pruned(at);
       work.knew = kmKnownKinds();
       work.extra[_chainStateKey] = chain.toJson();
       await saveCache(work);
@@ -1932,14 +1930,28 @@ class KmSpaceSync {
     }
     // Before anything of [work] changes, so that it can be read again and checked as it was
     final verdicts = <String, ItemVerdict>{};
+    // Back at or below a tombstone the server keeps no longer: an id made again, or an old copy served once more
+    final madeAgain = <String>{};
     for (final finding in check.findings) {
       final id = uuidText(finding.itemId);
       final existing = work.items[id];
       var verdict = finding.verdict;
       // A live item above the revision this phone saw deleted was written after the deletion, and no manifest says so
       // yet: it is taken or held as any unlisted one is, and is no reason to stop the space
-      if (verdict == ItemVerdict.resurrected && finding.revision! > stored.deleted.revisionOf(finding.itemId)!) {
-        verdict = ItemVerdict.unlisted;
+      if (verdict == ItemVerdict.resurrected) {
+        if (finding.revision! > stored.deleted.revisionOf(finding.itemId)!) {
+          verdict = ItemVerdict.unlisted;
+        } else if (stored.deleted.seenAtOf(finding.itemId)! < now - deletedItemRetention.inMilliseconds) {
+          // At or below it, the server still has the tombstone, unless it is older than it keeps one. After that only a
+          // listing vouches for the item, never its write signature, which an old copy carries too
+          final entry = check.manifest.entryFor(finding.itemId);
+          final (:revision, :sum) = _onServer(work.staged[id], existing);
+          final listed = entry != null && !entry.deleted && entry.revision == revision && b64urlEncode(entry.ciphertextHash) == sum;
+          verdict = listed ? ItemVerdict.expected : ItemVerdict.unlisted;
+          if (_acceptedItem(existing)?.deleted ?? true) {
+            madeAgain.add(id);
+          }
+        }
       }
       verdicts[id] = verdict;
       final refusedCopy =
@@ -1975,7 +1987,8 @@ class KmSpaceSync {
       final copy = staged ?? existing;
       if (verdict == ItemVerdict.unlisted && !serverHeld && copy != null) {
         if (work.isOwn(id, copy, check.manifest) ||
-            await _signedUnlisted(chain, served[id], copy, _acceptedItem(existing), check.manifest.entryFor(finding.itemId))) {
+            (!madeAgain.contains(id) &&
+                await _signedUnlisted(chain, served[id], copy, _acceptedItem(existing), check.manifest.entryFor(finding.itemId)))) {
           verdict = ItemVerdict.expected;
           healed = true;
         }

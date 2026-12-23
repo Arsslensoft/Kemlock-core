@@ -1564,4 +1564,48 @@ void main() {
     expect(result.doc.logins.single.password, 'pw-back');
     expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 3);
   });
+
+  const afterTombstones = Duration(days: 200);
+
+  test('an old signed copy of a deleted item does not come back once the server dropped its tombstone', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x147);
+    final itemId = await listedLogin(rig, entryId);
+    await signStored(rig, itemId, alice, aliceSig1Priv);
+    final old = rig.server.items[itemId]!;
+    await rig.runSync();
+    tombstone(rig, itemId, 2);
+    rig.server.setManifest(alice, 2, [ServerItemState.tombstone(itemId: uuidBytes(itemId), revision: 2)]);
+    await rig.runSync();
+    // Half a year on, the server and the manifest hold nothing of it, and neither does the cache
+    rig.server.items.remove(itemId);
+    rig.server.setManifest(alice, 3, []);
+    await rig.runSync(at: rig.nowMs + afterTombstones.inMilliseconds);
+
+    rig.server.items[itemId] = old..seq = rig.server.nextSeq();
+    final result = await rig.runSync();
+
+    expect(result.doc.logins, isEmpty);
+    expect(rig.cache.items[itemId]!.heldSince, isNotNull);
+  });
+
+  test('an id made again after the server dropped its deletion is taken once a manifest lists it', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x148);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+    tombstone(rig, itemId, 2);
+    rig.server.setManifest(alice, 2, [ServerItemState.tombstone(itemId: uuidBytes(itemId), revision: 2)]);
+    await rig.runSync();
+    rig.server.items.remove(itemId);
+    rig.server.setManifest(alice, 3, []);
+    await rig.runSync(at: rig.nowMs + afterTombstones.inMilliseconds);
+
+    final again = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-new', updatedAt: rig.nowMs), revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: again);
+    rig.server.setManifest(alice, 4, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: again.ciphertext)]);
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.single.password, 'pw-new');
+  });
 }

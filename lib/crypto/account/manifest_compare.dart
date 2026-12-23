@@ -98,8 +98,8 @@ final class DeletedItem {
   final int seenAt;
 }
 
-/// How long a device keeps an id it saw deleted: as long as the server keeps
-/// tombstones, 180 days.
+/// How long the server keeps tombstones, 180 days: after that it takes an id as
+/// a new item's. What [DeletedItems.pruned] leaves out is what was seen before.
 const deletedItemRetention = Duration(days: 180);
 
 /// Every item id one owner's device has seen deleted, with that revision.
@@ -120,6 +120,9 @@ final class DeletedItems {
 
   /// The revision of the tombstone seen for [itemId], or null.
   int? revisionOf(List<int> itemId) => _items[_hex(itemId)]?.revision;
+
+  /// When the tombstone of [itemId] was first seen, in milliseconds since the epoch, or null.
+  int? seenAtOf(List<int> itemId) => _items[_hex(itemId)]?.seenAt;
 
   /// A copy that also holds [itemId] deleted at [revision], seen at [now]. A
   /// higher revision replaces a lower one; the first sighting's time stays.
