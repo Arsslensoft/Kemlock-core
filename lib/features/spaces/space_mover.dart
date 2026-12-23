@@ -63,7 +63,16 @@ class KmSpaceMover implements SpaceMover {
   /// Makes the space [space] named [name], with "Everyone": its `create` record, with its seals and names, is `records[0]` of the chain
   /// route of [space], and the server makes the space from it. The keys made for it are wiped when it returns. The maker knows its own
   /// chain: first contact is done by construction, once the chain begins with the record it signed.
-  Future<void> createSpace(KmConnection connection, KmAccount account, String space, String name) async {
+  ///
+  /// A `create` that got no answer and whose space can't be found either is thrown, after [onNoAnswer] was told the record signed, so
+  /// a caller can look for that space before it makes another of the name.
+  Future<void> createSpace(
+    KmConnection connection,
+    KmAccount account,
+    String space,
+    String name, {
+    void Function(SignedChainEntry signed)? onNoAnswer,
+  }) async {
     final sync = syncOf(space, connection, account);
     // The `create` is a chain record: it goes to the home alone
     sync.requireHome();
@@ -94,6 +103,7 @@ class KmSpaceMover implements SpaceMover {
       } on KmError catch (e, stack) {
         if (e.problem != KmProblem.network) rethrow;
         // The answer may be all that was lost: the space is this account's when its chain begins with the record just signed
+        onNoAnswer?.call(signed);
         try {
           await sync.rememberCreated(signed);
         } on Object {
