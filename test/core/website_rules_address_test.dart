@@ -95,6 +95,8 @@ void main() {
     // Phones get it as that host alone, and never a suffix
     expect(phoneDomains(const [WebsiteRule('nas')], WebsiteKind.login), ['=nas']);
     expect(phoneDomains(const [rule], WebsiteKind.login), isEmpty);
+    // A home host of two letters, or one that is also a suffix, saved from its page
+    expect(phoneDomains(const [WebsiteRule('http://tv'), WebsiteRule('http://media')], WebsiteKind.login), ['=tv', '=media']);
   });
 
   test('an address of one label or of IPv6 fills on exactly that host', () {

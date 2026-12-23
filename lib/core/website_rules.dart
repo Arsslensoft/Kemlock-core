@@ -846,11 +846,11 @@ bool _schemeAllowed(_Address saved, _Address seen, {bool allowHttp = false}) {
 /// Whether [a] and [b] are one host, a leading `www.` aside.
 bool _sameButWww(String a, String b) => a == b || a == 'www.$b' || b == 'www.$a';
 
-/// Whether [host] is an address, or under a host anyone can open a site under.
 /// Whether [host] is one address and no name with others around it: an IPv4 address, or a name with no dot, under which a bare
 /// top-level name would have everything.
 bool _isOneAddress(String host) => _ipv4.hasMatch(host) || !host.contains('.');
 
+/// Whether [host] is an address, or under a host anyone can open a site under.
 bool _fillsOnItself(String host, bool Function(String host)? isShared) => _isOneAddress(host) || (isShared?.call(host) ?? false);
 
 /// Whether [rule] fills on [address], a whole address as a browser shows it.
@@ -923,8 +923,8 @@ final _oneLabel = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
 String? _oneHost(String uri) {
   final host = _Address.parse(uri)?.host;
   if (host == null || host.startsWith('[')) return host;
-  // `com` is a name of one label too, and no one address
-  return _oneLabel.hasMatch(host) && normaliseWebsite('http://$host') != null ? host : null;
+  // `com` is a name of one label too, and no one address. Any other word a rule holds is a host, two letters included
+  return _oneLabel.hasMatch(host) && normaliseWebsite('http://$host', isSuffix: (_) => false) != null ? host : null;
 }
 
 /// What a rule is held on, which decides how a phone fills it.

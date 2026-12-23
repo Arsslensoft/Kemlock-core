@@ -88,6 +88,9 @@ void main() {
         expect(normaliseWebsite(input), isNull, reason: input);
       }
       expect(normaliseWebsite('http://larkspur', isSuffix: (word) => word == 'larkspur'), isNull);
+      // Two letters are a country's suffix only where the list says so
+      expect(normaliseWebsite('http://pi', isSuffix: (word) => word == 'tv'), 'pi');
+      expect(normaliseWebsite('http://tv', isSuffix: (word) => word == 'tv'), isNull);
     });
 
     test('writes an IPv6 address in brackets as a browser does', () {

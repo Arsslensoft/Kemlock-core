@@ -82,7 +82,8 @@ String? normaliseWebsite(String input, {bool Function(String word)? isSuffix}) {
     if (www || !(web || (port >= 0 && !_schemeWords.contains(s)))) return null;
     final word = s.runes.every((c) => c < 0x80) ? s : 'xn--${punycodeEncode(s)}';
     if (!_label.hasMatch(word) || RegExp(r'^\d+$').hasMatch(word)) return null;
-    if (word.length == 2 || _suffixWords.contains(word) || (isSuffix?.call(word) ?? false)) return null;
+    // Without a list to ask, two letters are taken for a country's suffix
+    if (_suffixWords.contains(word) || (isSuffix?.call(word) ?? word.length == 2)) return null;
     return word;
   }
   final ascii = <String>[];
