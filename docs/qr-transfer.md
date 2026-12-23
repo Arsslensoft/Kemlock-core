@@ -7,8 +7,9 @@ and reads them; the browser extension reads the same code through kemlock-core.
 
 The payload is JSON. Encrypted (`BMC1`): raw deflate, then AES-256-GCM under a PBKDF2-SHA256 key (200,000
 rounds) from the transfer password, as `salt (16) || iv (12) || ciphertext`. Plain (`BMCP`): the JSON bytes. Either
-is split into chunks of at most 2,048 bytes, one per QR code: `<magic>:<index>/<total>:<base64url>`, 1-based, two
-digits at least, at most 999 codes. Codes may be scanned in any order.
+is split into chunks of at most 1,000 bytes, so that a phone reads each code, one per QR code:
+`<magic>:<index>/<total>:<base64url>`, 1-based, two digits at least, at most 999 codes. A payload that would need more
+takes chunks of up to 2,048 bytes. A reader takes chunks of any size. Codes may be scanned in any order.
 
 ## Versions of the JSON
 
