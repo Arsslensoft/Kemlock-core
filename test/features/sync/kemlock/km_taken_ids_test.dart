@@ -93,6 +93,7 @@ void main() {
     for (final named in [true, false]) {
       test('syncs the rest, and everything once the entry has a new id (id ${named ? 'named' : 'not named'})', () async {
         final server = FakeKemlockServer()
+          ..checkTokens = false
           ..namesTaken = named
           ..heldElsewhere = (id) => id == _id(1);
         final phone = KmPhone(

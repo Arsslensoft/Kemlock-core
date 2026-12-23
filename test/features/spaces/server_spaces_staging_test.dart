@@ -2113,6 +2113,7 @@ void main() {
       final vault = FakeKemlockServer();
       // One id, one owner, over both
       vault
+        ..checkTokens = false
         ..namesTaken = named
         ..heldElsewhere = rig.server.items.containsKey;
       rig.server
