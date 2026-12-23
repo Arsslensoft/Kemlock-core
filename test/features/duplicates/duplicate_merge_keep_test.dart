@@ -19,6 +19,7 @@ import 'package:kemlock_core/models/otp_account.dart';
 import 'package:kemlock_core/models/payment_card.dart';
 import 'package:kemlock_core/models/secure_note.dart';
 import 'package:kemlock_core/models/vault_key.dart';
+import 'package:kemlock_core/models/website_rule.dart';
 import 'package:test/test.dart';
 
 import '../../crypto/keys/fixtures.dart';
@@ -309,5 +310,76 @@ void main() {
           .untiedCodes,
       isEmpty,
     );
+  });
+
+  group('the full addresses a web login keeps in urls', () {
+    const personal = 'https://bank.example/personal';
+    const business = 'https://bank.example/business';
+    Login web(String id, List<String> urls, {String? spaceId, int at = 1000}) => Login.fromJson({
+      'id': id,
+      'name': 'Bank',
+      'username': 'sam',
+      'password': 'hunter2',
+      'urls': urls,
+      'spaceId': ?spaceId,
+      'addedAt': at,
+    });
+
+    test('are all kept by a merge, as urls beside their host', () {
+      final choices = MergeChoices(
+        dedupItems(
+          logins: [
+            web('a', [personal], at: 2000),
+            web('b', [business]),
+          ],
+        ),
+      );
+
+      final json = (choices.merged(9) as Login).toJson();
+
+      expect(json['urls'], [personal, business]);
+      expect(json['websites'], ['bank.example']);
+      expect(json.containsKey('uris'), isFalse);
+      expect(choices.leftOut(codes: const []).isEmpty, isTrue);
+    });
+
+    test('go among the rules when another copy has rules', () {
+      const ruled = Login(
+        id: 'b',
+        name: 'Bank',
+        username: 'sam',
+        password: 'hunter2',
+        websites: ['bank.example'],
+        uris: [WebsiteRule(business, match: WebsiteMatch.exact)],
+        addedAt: 1000,
+      );
+      final choices = MergeChoices(
+        dedupItems(
+          logins: [
+            web('a', [personal], at: 2000),
+            ruled,
+          ],
+        ),
+      );
+
+      final made = choices.merged(9) as Login;
+
+      expect(made.uris!.map((rule) => (rule.uri, rule.match)), [(personal, null), (business, WebsiteMatch.exact)]);
+      expect(made.toJson()['urls'], [personal, business]);
+    });
+
+    test('of a personal copy stay out of a shared login, and are counted', () {
+      final choices = MergeChoices(
+        dedupItems(
+          logins: [
+            web('a', [personal], spaceId: 'team'),
+            web('b', [business]),
+          ],
+        ),
+      );
+
+      expect((choices.merged(9) as Login).toJson()['urls'], [personal]);
+      expect(choices.leftOut(codes: const []).counts, {MergeLeftOutKind.websites: 1});
+    });
   });
 }
