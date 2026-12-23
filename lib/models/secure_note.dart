@@ -7,9 +7,13 @@ import 'trash.dart';
 /// enough for preferences.
 const noteTextLimit = 10000;
 
-/// The largest file a note may hold, in bytes: a phone reads a picked file
-/// into memory before it is encrypted.
+/// The largest file a phone or the extension attaches to a note, in bytes: it
+/// reads a picked file into memory before it is encrypted.
 const attachmentSizeLimit = 50 * 1024 * 1024;
+
+/// The largest attached file that is opened and synced: Kemlock Server's limit,
+/// which the web vault attaches up to.
+const attachmentReadLimit = 100 * 1024 * 1024;
 
 /// The most files one note may hold.
 const attachmentsPerNote = 100;

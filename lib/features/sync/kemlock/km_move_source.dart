@@ -117,7 +117,7 @@ class WebDavMoveSource implements KmMoveSource {
   /// Fetches one file the notes name and the phone lacks, and keeps it only once it opens with its key. A
   /// file the folder lacks, or that doesn't open, is left: the files step says which note misses it.
   Future<void> _fetch(AttachmentSync files, NoteAttachment file) async {
-    final bytes = await webDav.readBytes(target.dav, syncedFileName(file.id), maxBytes: kma1Length(attachmentSizeLimit));
+    final bytes = await webDav.readBytes(target.dav, syncedFileName(file.id), maxBytes: kma1Length(attachmentReadLimit));
     if (bytes == null) return;
     try {
       await kma1Decrypt(bytes, unb64(file.key));

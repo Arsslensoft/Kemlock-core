@@ -122,7 +122,7 @@ class AttachmentSync {
   /// cut short (a server that keeps the part it got), which would never be written again. Only a copy of this phone that is
   /// the size the entry says counts as the truth, so an entry that names a wrong size never makes the file go up on every run.
   Future<bool> _cutShort(NoteAttachment file, int? size, {String? scope}) async {
-    if (size == null || file.size < 0 || file.size > attachmentSizeLimit) return false;
+    if (size == null || file.size < 0 || file.size > attachmentReadLimit) return false;
     final whole = kma1Length(file.size);
     if (size >= whole) return false;
     final sealed = await store.readSealed(vaultId, storageKey(file.id, scope: scope));
@@ -134,11 +134,11 @@ class AttachmentSync {
   /// doesn't have it. Throws a [DavError] when the folder can't be read, and an [AttachmentDamagedError] for a file that doesn't
   /// open or isn't the one the entry names (it is not stored then).
   Future<Uint8List?> fetch(DavAccount dav, NoteAttachment file, {String? scope}) async {
-    if (file.size < 0 || file.size > attachmentSizeLimit) throw const AttachmentDamagedError('the entry names a size no file has');
+    if (file.size < 0 || file.size > attachmentReadLimit) throw const AttachmentDamagedError('the entry names a size no file has');
     final sealed = await webDav.readBytes(
       dav,
       syncedFileName(file.id),
-      maxBytes: kma1Length(file.size > 0 ? file.size : attachmentSizeLimit),
+      maxBytes: kma1Length(file.size > 0 ? file.size : attachmentReadLimit),
     );
     if (sealed == null) return null;
     final plain = await kma1Decrypt(sealed, unb64(file.key));

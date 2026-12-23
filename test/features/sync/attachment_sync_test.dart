@@ -187,7 +187,7 @@ void main() {
     });
 
     test('refuses an entry that names a size no file has, before it asks the folder', () async {
-      final entry = NoteAttachment(id: 'x', name: 'x', size: attachmentSizeLimit + 1, key: b64(randomBytes(32)), addedAt: 1);
+      final entry = NoteAttachment(id: 'x', name: 'x', size: attachmentReadLimit + 1, key: b64(randomBytes(32)), addedAt: 1);
 
       await expectLater(sync.fetch(dav, entry), throwsA(isA<AttachmentDamagedError>()));
       expect(server.requests, isEmpty);

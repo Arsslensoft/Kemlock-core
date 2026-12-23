@@ -198,7 +198,7 @@ Future<Uint8List> kmFetchFile({
   if (fileId == null) {
     throw const KmFileError(KmFileProblem.notOnServer);
   }
-  if (entry.size < 0 || entry.size > attachmentSizeLimit) {
+  if (entry.size < 0 || entry.size > attachmentReadLimit) {
     throw const KmFileError(KmFileProblem.tooLarge);
   }
   final expected = kma1Length(entry.size);
@@ -452,7 +452,7 @@ class KmFiles {
   /// [file] naming its upload, or null when this phone doesn't have the file, it isn't the size its item says, it doesn't open
   /// with its key (only checked for a file whose item holds no `sha256`, to write it), or the server won't take it.
   Future<NoteAttachment?> _uploadOne(String itemId, NoteAttachment file) async {
-    if (file.size < 0 || file.size > attachmentSizeLimit || (file.sha256 == null && refused.contains(file.id))) {
+    if (file.size < 0 || file.size > attachmentReadLimit || (file.sha256 == null && refused.contains(file.id))) {
       return null;
     }
     final bytes = await store.readSealed(file.id);
@@ -534,7 +534,7 @@ class KmFiles {
     final wanted = <({String itemId, NoteAttachment file, String fileId})>[];
     Future<void> want(String itemId, NoteAttachment file) async {
       final fileId = kmServerFileId(file);
-      if (fileId == null || file.size < 0 || file.size > attachmentSizeLimit || await store.exists(file.id)) {
+      if (fileId == null || file.size < 0 || file.size > attachmentReadLimit || await store.exists(file.id)) {
         return;
       }
       wanted.add((itemId: itemId, file: file, fileId: fileId));
@@ -627,7 +627,7 @@ class KmFiles {
   }
 
   Future<NoteAttachment?> _resend(NoteAttachment file, String oldId, String fromItemId, String toItemId) async {
-    if (file.size < 0 || file.size > attachmentSizeLimit) {
+    if (file.size < 0 || file.size > attachmentReadLimit) {
       return null;
     }
     final expected = kma1Length(file.size);
