@@ -1317,6 +1317,19 @@ void main() {
     rig.server.setManifest(alice, 1, states);
   }
 
+  test('a note another client wrote without the members this one adds is not written again', () async {
+    final rig = await newRig();
+    final noteId = uuid(0x13d);
+    await listed(rig, [(KmKind.note, {'id': noteId, 'text': 'from the web'})]);
+
+    final first = await rig.runSync();
+    rig.local = Lists(notes: first.doc.notes);
+    await rig.runSync();
+
+    expect(rig.server.batchWrites, isEmpty);
+    expect(rig.server.items[kmItemId(noteId, rig.owner)]!.revision, 1);
+  });
+
   test('an item with a value the model cannot take leaves the rest of the space syncing', () async {
     final rig = await newRig();
     await listed(rig, [

@@ -2195,7 +2195,11 @@ class KmSpaceSync {
         continue;
       }
       chosen[id] = collection;
-      if (cached != null && cached.applied && collection == kept && canonical(cached.entry) == canonical(entry.json)) {
+      // Model against model: another client leaves out members this one writes, which is no change
+      if (cached != null &&
+          cached.applied &&
+          collection == kept &&
+          canonical(_asModel(cached.kind, cached.entry!) ?? cached.entry) == canonical(entry.json)) {
         continue;
       }
       // Not granted edit on it, or no key of its current version: left as it is, never written under another
