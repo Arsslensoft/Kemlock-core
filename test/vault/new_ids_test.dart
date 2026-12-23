@@ -111,7 +111,7 @@ void main() {
           expect(out.logins.map((login) => login.id), unorderedEquals([_id(8), _id(3)]));
           final joined = out.logins.firstWhere((login) => login.id == _id(8));
           expect(joined.password, kept);
-          expect([for (final previous in joined.previousPasswords ?? const []) previous.password], contains(lost));
+          expect([for (final previous in joined.previousPasswords ?? const <PreviousPassword>[]) previous.password], contains(lost));
           expect(versionsOf(joined).any((version) => version.data['password'] == lost), isTrue);
           expect(joined.links.ids, isNot(contains(_id(8))));
           expect(out.logins.firstWhere((login) => login.id == _id(3)).links.ids, {_id(8)});
@@ -121,8 +121,15 @@ void main() {
       }
 
       test('is one code after, whose logins name it', () {
-        OtpAccount code(int id, int counter) =>
-            OtpAccount(id: _id(id), issuer: 'Bank', label: '', secret: 'JBSWY3DPEHPK3PXP', type: OtpType.hotp, counter: counter, addedAt: 5);
+        OtpAccount code(int id, int counter) => OtpAccount(
+          id: _id(id),
+          issuer: 'Bank',
+          label: '',
+          secret: 'JBSWY3DPEHPK3PXP',
+          type: OtpType.hotp,
+          counter: counter,
+          addedAt: 5,
+        );
         final lists = Lists(
           accounts: [code(2, 12), code(9, 3)],
           logins: [Login(id: _id(1), name: 'Bank', accountId: _id(2), addedAt: 1)],

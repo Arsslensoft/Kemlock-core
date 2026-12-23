@@ -747,12 +747,12 @@ Login _keepLosingPassword(Login winner, Login other) {
 /// kind with a history, the loser's earlier versions and its content as a conflict version. [winner] itself when that adds
 /// nothing. Both are of one kind.
 VaultEntry<Object?> joinedCopies(VaultEntry<Object?> winner, VaultEntry<Object?> loser) => switch ((winner, loser)) {
-  (final Login a, final Login b) => _withVersionsOf(_keepLosingPassword(a, b), b),
-  (final SecureNote a, final SecureNote b) => _withVersionsOf(a, b),
-  (final PaymentCard a, final PaymentCard b) => _withVersionsOf(a, b),
-  (final Identity a, final Identity b) => _withVersionsOf(a, b),
-  (final Contact a, final Contact b) => _withVersionsOf(_withBothKeys(a, b), b),
-  (final VaultFile a, final VaultFile b) => _withVersionsOf(a, b),
+  (final Login a, final Login b) => _withVersionsOf<Login>(_keepLosingPassword(a, b), b),
+  (final SecureNote a, final SecureNote b) => _withVersionsOf<SecureNote>(a, b),
+  (final PaymentCard a, final PaymentCard b) => _withVersionsOf<PaymentCard>(a, b),
+  (final Identity a, final Identity b) => _withVersionsOf<Identity>(a, b),
+  (final Contact a, final Contact b) => _withVersionsOf<Contact>(_withBothKeys(a, b), b),
+  (final VaultFile a, final VaultFile b) => _withVersionsOf<VaultFile>(a, b),
   (final OtpAccount a, final OtpAccount b) => _keepCounter(a, b),
   (final Passkey a, final Passkey b) => _keepSignCount(a, b),
   _ => winner,
