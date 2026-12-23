@@ -19,6 +19,10 @@ const maxAddressLength = 2048;
 /// The most states a pattern may compile to, since `{m,n}` expands.
 const maxPatternStates = 4096;
 
+/// The most parts the compiler visits for one pattern. A repeat of a part that makes no state (`()`) is never stopped by
+/// [maxPatternStates], and nested counts multiply.
+const _maxCompileWork = 1 << 16;
+
 /// The largest count a `{m,n}` repeat may hold.
 const maxRepeatCount = 100;
 
@@ -45,7 +49,8 @@ enum PatternRefusal {
   /// A repeat over [maxRepeatCount].
   repeatTooBig,
 
-  /// More than [maxPatternStates] states once repeats are expanded.
+  /// More than [maxPatternStates] states once repeats are expanded, or repeats nested so deep that expanding them takes too
+  /// long.
   tooLarge,
 
   /// Anything else that is not a pattern: an unbalanced bracket, nothing to repeat.
@@ -514,6 +519,7 @@ int _upper(int c) {
 
 class _Compiler {
   final program = <_Inst>[];
+  var _work = 0;
 
   int _emit(_Inst inst) {
     if (program.length >= maxPatternStates) throw const _Refused(PatternRefusal.tooLarge);
@@ -522,6 +528,7 @@ class _Compiler {
   }
 
   void compile(_Node node) {
+    if (++_work > _maxCompileWork) throw const _Refused(PatternRefusal.tooLarge);
     switch (node) {
       case _Empty():
         break;

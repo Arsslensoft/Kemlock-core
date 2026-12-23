@@ -71,4 +71,13 @@ void main() {
       expect(phoneDomains([rule], WebsiteKind.login), ['=www.bank.example'], reason: '$match');
     }
   });
+
+  test('nested repeats of nothing are refused rather than expanded, and match nothing', () {
+    const pattern = '(((((((){100}){100}){100}){100}){100}){100}){100}';
+
+    expect(patternRefusal(pattern), PatternRefusal.tooLarge);
+    expect(fillsOn(const WebsiteRule(pattern, match: WebsiteMatch.regularExpression), 'https://example.com/'), isFalse);
+    expect(patternRefusal('(){100}'), isNull);
+    expect(patternRefusal('^https://(a|b){100}x'), isNull);
+  });
 }
