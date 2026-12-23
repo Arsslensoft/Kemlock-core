@@ -142,7 +142,9 @@ class KmSpaceMover implements SpaceMover {
     // The space's entries as the host holds them now: they change when an id turns out to be another owner's
     var held = local;
     var sentIds = <String>{};
-    // What the space has of this move already: an entry deleted here between two rounds was sent by the first, and goes too
+    // The entries this move itself put in the space, over its rounds. Only one of these, gone here since, was deleted here: what else
+    // the space holds (an item another member added before the move was run again) is not in this vault yet
+    final ours = <String>{};
     var scopeState = const ScopeState(known: []);
     late SpaceSyncResult merged;
     for (var round = 0; ; round++) {
@@ -159,7 +161,15 @@ class KmSpaceMover implements SpaceMover {
       // went in
       merged = await sync.sync(entries, scopeState, now: _millis);
       if (merged.takenIds.isEmpty) break;
-      scopeState = ScopeState(known: merged.known);
+      ours
+        ..addAll(sentIds)
+        ..removeAll(merged.takenIds);
+      scopeState = ScopeState(
+        known: [
+          for (final id in merged.known)
+            if (ours.contains(id)) id,
+        ],
+      );
       if (round == _renameRounds) {
         throw const KmError(KmProblem.server, message: 'the server says every new id is taken');
       }
