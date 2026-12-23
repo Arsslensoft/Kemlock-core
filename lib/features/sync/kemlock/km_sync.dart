@@ -144,6 +144,15 @@ const _hadKey = 'mergedSiblings';
 /// How many of those hashes are kept for an item: the newest.
 const _hadLimit = 16;
 
+/// The key of the scope state that lists the ids of the entries the server refused to store, since another owner's item
+/// sits on their item id.
+const kmBlockedItemsKey = 'blockedItems';
+
+/// The ids [extra], a scope state's `extra`, lists under [kmBlockedItemsKey].
+Set<String> kmBlockedItemsOf(Map<String, Object?> extra) => {
+  if (extra[kmBlockedItemsKey] case final List<Object?> ids) ...ids.whereType<String>(),
+};
+
 /// The files a [KmScopeSync.pushEntry] of an engine with no store of its own can send: none. An entry that names files this phone
 /// can't read is written without them and says so in the result.
 class _NoFiles implements KmFileStore {
@@ -274,7 +283,9 @@ class KmScopeSync {
     await _readAndCheck(work, stored, min(now, lastSyncAt ?? now), now);
 
     final itemId = kmItemId(kmEntryId(entry), crypto.owner);
-    final cached = work.items[itemId];
+    final found = work.items[itemId];
+    // Another owner's item under this id says nothing of the vault's own: the server decides whether the id is free
+    final cached = found == null || found.foreign ? null : found;
     if (cached != null && (cached.heldSince != null || (!cached.deleted && (!cached.applied || cached.kind != entry.kind)))) {
       // Another owner's, a kind or format this version doesn't read, or no signed manifest lists it yet: not to be written over
       throw KmSyncError(KmSyncIssue.older, detail: 'item $itemId is not one this phone writes');
@@ -418,7 +429,7 @@ class KmScopeSync {
           ? const []
           : [
               for (final MapEntry(:key, :value) in work.items.entries)
-                if (value.deleted && value.heldSince == null)
+                if (value.deleted && value.heldSince == null && !value.foreign)
                   Tombstone(id: value.entryId ?? idByUuid[key] ?? key, at: min(value.deletedAt ?? now, now)),
             ],
     );
@@ -456,6 +467,16 @@ class KmScopeSync {
 
     var doc = mergedDoc;
     var wrote = await _send(work, plan.writes, now);
+    // An id another owner's item sits on is written by itself, so a server that refuses it stops that item only
+    final blocked = <String>{};
+    for (final write in plan.clashing) {
+      try {
+        wrote = await _send(work, [write], now) || wrote;
+      } on KmError catch (e) {
+        if (e.status != 403 && e.status != 404 && e.status != 409) rethrow;
+        blocked.add(write.json!['id'] as String);
+      }
+    }
     final files = this.files;
     if (files != null) {
       files.refused
@@ -522,10 +543,20 @@ class KmScopeSync {
         for (final id in state.known)
           if (!here.contains(id) && !merged.known.contains(id) && work.items[kmItemId(id, owner)]?.heldSince != null) id,
       ],
-      state: files == null ? state.extra : kmWithUnsentFiles(kmWithRefusedFiles(state.extra, files.refused), files.unsent),
+      state: _withBlocked(
+        files == null ? state.extra : kmWithUnsentFiles(kmWithRefusedFiles(state.extra, files.refused), files.unsent),
+        blocked,
+      ),
       skipped: work.items.values.where((item) => item.kind != KmKind.spaceAnchors && (item.opaque || item.heldSince != null)).length,
     );
   }
+
+  /// [extra] listing [blocked] under [kmBlockedItemsKey], and every other key as it was.
+  static Map<String, Object?> _withBlocked(Map<String, Object?> extra, Set<String> blocked) => {
+    for (final MapEntry(:key, :value) in extra.entries)
+      if (key != kmBlockedItemsKey) key: value,
+    if (blocked.isNotEmpty) kmBlockedItemsKey: blocked.toList(),
+  };
 
   /// Carries the anchors: the union of this vault's and the server's item (`SpaceAnchors.mergedWith`), written to the
   /// item when it differs from the server's and kept in the vault when it differs from what it held. The item is
@@ -545,6 +576,10 @@ class KmScopeSync {
     }
     final id = kmItemId(kmSpaceAnchorsEntryId, crypto.owner);
     final cached = work.items[id];
+    // Another owner's item under the anchors' id: nothing is written where the server would refuse it
+    if (cached != null && cached.foreign) {
+      return false;
+    }
     final Map<String, Object?>? theirs;
     if (cached == null || cached.deleted || (cached.heldSince != null && ours != null)) {
       // A held copy vouches for nothing: what this vault holds is written over it
@@ -678,11 +713,12 @@ class KmScopeSync {
 
   Future<void> _apply(KmCache work, KmWireItem wire, int seenAt, int now, Set<String> reopen) async {
     final cached = work.items[wire.id];
-    final existing = cached == null || cached.forgotten ? null : cached;
+    // Another owner's item cached under this id says nothing of the vault's own
+    final existing = cached == null || cached.forgotten || cached.foreign ? null : cached;
     final sum = wire.deleted ? '' : b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
     // Not of this vault: kept aside, never judged by this vault's manifest, and never over an item of the vault's own
     if (wire.owner != crypto.owner.toWire()) {
-      if (existing != null && !existing.foreign) return;
+      if (cached != null && !cached.foreign) return;
       work.items[wire.id] = KmCachedItem(
         revision: wire.revision,
         kind: wire.kind,
@@ -951,7 +987,9 @@ class KmScopeSync {
       final id = uuidText(finding.itemId);
       final item = work.items[id];
       if (item == null) continue;
-      final before = stored.items[id];
+      // What was cached of another owner's item accepts nothing of the vault's own
+      final was = stored.items[id];
+      final before = was == null || was.foreign ? null : was;
       switch (finding.verdict) {
         case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected:
           break;
@@ -1033,7 +1071,7 @@ class KmScopeSync {
               ciphertextHash: value.deleted ? Uint8List(32) : b64urlDecode(value.hash),
               deleted: value.deleted,
             )
-          else if (value.heldSince != null)
+          else if (value.heldSince != null || value.foreign)
             ?record?.manifest.entryFor(uuidBytes(key)),
       ],
     );
@@ -1046,7 +1084,7 @@ class KmScopeSync {
   /// Whether the cache holds no live item with the id [itemId]: what is written under it now is a new item.
   bool _isNew(KmCache work, String itemId) {
     final cached = work.items[itemId];
-    return cached == null || (cached.deleted && cached.heldSince == null);
+    return cached == null || cached.foreign || (cached.deleted && cached.heldSince == null);
   }
 
   // ─── Step 4: the diff ──────────────────────────────────────────────────
@@ -1056,7 +1094,7 @@ class KmScopeSync {
   Map<String, Object?> _asWritten(KmCachedItem cached) =>
       kmEntriesOf(kmDocOf([(kind: cached.kind, json: cached.entry!)])).firstOrNull?.json ?? cached.entry!;
 
-  ({List<_Write> writes, int removals, int removedHere, int scope}) _plan(
+  ({List<_Write> writes, List<_Write> clashing, int removals, int removedHere, int scope}) _plan(
     KmCache work,
     Lists local,
     SyncDoc merged, {
@@ -1064,6 +1102,7 @@ class KmScopeSync {
   }) {
     final owner = crypto.owner;
     final puts = <_Write>[];
+    final clashing = <_Write>[];
     final deletes = <_Write>[];
     final liveIds = <String>{};
     for (final entry in kmEntriesOf(merged)) {
@@ -1071,7 +1110,10 @@ class KmScopeSync {
       if (id.isEmpty) continue;
       liveIds.add(id);
       final uuid = kmItemId(id, owner);
-      final cached = work.items[uuid];
+      final found = work.items[uuid];
+      // Another owner's item under this id is not this entry's: the entry is sent as a new one
+      final clash = found != null && found.foreign;
+      final cached = clash ? null : found;
       // What this version can't read or hasn't a signed listing for is left as it is
       if (cached != null && (cached.opaque || cached.heldSince != null)) continue;
       // An item whose siblings were merged is written even when the merge changed nothing: the server drops its
@@ -1079,7 +1121,9 @@ class KmScopeSync {
       if (cached != null && cached.applied && !forced.contains(uuid) && canonical(_asWritten(cached)) == canonical(entry.json)) continue;
       // What the server holds of it: nothing of an item it forgot
       final held = cached == null || cached.forgotten ? null : cached.revision;
-      puts.add(_Write(id: uuid, kind: cached?.kind ?? entry.kind, revision: (held ?? 0) + 1, expected: held, json: entry.json));
+      (clash ? clashing : puts).add(
+        _Write(id: uuid, kind: cached?.kind ?? entry.kind, revision: (held ?? 0) + 1, expected: held, json: entry.json),
+      );
     }
     for (final tomb in merged.deleted) {
       if (tomb.id.isEmpty || liveIds.contains(tomb.id)) continue;
@@ -1096,6 +1140,7 @@ class KmScopeSync {
     final mergedIds = {...merged.ids};
     return (
       writes: [...puts, ...deletes],
+      clashing: clashing,
       removals: {...localIds, ...remoteIds}.difference(mergedIds).length,
       removedHere: localIds.difference(mergedIds).length,
       scope: max(localIds.length, remoteIds.length),
