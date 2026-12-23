@@ -420,6 +420,11 @@ class KmScopeSync {
         if (kmEntryId(entry).isNotEmpty) kmItemId(kmEntryId(entry), owner): kmEntryId(entry),
     };
     final keepAll = choice == RemovalChoice.keep;
+    // Deletions carried over a restore: the server holds these items again
+    final again = [
+      for (final MapEntry(:key, value: at) in work.restoredDeletions.entries)
+        if (work.items[key] case final item? when item.applied) Tombstone(id: item.entryId!, at: min(at, now)),
+    ];
     final remote = kmDocOf(
       [
         for (final item in work.items.values)
@@ -428,6 +433,7 @@ class KmScopeSync {
       deleted: keepAll
           ? const []
           : [
+              ...again,
               for (final MapEntry(:key, :value) in work.items.entries)
                 if (value.deleted && value.heldSince == null && !value.foreign)
                   Tombstone(id: value.entryId ?? idByUuid[key] ?? key, at: min(value.deletedAt ?? now, now)),
@@ -527,6 +533,7 @@ class KmScopeSync {
         .pruned(at);
     await _tagStored(work, now);
     work.knew = kmKnownKinds();
+    work.extra.remove(kmRestoredDeletionsKey);
     // Sealing the whole cache is a stall worth saving on the runs that found nothing
     if (jsonEncode(work.toJson()) != jsonEncode(stored.toJson())) await saveCache(work);
     // Only once the writes are listed and what this phone had of each item is stored: a resolve that fails is made again from there

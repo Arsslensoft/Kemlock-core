@@ -34,6 +34,9 @@ const kmForgottenKey = 'forgotten';
 /// account's spaces too.
 const kmOwnerKey = 'foreignOwner';
 
+/// The key of the cache's extra that holds [KmCache.restoredDeletions].
+const kmRestoredDeletionsKey = 'restoredDeletions';
+
 /// One item as this phone holds it.
 class KmCachedItem {
   const KmCachedItem({
@@ -317,6 +320,24 @@ class KmCache {
     knew: knew,
     extra: {...extra},
   );
+
+  /// By item id, when the entries this phone saw deleted were deleted: kept when a restored server's copy is taken as
+  /// the base ([KmHost.acceptRestored]), so the next run deletes them there again.
+  Map<String, int> get restoredDeletions => {
+    if (extra[kmRestoredDeletionsKey] case final Map<String, Object?> kept)
+      for (final MapEntry(:key, :value) in kept.entries) key: ?asInt(value),
+  };
+
+  /// What is left of this cache when a restored server's copy is taken as the base: the deletions of the vault's own
+  /// items, dated as this phone holds them, or [now]. Null when there is none.
+  KmCache? forRestored(int now) {
+    final deletions = {
+      ...restoredDeletions,
+      for (final MapEntry(:key, :value) in items.entries)
+        if (value.deleted && !value.foreign && value.heldSince == null) key: value.deletedAt ?? now,
+    };
+    return deletions.isEmpty ? null : KmCache(extra: {kmRestoredDeletionsKey: deletions});
+  }
 
   /// The ids of the live items this version reads ([knows]) that the cache holds as opaque because the version that stored it
   /// didn't know their kind: the server won't send them again, so a run reads the whole vault once to open them.

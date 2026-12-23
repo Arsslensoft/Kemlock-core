@@ -156,6 +156,44 @@ void main() {
     await expectLater(rig.host.acceptRestored('a-space'), throwsArgumentError);
   });
 
+  test('after a restore is accepted, what was deleted since the backup is deleted again', () async {
+    final rig = await _rig();
+    final kept = acct('6f9619ff-8b86-4d01-b42d-00c04fc964ff');
+    final gone = acct('6f9619ff-8b86-4d01-b42d-00c04fc964aa');
+    final now = DateTime.utc(2026, 11, 22).millisecondsSinceEpoch;
+    final first = await rig.host.sync(kmTarget, Lists(accounts: [kept, gone]), const ScopeState(known: []), now: now);
+    final backup = {
+      for (final item in rig.server.items.values) item.id: (item.revision, item.ciphertext, item.itemKey),
+    };
+    final second = await rig.host.sync(
+      kmTarget,
+      Lists(accounts: [kept]),
+      ScopeState(known: first.known, lastSyncAt: now),
+      now: now + 1000,
+    );
+    for (final item in rig.server.items.values) {
+      final (revision, ciphertext, itemKey) = backup[item.id]!;
+      item
+        ..revision = revision
+        ..ciphertext = ciphertext
+        ..itemKey = itemKey;
+    }
+    rig.server
+      ..manifest = null
+      ..manifestCounter = 0;
+    final state = ScopeState(known: second.known, lastSyncAt: now + 1000);
+    await expectLater(
+      rig.host.sync(kmTarget, second.doc, state, now: now + 2000),
+      throwsA(isA<KmSyncError>().having((e) => e.issue, 'issue', KmSyncIssue.older)),
+    );
+
+    await rig.host.acceptRestored();
+    final third = await rig.host.sync(kmTarget, second.doc, state, now: now + 3000);
+
+    expect(third.doc.accounts.map((account) => account.id), [kept.id]);
+    expect(rig.server.items.values.where((item) => item.deleted), hasLength(1), reason: 'deleted there again');
+  });
+
   group('a session the server ends', () {
     test('is kept marked with why, and every later run says so without asking the server', () async {
       final rig = await _rig(accessExpiresAt: 0);
