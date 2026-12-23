@@ -49,14 +49,19 @@ String? _date(String? text) {
   return '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
 }
 
-/// What a secure note's `extra` holds: its type, the lines before `Notes:` by label, and the note.
+/// Whether [value] holds the start of a PEM block whose end is still to come. A line of one may hold a colon (`Proc-Type:`).
+bool _openBlock(String value) => value.lastIndexOf('-----BEGIN') > value.lastIndexOf('-----END');
+
+/// What a secure note's `extra` holds: its type, the lines before `Notes:` by label, and the note. A value may run over
+/// several lines (an SSH private key), so a line with no label goes on with the value above it.
 typedef _Form = ({String type, List<(String, String)> lines, String? note});
 
 _Form? _form(String extra) {
   final lines = extra.replaceAll('\r\n', '\n').split('\n');
   if (lines.isEmpty || !lines.first.startsWith('NoteType:')) return null;
   final type = lines.first.substring('NoteType:'.length).trim();
-  final pairs = <(String, String)>[];
+  final pairs = <(String, StringBuffer)>[];
+  final unlabelled = <String>[];
   String? note;
   for (var i = 1; i < lines.length; i++) {
     final line = lines[i];
@@ -65,9 +70,24 @@ _Form? _form(String extra) {
       break;
     }
     final colon = line.indexOf(':');
-    if (colon > 0) pairs.add((line.substring(0, colon).trim(), line.substring(colon + 1).trim()));
+    // An address on a line of its own (`https://...`) is no label
+    final labelled = colon > 0 && !line.startsWith('//', colon + 1) && !(pairs.isNotEmpty && _openBlock(pairs.last.$2.toString()));
+    if (labelled) {
+      pairs.add((line.substring(0, colon).trim(), StringBuffer(line.substring(colon + 1))));
+    } else if (pairs.isNotEmpty) {
+      pairs.last.$2
+        ..write('\n')
+        ..write(line);
+    } else if (line.trim().isNotEmpty) {
+      unlabelled.add(line);
+    }
   }
-  return (type: type, lines: pairs, note: note == null || note.trim().isEmpty ? null : note);
+  final text = [...unlabelled, ?note].join('\n');
+  return (
+    type: type,
+    lines: [for (final (label, value) in pairs) (label, value.toString().trim())],
+    note: text.trim().isEmpty ? null : text,
+  );
 }
 
 /// The logins, cards, identities and notes of a LastPass CSV file. Throws an [ImportError] ([ImportErrorCode.unsupported]) for a file

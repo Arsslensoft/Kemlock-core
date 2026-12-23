@@ -462,6 +462,23 @@ void main() {
     });
   });
 
+  test('a LastPass form value over several lines is kept whole', () async {
+    const key = '-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nQUJD\n-----END RSA PRIVATE KEY-----';
+    const csv =
+        'url,username,password,totp,extra,name,grouping,fav\n'
+        'http://sn,,,,"NoteType:SSH Key\nLanguage:en-US\nPrivate Key:$key\nPublic Key:ssh-rsa AAAA\nNotes:mine",Key,,0\n';
+
+    final result = await _read(ImportSource.lastPass, csv);
+
+    final note = result.notes.single;
+    expect(note.text, 'mine');
+    expect(_fields(note.fields), [
+      ('Type', 'SSH Key', CustomFieldKind.text),
+      ('Private Key', key, CustomFieldKind.hidden),
+      ('Public Key', 'ssh-rsa AAAA', CustomFieldKind.text),
+    ]);
+  });
+
   group('Dashlane', () {
     late ForeignImport result;
     setUpAll(() async {
