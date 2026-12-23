@@ -280,6 +280,14 @@ enum SyncProblem {
   /// the next run after the replacement goes through.
   spaceKeysPending,
 
+  /// A server space: the server's chain ends before the one this device accepted, as after a restore from a backup.
+  /// Nothing of the space moves until the person accepts the shorter chain.
+  spaceRolledBack,
+
+  /// A server space: a restore brought back members this device knew as removed. Nothing is written until each is removed
+  /// again or kept.
+  spaceMembersReturned,
+
   /// The sync file this device saw before is gone from the folder. Nothing was written: the server may mean to bring back
   /// entries other devices deleted. The person can be asked, and the sync run again with `allowMissingFile`.
   missing,
@@ -353,6 +361,8 @@ SyncProblem problemOf(Object? error) => switch (error) {
   ClosedRunError(:final cause) => problemOf(cause),
   SpaceSyncError(:final issue) => switch (issue) {
     SpaceSyncIssue.cantBeChecked => SyncProblem.spaceCantBeChecked,
+    SpaceSyncIssue.rolledBack => SyncProblem.spaceRolledBack,
+    SpaceSyncIssue.membersReturned => SyncProblem.spaceMembersReturned,
     SpaceSyncIssue.older => SyncProblem.kemlockOlder,
     SpaceSyncIssue.keysPending => SyncProblem.spaceKeysPending,
     SpaceSyncIssue.removals => SyncProblem.removals,

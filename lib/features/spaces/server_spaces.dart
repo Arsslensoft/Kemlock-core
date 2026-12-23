@@ -84,6 +84,7 @@ import 'space_move.dart';
 import 'space_names.dart';
 import 'space_replace.dart';
 import 'space_report_store.dart';
+import 'space_restore.dart';
 import 'space_scope.dart';
 import 'space_seals.dart';
 import 'space_state.dart';
@@ -94,6 +95,15 @@ enum SpaceSyncIssue {
   /// The chain can't be checked: it forks, goes back, is malformed or carries an unauthorised or bad signature. The
   /// last valid state stays and nothing new is sealed.
   cantBeChecked,
+
+  /// The server's chain ends before the one this device accepted and agrees with it that far, as after the server was
+  /// restored from a backup. Nothing moves on until the person accepts it ([KmSpaceSync.restorePreview],
+  /// [KmSpaceSync.acceptRestoredChain]). Given only at the home: a replica that is behind is [cantBeChecked].
+  rolledBack,
+
+  /// A restore brought back members this device knew as removed. Nothing is written until each is removed again or kept
+  /// ([KmSpaceSync.keepReturned]); [SpaceSyncError.members] names them.
+  membersReturned,
 
   /// The server handed back an older copy of the space than this phone saw: a rolled-back, missing or resurrected
   /// item, or a manifest that fails.
@@ -108,11 +118,14 @@ enum SpaceSyncIssue {
 
 /// A space's sync that stopped before changing anything, and why.
 class SpaceSyncError implements Exception {
-  const SpaceSyncError(this.issue, {this.chain, this.manifest, this.count = 0, this.detail});
+  const SpaceSyncError(this.issue, {this.chain, this.manifest, this.count = 0, this.members = const {}, this.detail});
 
   final SpaceSyncIssue issue;
 
-  /// For [SpaceSyncIssue.cantBeChecked]: what was wrong with the chain.
+  /// For [SpaceSyncIssue.membersReturned]: their account ids.
+  final Set<String> members;
+
+  /// For [SpaceSyncIssue.cantBeChecked] and [SpaceSyncIssue.rolledBack]: what was wrong with the chain.
   final ChainProblem? chain;
 
   /// For [SpaceSyncIssue.older]: a manifest problem, when it was one.
@@ -255,6 +268,9 @@ const _plainKey = 'plain';
 /// only the records after it.
 const _chainStateKey = 'chainState';
 
+/// The key of the restores the cache was last dropped for, so that each drops it once.
+const _restoresSeenKey = 'restoresSeen';
+
 /// The key of the mark, beside the cached manifest, that a former writer signed it ([SpaceManifestCheck.byFormer]).
 const _formerManifestKey = 'manifestByFormer';
 
@@ -288,6 +304,8 @@ class KmSpaceSync {
     required this.loadAnchor,
     required this.loadCompared,
     required this.saveAnchor,
+    required this.loadRestores,
+    required this.saveRestore,
     this.files,
     this.chainCrypto = const RealChainCrypto(),
     SpaceManifestCrypto? manifestCrypto,
@@ -328,6 +346,11 @@ class KmSpaceSync {
   final Future<ChainAnchor?> Function(String space) loadAnchor;
   final Future<bool> Function(String space) loadCompared;
   final Future<void> Function(String space, ChainAnchor anchor, {bool afterFence, bool compared}) saveAnchor;
+
+  /// The shorter chains accepted for the space (`SpaceAnchors.restoresOf`), and the place a new one, or a change to one, is
+  /// kept (`SpaceAnchorStorage.restore`, which drops the anchor held from before it).
+  final Future<List<ChainRestore>> Function(String space) loadRestores;
+  final Future<void> Function(String space, ChainRestore restore) saveRestore;
 
   /// The phone's attached files, synced beside the space's notes and File items as the vault's own are (`KmFiles`, over this
   /// engine's connection and server): uploaded once the item is in the space, named in it, fetched on the other phones. Without
@@ -477,10 +500,11 @@ class KmSpaceSync {
       );
     }
 
+    await _refuseReturned(chain);
     final keyring = await _openKeyring(chain, me.id);
     try {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
-      final stored = await loadCache();
+      final stored = await _cacheSinceRestore();
       final work = stored.copy();
       final seenAt = min(now, state.lastSyncAt ?? now);
       final served = <String, KmWireItem>{};
@@ -690,13 +714,15 @@ class KmSpaceSync {
     if (me == null || !me.isConfirmed) {
       throw const KeyReplacementError(KeyReplacementProblem.nothingToReplace, 'not a confirmed member');
     }
+    // New keys would be sealed to whoever a restore brought back
+    await _refuseReturned(chain);
     final old = await _openKeyring(chain, me.id);
     SpaceKeyring? fresh;
     // The old and the new space key, when this run replaced the space key: the report settings are sealed again from one to the other
     ({Uint8List oldKey, int oldVersion, Uint8List newKey, int newVersion})? resealReport;
     var resealed = false;
     try {
-      final stored = await loadCache();
+      final stored = await _cacheSinceRestore();
       final work = stored.copy();
       // What a key replacement seals again is opened from what the server serves, and it serves an item once per cursor
       if (chain.keysNeedReplacing) {
@@ -1179,7 +1205,7 @@ class KmSpaceSync {
     // which is kept as it was
     final keyring = await _openKeyring(chain, me.id);
     try {
-      final stored = await loadCache();
+      final stored = await _cacheSinceRestore();
       final work = stored.copy();
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
       final served = <String, KmWireItem>{};
@@ -1248,7 +1274,7 @@ class KmSpaceSync {
     final keyring = await _openKeyring(chain, me.id);
     try {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
-      final stored = await loadCache();
+      final stored = await _cacheSinceRestore();
       final work = stored.copy();
       final served = <String, KmWireItem>{};
       await _pull(work, crypto, chain, now, served: served);
@@ -1315,7 +1341,7 @@ class KmSpaceSync {
     }
     final keyring = await _openKeyring(chain, me.id);
     try {
-      final stored = await loadCache();
+      final stored = await _cacheSinceRestore();
       final work = stored.copy()..cursor = null;
       final served = <String, KmWireItem>{};
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
@@ -1379,10 +1405,11 @@ class KmSpaceSync {
     if (me == null || !me.isConfirmed) {
       throw const HeldItemError(HeldItemProblem.notAllowed, 'not a confirmed member');
     }
+    await _refuseReturned(chain);
     final keyring = await _openKeyring(chain, me.id);
     try {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
-      final stored = await loadCache();
+      final stored = await _cacheSinceRestore();
       final work = stored.copy()..cursor = null;
       final served = <String, KmWireItem>{};
       await _pull(work, crypto, chain, now, served: served);
@@ -1497,9 +1524,144 @@ class KmSpaceSync {
     }
     final result = await verifyChain(space: space, entries: entries, anchor: anchor, crypto: chainCrypto);
     if (!result.ok) {
-      throw SpaceSyncError(SpaceSyncIssue.cantBeChecked, chain: result.problem, detail: result.detail);
+      final issue = _endsEarly(result) && _atHome ? SpaceSyncIssue.rolledBack : SpaceSyncIssue.cantBeChecked;
+      throw SpaceSyncError(issue, chain: result.problem, detail: result.detail);
     }
     return result;
+  }
+
+  /// Whether [result] refused a chain only for ending early. An empty one holds nothing to accept.
+  bool _endsEarly(ChainResult result) => result.problem == ChainProblem.rolledBack && result.state.headSeq != null;
+
+  /// Whether this engine's connection is to the home. A replica may only be behind.
+  bool get _atHome {
+    final home = homeUrl?.call();
+    return homeDown?.call() == null && (home == null || home == connection.server);
+  }
+
+  /// What accepting the server's chain, which ends before this device's anchor, would change. Nothing is stored. A
+  /// [SpaceRestoreError] of `notRolledBack` when the chain doesn't end early, a [SpaceSyncError] when it is wrong in
+  /// another way, and a [SpaceActionError] of `homeAway` away from the home.
+  Future<SpaceRestorePreview> restorePreview() async => (await _restorable()).preview;
+
+  Future<({SpaceRestorePreview preview, ChainAnchor served, ChainAnchor held})> _restorable() async {
+    requireHome();
+    final held = await loadAnchor(space);
+    if (held == null) {
+      throw const SpaceRestoreError(SpaceRestoreProblem.notRolledBack);
+    }
+    final List<SignedChainEntry> entries;
+    try {
+      entries = await _chainRoutes.read();
+    } on ChainRefusal catch (e) {
+      throw SpaceSyncError(SpaceSyncIssue.cantBeChecked, chain: e.problem, detail: e.detail);
+    }
+    final result = await verifyChain(space: space, entries: entries, anchor: held, crypto: chainCrypto);
+    if (result.ok) {
+      throw const SpaceRestoreError(SpaceRestoreProblem.notRolledBack);
+    }
+    if (!_endsEarly(result)) {
+      throw SpaceSyncError(SpaceSyncIssue.cantBeChecked, chain: result.problem, detail: result.detail);
+    }
+    SpaceState? kept;
+    try {
+      kept = SpaceState.tryFromJson((await loadCache()).extra[_chainStateKey]);
+    } catch (_) {
+      kept = null;
+    }
+    return (
+      preview: SpaceRestorePreview.of(
+        restored: result.state,
+        kept: kept?.space == space ? kept : null,
+        accepted: held,
+        account: account.accountId,
+      ),
+      served: result.anchor!,
+      held: held,
+    );
+  }
+
+  /// Accepts the server's shorter chain, as the person chose after reading [reviewed] ([restorePreview]). The anchor held
+  /// is dropped here and, with the anchors, on the account's other devices, and the shorter chain is anchored
+  /// **uncompared**: no key is opened and nothing is synced until the fingerprint is compared again ([chainForContact],
+  /// [rememberAnchor] with `comparedAfterRestore`). The cached copies are dropped at the next run, which takes the server's
+  /// and sends what this device holds that is newer. A [SpaceRestoreError] of `changed` when the server now serves another
+  /// chain than the one reviewed.
+  Future<void> acceptRestoredChain(SpaceRestorePreview reviewed) async {
+    final (:preview, :served, :held) = await _restorable();
+    if (preview.acceptedSeq != reviewed.acceptedSeq || !constantTimeEquals(preview.head, reviewed.head)) {
+      throw const SpaceRestoreError(SpaceRestoreProblem.changed);
+    }
+    final lost = preview.servedSeq + 1;
+    var generation = 1;
+    for (final restore in await loadRestores(space)) {
+      if (restore.seq == lost && constantTimeEquals(restore.link, held.links[lost])) {
+        generation = max(generation, restore.generation + 1);
+      }
+    }
+    await saveRestore(
+      space,
+      ChainRestore(
+        seq: lost,
+        link: held.links[lost],
+        at: clock().millisecondsSinceEpoch,
+        generation: generation,
+        returned: preview.returning,
+      ),
+    );
+    await saveAnchor(space, served);
+  }
+
+  /// Whether the space was restored and its fingerprint not compared since, here or on another device of the account: the
+  /// comparison is asked then, whatever first contact would otherwise skip.
+  Future<bool> awaitsRestoreComparison() async => (await loadRestores(space)).isNotEmpty && !await isCompared();
+
+  /// The members a restore brought back, who are in [chain] and for whom nothing is written yet.
+  Future<Set<String>> returnedMembers(SpaceState chain) async => {
+    for (final restore in await loadRestores(space))
+      if (!restore.lifted)
+        for (final id in restore.held)
+          if (id != account.accountId && (chain.member(id)?.inSpace ?? false)) id,
+  };
+
+  /// Writes go on although a restore brought back [members]: the person chose to keep them.
+  Future<void> keepReturned(Set<String> members) async {
+    for (final restore in await loadRestores(space)) {
+      if (restore.held.any(members.contains)) {
+        await saveRestore(space, restore.copyWith(cleared: {...restore.cleared, ...members.intersection(restore.returned)}));
+      }
+    }
+  }
+
+  /// A [SpaceSyncError] of `membersReturned` while [chain] holds a member a restore brought back. One who is out of it has
+  /// been removed again, which is noted: a later invitation is a new decision.
+  Future<void> _refuseReturned(SpaceState chain) async {
+    for (final restore in await loadRestores(space)) {
+      final gone = {
+        for (final id in restore.held)
+          if (!(chain.member(id)?.inSpace ?? false)) id,
+      };
+      if (!restore.lifted && gone.isNotEmpty) {
+        await saveRestore(space, restore.copyWith(cleared: {...restore.cleared, ...gone}));
+      }
+    }
+    final returned = await returnedMembers(chain);
+    if (returned.isNotEmpty) {
+      throw SpaceSyncError(SpaceSyncIssue.membersReturned, members: returned);
+    }
+  }
+
+  /// The cache as stored, or an empty one once after each restore, accepted here or on another device: its manifest and
+  /// copies are ahead of the server's, and the run takes what the server serves as it takes a first one.
+  Future<KmCache> _cacheSinceRestore() async {
+    final cache = await loadCache();
+    final restores = [
+      for (final restore in await loadRestores(space)) '${restore.seq}:${restore.generation}:${b64urlEncode(restore.link)}',
+    ];
+    final seen = cache.extra[_restoresSeenKey];
+    return restores.isEmpty || (seen is List<Object?> && restores.every(seen.contains))
+        ? cache
+        : KmCache(extra: {_restoresSeenKey: restores});
   }
 
   /// The chain of a space this device has no anchor for, read and verified for the first-contact screen: the state, the
@@ -1513,7 +1675,14 @@ class KmSpaceSync {
   /// Stores [anchor] for the space, the one [chainForContact] answered, and records that its fingerprint was compared: the
   /// only way a space becomes one this device trusts. Call it only after the digits matched, or for a space this device made
   /// ([rememberCreated]).
-  Future<void> rememberAnchor(ChainAnchor anchor) => saveAnchor(space, anchor, compared: true);
+  /// After a restore, [comparedAfterRestore] says that a comparison was made for this anchor: without it a
+  /// [SpaceRestoreError] of `compareAgain`.
+  Future<void> rememberAnchor(ChainAnchor anchor, {bool comparedAfterRestore = false}) async {
+    if (!comparedAfterRestore && await awaitsRestoreComparison()) {
+      throw const SpaceRestoreError(SpaceRestoreProblem.compareAgain);
+    }
+    await saveAnchor(space, anchor, compared: true);
+  }
 
   /// First contact of a space this device just made: its chain must begin with [created], the `create` record this device
   /// signed, which the creator knows without comparing anyone's fingerprint. Anything else is refused, and nothing is stored.
@@ -1535,7 +1704,7 @@ class KmSpaceSync {
   /// doesn't open at the key version this phone holds. A [KmError] when the server's keys can't be read.
   Future<String?> openSpaceName(SpaceState chain, List<int> sealed) async {
     final me = chain.member(account.accountId);
-    if (me == null || !me.isConfirmed) {
+    if (me == null || !me.isConfirmed || await awaitsRestoreComparison()) {
       return null;
     }
     final keyring = await _openKeyring(chain, me.id);
@@ -1562,7 +1731,7 @@ class KmSpaceSync {
   /// the server's keys can't be read.
   Future<SpaceNames> openNames(SpaceState chain) async {
     final me = chain.member(account.accountId);
-    if (me == null || !me.isConfirmed) {
+    if (me == null || !me.isConfirmed || await awaitsRestoreComparison()) {
       return noSpaceNames;
     }
     final served = await _serveSpace();
@@ -1591,7 +1760,12 @@ class KmSpaceSync {
 
   /// Opens the keys the server sealed to this account for the space: `GET /kem/v1/spaces/{id}`, each through the chain's
   /// commitment and at the chain's current key version, never the version the server names.
-  Future<SpaceKeyring> _openKeyring(SpaceState chain, String member) async => _openKeyringFrom(await _serveSpace(), chain, member);
+  Future<SpaceKeyring> _openKeyring(SpaceState chain, String member) async {
+    if (await awaitsRestoreComparison()) {
+      throw const SpaceSyncError(SpaceSyncIssue.cantBeChecked, detail: 'the space was restored: compare its fingerprint again');
+    }
+    return _openKeyringFrom(await _serveSpace(), chain, member);
+  }
 
   /// `GET /kem/v1/spaces/{id}`: the space as the server serves it to this account, with its sealed names and keys.
   Future<Map<String, Object?>> _serveSpace() async {
