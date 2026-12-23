@@ -205,7 +205,7 @@ final class SpaceRestorePreview {
     final returning = <String>{};
     final widened = <String>{};
     final missing = <String>{};
-    for (final member in restored.members) {
+    for (final member in restored.members.values) {
       if (!member.inSpace) {
         continue;
       }
@@ -219,7 +219,7 @@ final class SpaceRestorePreview {
         widened.add(member.id);
       }
     }
-    for (final member in kept.members) {
+    for (final member in kept.members.values) {
       if (member.inSpace && !(restored.member(member.id)?.inSpace ?? false)) {
         missing.add(member.id);
       }
