@@ -11,6 +11,7 @@ import 'package:kemlock_core/features/sync/kemlock/km_dpop.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_host.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_session.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_signin.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_sync.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:test/test.dart';
@@ -134,6 +135,22 @@ void main() {
       await expectLater(_sync(rig), throwsA(isA<KmError>().having((e) => e.reason, 'reason', 'device-key-lost')));
       expect(rig.server.requests, isEmpty);
     });
+  });
+
+  test('after a restore is accepted, the run takes what the server serves instead of stopping on older data', () async {
+    final rig = await _rig();
+    final local = Lists(accounts: [acct('6f9619ff-8b86-4d01-b42d-00c04fc964ff')]);
+    final now = DateTime.utc(2026, 11, 22).millisecondsSinceEpoch;
+    await rig.host.sync(kmTarget, local, const ScopeState(known: []), now: now);
+    // As a server restored from a backup made before the first manifest was stored
+    rig.server.manifest = null;
+    await expectLater(_sync(rig), throwsA(isA<KmSyncError>().having((e) => e.issue, 'issue', KmSyncIssue.older)));
+
+    await rig.host.acceptRestored();
+    await rig.host.sync(kmTarget, local, const ScopeState(known: []), now: now);
+
+    expect(rig.server.manifest, isNotNull);
+    await expectLater(rig.host.acceptRestored('a-space'), throwsArgumentError);
   });
 
   group('a session the server ends', () {

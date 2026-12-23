@@ -311,6 +311,16 @@ class KmHost implements KemlockBackend {
   /// counts them with the items this version doesn't read.
   Future<List<KmHeldItem>> heldItems() async => KmScopeSync.heldIn(KmCache.fromJson(await values.load(keyKemlockCache)));
 
+  /// Takes what the server serves now as the vault's base, after it was restored from a backup and a sync stopped on
+  /// older data ([KmSyncError], `older`). Only for the person to choose: it forgets the manifest this phone verified
+  /// and what it cached of each item, so the next [sync] reads everything, takes it as it takes a first one, and
+  /// sends what this device holds that is newer. [scope] is the vault's own, the only one whose cache is kept here; a
+  /// space's is dropped by whoever keeps it.
+  Future<void> acceptRestored([String scope = kemlockScope]) async {
+    if (scope != kemlockScope) throw ArgumentError.value(scope, 'scope', 'not the vault’s own');
+    values.remove(keyKemlockCache);
+  }
+
   /// Keeps the held item [id] (a [KmHeldItem.id]): writes the held copy again, or the one accepted before it, signed
   /// and listed in the manifest. The next [sync] merges it. Throws what [pushEntry] throws, and a [KmHeldError].
   Future<void> keepHeld(KemlockTarget target, String id, {int? now, int? lastSyncAt}) {
