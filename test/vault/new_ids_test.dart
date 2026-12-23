@@ -251,11 +251,28 @@ void main() {
 
         expect(renamesMade(lists, {old: moved}), isEmpty);
         expect(withNewIds(lists, {old: moved}), lists);
-        expect(refused(lists), {old: random});
+        final second = refused(lists)[old]!;
+        expect(second, isNot(anyOf(old, moved, random)));
 
         final out = withNewIds(lists, refused(lists));
-        expect([for (final entry in entriesOf(out)) entry.id], unorderedEquals([moved, random]));
+        expect([for (final entry in entriesOf(out)) entry.id], unorderedEquals([moved, second]));
         expect(_bodies(out), allOf(contains('edited offline'), contains('as renamed')));
+      });
+
+      test('the same copy gets the same second id on every device: $kind', () {
+        final one = _listsOf([make(old, 'edited offline', 20), make(moved, 'as renamed', 10)]);
+        final other = _listsOf([
+          make(old, 'edited offline', 30).withLinks([ItemLink(_id(3))]) as VaultEntry<Object?>,
+          make(moved, 'edited since', 40),
+        ]);
+        final unlike = _listsOf([make(old, 'another edit', 20), make(moved, 'as renamed', 10)]);
+
+        expect(refused(other), refused(one));
+        expect(refused(unlike), isNot(refused(one)));
+        // The device that has the other's copy already keeps one of the two
+        final held = _listsOf([make(old, 'edited offline', 20), make(moved, 'as renamed', 10), make(refused(one)[old]!, 'edited offline', 20)]);
+        expect(refused(held), refused(one));
+        expect(entriesOf(withNewIds(held, refused(held))), hasLength(2));
       });
 
       test('become one where they say the same, with the links of both: $kind', () {
@@ -300,7 +317,7 @@ void main() {
           ],
         ),
       ]) {
-        expect(refused(lists), {old: random});
+        expect(refused(lists)[old], isNot(anyOf(moved, random)));
         expect(entriesOf(withNewIds(lists, refused(lists))), hasLength(2));
       }
     });
@@ -314,7 +331,7 @@ void main() {
         ],
       );
 
-      expect(refused(lists), {old: random});
+      expect(refused(lists)[old], isNot(anyOf(moved, random)));
     });
 
     test('a code and the login it names are joined together', () {
@@ -365,8 +382,17 @@ void main() {
       expect(refused([login(_id(1), space: 'family'), login(moved, space: 'family')]), {_id(1): moved});
     });
 
-    test('gets a random one where another scope holds the made id', () {
-      expect(refused([login(_id(1), space: 'family'), login(moved)]), {_id(1): _id(0x77)});
+    test('gets one made from what it says where another scope holds the made id', () {
+      final ids = refused([login(_id(1), space: 'family'), login(moved)]);
+
+      expect(ids[_id(1)], isNot(anyOf(moved, _id(0x77))));
+      expect(refused([login(_id(1)), login(moved, space: 'family')]), ids);
+    });
+
+    test('gets a random one where that is held too', () {
+      final second = refused([login(_id(1), space: 'family'), login(moved)])[_id(1)]!;
+
+      expect(refused([login(_id(1), space: 'family'), login(moved), login(second)]), {_id(1): _id(0x77)});
     });
   });
 }

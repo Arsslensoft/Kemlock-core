@@ -824,6 +824,24 @@ Map<String, Object?> _saidBy(VaultEntry<Object?> entry, VaultEntry<Object?> othe
   );
 }
 
+/// What [entry] says of itself, whatever it counted, was marked or linked since, wherever it is filed and whatever a server
+/// calls its files: alike on every device that holds the same copy.
+Map<String, Object?> saidByCopy(VaultEntry<Object?> entry) {
+  final body = entry.toJson()
+    ..removeWhere(
+      (key, _) =>
+          _notSaid.contains(key) ||
+          key == 'spaceId' ||
+          key == 'accountId' ||
+          key == 'linkedLoginId' ||
+          (key == 'counter' && entry is OtpAccount) ||
+          (key == 'signCount' && entry is Passkey),
+    );
+  if (entry is SecureNote && body.containsKey('attachments')) body['attachments'] = _filesOf(entry);
+  if (entry is VaultFile) body['file'] = _filesOf(entry).single;
+  return body;
+}
+
 /// [joined] linked to what [loser] was linked to as well, and naming the code or login [loser] named where it names none.
 VaultEntry<Object?> _withLinksOf(VaultEntry<Object?> joined, VaultEntry<Object?> loser) {
   VaultEntry<Object?> out = switch ((joined, loser)) {

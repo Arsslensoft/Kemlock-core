@@ -23,6 +23,7 @@ library;
 
 import '../../../core/ids.dart';
 import '../../../crypto/account/encoding.dart' show Owner;
+import '../../../models/vault_entry.dart';
 import '../../../vault/item_links.dart' show entriesOf, renamesMade, withNewIds;
 import '../removal_guard.dart';
 import '../sync.dart';
@@ -69,31 +70,46 @@ const _renameRounds = 16;
 /// moving the same vault, and a run after a move cut short, give the entry the same one and make no second item.
 String kmMovedId(String entryId, Owner owner) => kmItemId('taken:$entryId', owner);
 
+/// The second id of the entry [entryId], where [kmMovedId] can't be its new one: made from what its [copies] say too, so
+/// that devices holding the same copy choose alike.
+String _keptApartId(String entryId, Owner owner, Iterable<VaultEntry<Object?>> copies) {
+  final said = {for (final copy in copies) kmEntryHash(saidByCopy(copy))}.toList()..sort();
+  return kmItemId('taken:$entryId:${said.join(':')}', owner);
+}
+
 /// The new ids, old to new, of the entries [refused]: those whose ids the server of [owner]'s scope refused as another owner's.
 /// [held] is the whole vault. The new id is [kmMovedId], which every device that sees the refusal makes alike, so none makes
 /// a second copy. Where [held] has that id already, `withNewIds` joins the two if that loses nothing. Where it would (the two
 /// differ and the kind keeps no history, or a file differs), where the id is held in another scope (or as another kind of
-/// entry), or it is the entry's id already, the new id is a [random] one, and both stay: `withNewIds` makes every rename
-/// answered here.
+/// entry), or where the server refused it too, the new id is made from what the entry says as well, and both stay: devices
+/// holding the same copy still choose alike. Only what can't be named so either gets a [random] one. `withNewIds` makes every
+/// rename answered here.
 ///
 /// For ids a server refused only: a move a person makes takes random ids.
 Map<String, String> kmRefusedIds(Lists held, Iterable<String> refused, Owner owner, {String Function() random = newUuid}) {
-  final ids = {for (final entry in entriesOf(held)) entry.id};
+  final all = entriesOf(held);
+  final ids = {for (final entry in all) entry.id};
   final derived = {for (final id in refused) id: kmMovedId(id, owner)};
-  final out = {
-    // Not held here, with the made id held: nothing to join it from
-    for (final MapEntry(:key, :value) in derived.entries) key: !ids.contains(key) && ids.contains(value) ? random() : value,
+  final said = {
+    for (final id in derived.keys)
+      if (ids.contains(id)) id: _keptApartId(id, owner, all.where((entry) => entry.id == id)),
   };
-  // What `withNewIds` would not make gets a random one; then again, since what an entry names changed with it
+  String apart(String id) => said[id] ?? random();
+  final out = {
+    for (final MapEntry(:key, :value) in derived.entries)
+      // Refused itself, or not held here with the made id held (nothing to join it from), it is not taken
+      key: derived.containsKey(value) || (!ids.contains(key) && ids.contains(value)) ? apart(key) : value,
+  };
+  // What `withNewIds` would not make gets the next one; then again, since what an entry names changed with it
   for (;;) {
     final made = renamesMade(held, out);
     final left = [
-      for (final id in out.keys)
-        if (out[id] == derived[id] && made[id] != out[id]) id,
+      for (final MapEntry(:key, :value) in out.entries)
+        if (made[key] != value && (value == derived[key] || value == said[key])) key,
     ];
     if (left.isEmpty) return out;
     for (final id in left) {
-      out[id] = random();
+      out[id] = out[id] == derived[id] ? apart(id) : random();
     }
   }
 }
