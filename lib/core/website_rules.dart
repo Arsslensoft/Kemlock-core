@@ -825,6 +825,9 @@ bool _schemeAllowed(_Address saved, _Address seen, {bool allowHttp = false}) {
   return v == s;
 }
 
+/// Whether [a] and [b] are one host, a leading `www.` aside.
+bool _sameButWww(String a, String b) => a == b || a == 'www.$b' || b == 'www.$a';
+
 /// Whether [host] is an address, or under a host anyone can open a site under.
 bool _fillsOnItself(String host, bool Function(String host)? isShared) => _ipv4.hasMatch(host) || (isShared?.call(host) ?? false);
 
@@ -868,7 +871,8 @@ bool fillsOn(
       if (_fillsOnItself(host, isShared)) return seen.host == host;
       if (registrable != null) {
         final base = registrable(host);
-        if (base == null) return seen.host == host;
+        // A public suffix fills on itself alone, not on the sites anyone can open under it
+        if (base == null) return _sameButWww(seen.host, host);
         return seen.host == base || seen.host.endsWith('.$base');
       }
       return seen.host == host || seen.host.endsWith('.$host');
@@ -910,18 +914,24 @@ List<String> phoneDomains(
     final host = rule.host;
     if (host == null) continue;
     final exact = _fillsOnItself(host, isShared);
-    final String domain;
+    final List<String> found;
     switch (rule.match) {
-      case null:
-        final base = kind == WebsiteKind.login && registrable != null ? registrable(host) : host;
-        domain = exact || base == null ? '=$host' : base;
-      case WebsiteMatch.baseDomain:
+      case null || WebsiteMatch.baseDomain:
         final base = registrable != null ? registrable(host) : host;
-        domain = exact || base == null ? '=$host' : base;
+        if (exact) {
+          found = ['=$host'];
+        } else if (base == null) {
+          // A public suffix: itself alone, with its `www.` and without
+          found = ['=$host', '=www.$host'];
+        } else {
+          found = [rule.match == null && kind == WebsiteKind.account ? host : base];
+        }
       default:
-        domain = '=$host';
+        found = ['=$host'];
     }
-    if (!domains.contains(domain)) domains.add(domain);
+    for (final domain in found) {
+      if (!domains.contains(domain)) domains.add(domain);
+    }
   }
   return domains;
 }

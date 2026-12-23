@@ -53,4 +53,15 @@ void main() {
     expect(fillsOn(exact, 'https://bucher.example/a'), isFalse);
     expect(fillsOn(const WebsiteRule('bücher.example', match: WebsiteMatch.host), 'https://xn--bcher-kva.example'), isTrue);
   });
+
+  test('a rule on a public suffix fills on it alone, its www. among it, and on no site under it', () {
+    String? registrable(String host) => host == 'pythonanywhere.example' ? null : host;
+    const rule = WebsiteRule('pythonanywhere.example');
+
+    expect(fillsOn(rule, 'https://www.pythonanywhere.example/login/', registrable: registrable), isTrue);
+    expect(fillsOn(rule, 'https://evil.pythonanywhere.example/', registrable: registrable), isFalse);
+    for (final kind in WebsiteKind.values) {
+      expect(phoneDomains(const [rule], kind, registrable: registrable), ['=pythonanywhere.example', '=www.pythonanywhere.example']);
+    }
+  });
 }
