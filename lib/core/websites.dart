@@ -30,7 +30,9 @@ String? normaliseWebsite(String input) {
   if (_ipv4.hasMatch(s)) return s;
   if (s.startsWith('www.')) s = s.substring(4);
   final labels = s.split('.');
-  if (labels.length < 2) return null;
+  // One word is no website, and as a rule `com` would fill everywhere. `localhost` is this device itself and nobody else's
+  // (RFC 6761), and people sign in to what they run on it.
+  if (labels.length < 2) return s == 'localhost' ? s : null;
   final ascii = <String>[];
   for (final label in labels) {
     final a = label.runes.every((c) => c < 0x80) ? label : 'xn--${punycodeEncode(label)}';
