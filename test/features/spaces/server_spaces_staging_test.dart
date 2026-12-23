@@ -1622,6 +1622,34 @@ void main() {
     expect(kmServerFileId(next.doc.notes.single.files.single), named);
   });
 
+  test('delete forever holds in a server space when the last edit came from a clock running ahead', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x162);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    // Another device, its clock minutes fast, edits the item
+    final edited = rig.nowMs + 4 * 60000;
+    final rev2 = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-2', updatedAt: edited), revision: 2);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: rev2);
+    rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 2, ciphertext: rev2.ciphertext)]);
+    await rig.runSync();
+    expect(rig.local.logins.single.password, 'pw-2');
+
+    // This device moves it to the Trash and at once deletes it forever
+    rig.local = const Lists();
+    rig.state = ScopeState(
+      known: rig.state.known,
+      lastSyncAt: rig.state.lastSyncAt,
+      extra: rig.state.extra,
+      deletedAt: {entryId: edited + 1},
+    );
+    final result = await rig.runSync();
+
+    expect(result.doc.logins, isEmpty);
+    expect(rig.server.items[itemId]!.ciphertext, isNull);
+  });
+
   /// Puts a tombstone of [itemId] at [revision] on the server, in [everyone].
   void tombstone(_SpaceRig rig, String itemId, int revision) => rig.server.items[itemId] = _StoredSpaceItem(
     id: itemId,

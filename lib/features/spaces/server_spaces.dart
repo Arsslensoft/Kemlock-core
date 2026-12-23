@@ -587,7 +587,19 @@ class KmSpaceSync {
                     Tombstone(id: value.entryId ?? idByUuid[key] ?? key, at: min(value.deletedAt ?? now, now)),
               ],
       );
-      final merged = mergeScope(await combineKeyCopies(local, remote, now: now), keepAll ? const [] : state.known, remote, now: now);
+      final merged = mergeScope(
+        await combineKeyCopies(local, remote, now: now),
+        keepAll ? const [] : state.known,
+        remote,
+        now: now,
+        deletedAt: state.deletedAt,
+        // The copies this phone had already seen when it deleted them: the deletion is not older than they are
+        seenChanges: {
+          for (final MapEntry(:key, :value) in stored.items.entries)
+            if (value.applied && work.items[key]?.revision == value.revision)
+              value.entryId!: ?asInt(value.entry!['updatedAt']) ?? asInt(value.entry!['addedAt']),
+        },
+      );
       // An item new in this space names no file of the item it was made from: a server file belongs to one item
       final mergedDoc = kmWithoutForeignFiles(
         merged.doc,
