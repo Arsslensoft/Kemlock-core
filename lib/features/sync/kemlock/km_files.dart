@@ -265,6 +265,28 @@ Map<String, Object?> kmWithRefusedFiles(Map<String, Object?> extra, Set<String> 
   return {...extra, kmRefusedFilesKey: ids.length > _refusedLimit ? ids.sublist(ids.length - _refusedLimit) : ids};
 }
 
+/// The key of the scope state that lists the attachments the server refused at the last run.
+const kmUnsentFilesKey = 'unsentFiles';
+
+/// The attachment ids [extra], a scope state's `extra`, lists as refused by the server at the last run: they are tried
+/// again at the next, and a client says so beside the file.
+Set<String> kmUnsentFilesOf(Map<String, Object?> extra) => {
+  if (extra[kmUnsentFilesKey] case final List<Object?> ids) ...ids.whereType<String>(),
+};
+
+/// [extra] listing [unsent] and every other key as it was; without the member when there are none.
+Map<String, Object?> kmWithUnsentFiles(Map<String, Object?> extra, Set<String> unsent) {
+  if (unsent.isEmpty) {
+    return extra.containsKey(kmUnsentFilesKey) ? ({...extra}..remove(kmUnsentFilesKey)) : extra;
+  }
+  return {...extra, kmUnsentFilesKey: unsent.take(_refusedLimit).toList()};
+}
+
+/// Whether [e] is the server refusing this one file (no right to it, no such item, too large, not as it takes
+/// them), which is no reason to stop a run.
+bool _refusesFile(KmError e) =>
+    e.problem == KmProblem.tooLarge || (e.problem == KmProblem.auth && e.status == 403) || e.status == 404 || e.status == 422;
+
 /// [doc] with [notes] and [files] in place of its own.
 SyncDoc _withItems(SyncDoc doc, List<SecureNote> notes, List<VaultFile> files) => SyncDoc(
   accounts: doc.accounts,
@@ -353,12 +375,15 @@ class KmFiles {
   /// in its scope state ([kmRefusedFilesOf], [kmWithRefusedFiles]); an attachment that holds its hash is never listed.
   final Set<String> refused;
 
+  /// The ids of the attachments the server refused in this object's calls ([kmUnsentFilesKey]).
+  final unsent = <String>{};
+
   KmApi get _api => connection.api;
 
   /// Uploads each file a note or File item of [doc] names that has no server file and this phone holds, for the
   /// items whose item [onServer] says is there. [itemIdOf] gives the item id of an entry's id. Returns [doc] with those items
   /// stamped [now] and naming the server's ids (and each file's `sha256`), or null when nothing went up. A file the server won't
-  /// take (too large) is skipped, and sync goes on without it.
+  /// take is skipped and listed in [unsent], and sync goes on without it.
   Future<SyncDoc?> upload(
     SyncDoc doc, {
     required int now,
@@ -479,26 +504,29 @@ class KmFiles {
         plain?.fillRange(0, plain.length, 0);
       }
     }
-    final fileId = await _send(itemId, bytes);
-    if (fileId == null && file.sha256 == null) {
-      refused.add(file.id);
+    final (:fileId, :tooLarge) = await _send(itemId, bytes);
+    if (fileId == null) {
+      unsent.add(file.id);
+      // A size the server won't take stays so; a right or an item it lacks may be there at the next run
+      if (tooLarge && file.sha256 == null) refused.add(file.id);
+      return null;
     }
-    return fileId == null ? null : kmNamedFile(file, fileId, sha256: hash);
+    return kmNamedFile(file, fileId, sha256: hash);
   }
 
-  /// Sends [bytes], a `KMA1` file, as a new file of the item [itemId] and returns the server's id for it, or null when the server
-  /// won't take it (too large).
-  Future<String?> _send(String itemId, Uint8List bytes) async {
+  /// Sends [bytes], a `KMA1` file, as a new file of the item [itemId] and returns the server's id for it, or a null id
+  /// when the server won't take it, and whether that is because of its size.
+  Future<({String? fileId, bool tooLarge})> _send(String itemId, Uint8List bytes) async {
     try {
       final start = await connection.call((token) => _api.startFile(server, token, itemId, bytes.length));
       if (start.size != bytes.length || bytes.length > start.maxSize) {
-        return null;
+        return (fileId: null, tooLarge: true);
       }
       await connection.call((token) => _api.uploadFile(server, token, itemId, start, bytes));
-      return start.fileId;
+      return (fileId: start.fileId, tooLarge: false);
     } on KmError catch (e) {
-      if (e.problem == KmProblem.tooLarge) {
-        return null;
+      if (_refusesFile(e)) {
+        return (fileId: null, tooLarge: e.problem == KmProblem.tooLarge);
       }
       rethrow;
     }
@@ -635,8 +663,8 @@ class KmFiles {
     try {
       sealed = await connection.call((token) => _api.downloadFile(server, token, fromItemId, oldId, maxBytes: expected));
     } on KmError catch (e) {
-      // The file is gone from the old item, or larger than it should be
-      if (e.problem == KmProblem.tooLarge || e.status == 404) {
+      // The file is gone from the old item, larger than it should be, or not this account's to read
+      if (_refusesFile(e)) {
         return null;
       }
       rethrow;
@@ -644,7 +672,7 @@ class KmFiles {
     if (sealed.length != expected) {
       return null;
     }
-    final fileId = await _send(toItemId, sealed);
+    final fileId = (await _send(toItemId, sealed)).fileId;
     return fileId == null ? null : kmNamedFile(file, fileId);
   }
 }

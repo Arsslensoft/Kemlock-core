@@ -458,6 +458,7 @@ class KmScopeSync {
       files.refused
         ..clear()
         ..addAll(kmRefusedFilesOf(state.extra));
+      files.unsent.clear();
       // A file goes up once its note's or File item's item is on the server, and the item is written again naming it
       final stamped = await files.upload(
         doc,
@@ -512,7 +513,7 @@ class KmScopeSync {
         for (final id in state.known)
           if (!here.contains(id) && !merged.known.contains(id) && work.items[kmItemId(id, owner)]?.heldSince != null) id,
       ],
-      state: files == null ? state.extra : kmWithRefusedFiles(state.extra, files.refused),
+      state: files == null ? state.extra : kmWithUnsentFiles(kmWithRefusedFiles(state.extra, files.refused), files.unsent),
       skipped: work.items.values.where((item) => item.kind != KmKind.spaceAnchors && (item.opaque || item.heldSince != null)).length,
     );
   }

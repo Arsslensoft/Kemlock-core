@@ -151,6 +151,32 @@ void main() {
     expect(kmServerFileId(one.lists.notes.single.files.single), isNull);
   });
 
+  for (final (status, slug) in const [(403, 'forbidden'), (404, 'not-found'), (422, 'invalid-request')]) {
+    test('a file the server refuses with $status is reported, and the run goes on', () async {
+      final w = _world();
+      w.server.respond = (request) async => request.method == 'POST' && request.url.path.endsWith('/files')
+          ? w.server.problem(status, slug)
+          : w.server.handle(request);
+      final photo = _attachment('photo-1', 1000);
+      final one = KmPhone(
+        w.server,
+        clock: w.clock,
+        fileStore: FakeFileStore()..files['photo-1'] = photo.sealed,
+        lists: Lists(
+          notes: [
+            _noteWith([photo.file]),
+          ],
+        ),
+      );
+
+      final run = await one.run();
+
+      expect(w.server.items[_note], isNotNull);
+      expect(w.server.manifest, isNotNull, reason: 'the run reached its end');
+      expect(kmUnsentFilesOf(run.state), {'photo-1'});
+    });
+  }
+
   test('a file that is not the size its note says is not sent', () async {
     final w = _world();
     final photo = _attachment('photo-1', 1000);
