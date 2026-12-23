@@ -753,15 +753,22 @@ class _Address {
     final at = authority.lastIndexOf('@');
     if (at >= 0) authority = authority.substring(at + 1);
     authority = authority.toLowerCase();
-    if (authority.isEmpty || authority.startsWith('[')) return null;
+    if (authority.isEmpty) return null;
     var host = authority;
     int? port;
+    // The colons of an IPv6 address are its own: a port follows its closing bracket
+    final close = authority.startsWith('[') ? authority.indexOf(']') : -1;
+    if (authority.startsWith('[')) {
+      final literal = close < 0 ? null : canonicalIPv6(authority.substring(1, close));
+      if (literal == null || (close + 1 < authority.length && authority[close + 1] != ':')) return null;
+      host = '[$literal]';
+    }
     final colon = authority.lastIndexOf(':');
-    if (colon >= 0) {
+    if (colon > close) {
       final digits = authority.substring(colon + 1);
       if (!RegExp(r'^\d{1,5}$').hasMatch(digits)) return null;
       port = int.parse(digits);
-      host = authority.substring(0, colon);
+      if (close < 0) host = authority.substring(0, colon);
     }
     if (host.endsWith('.')) host = host.substring(0, host.length - 1);
     if (host.isEmpty || host.startsWith('.') || host.endsWith('.') || host.contains('..')) return null;
@@ -793,10 +800,14 @@ class _Address {
 /// Whether [host] is on a private network or the device itself, where a site is often served over plain `http`: an IPv4 address
 /// of a private, loopback, link-local or carrier-grade NAT range ([_isPrivateIpv4]), a name with no dot (`localhost` among them),
 /// and the names a home or office network gives (`.localhost`, `.local`, `.lan`, `.home.arpa`, `.internal`, `.home`,
-/// `.localdomain`, `.corp`, and `fritz.box`). A public address or name is not: anyone on the path can serve it.
-///
-/// An IPv6 literal never reaches this: [_Address.parse] doesn't read one, so a rule or an address with one never fills.
+/// `.localdomain`, `.corp`, and `fritz.box`). Of the IPv6 addresses: `::1`, the unique local ones (`fc00::/7`) and the
+/// link-local ones (`fe80::/10`). A public address or name is not: anyone on the path can serve it.
 bool _isLocalNetworkHost(String host) {
+  if (host.startsWith('[')) {
+    final bytes = Uri.parseIPv6Address(host.substring(1, host.length - 1));
+    final loopback = bytes.last == 1 && bytes.take(15).every((byte) => byte == 0);
+    return loopback || (bytes[0] & 0xfe) == 0xfc || (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80);
+  }
   if (_ipv4.hasMatch(host)) return _isPrivateIpv4(host);
   if (!host.contains('.')) return true;
   for (final suffix in const ['.localhost', '.local', '.lan', '.home.arpa', '.internal', '.home', '.localdomain', '.corp', '.fritz.box']) {
@@ -893,7 +904,7 @@ bool fillsOn(
     case WebsiteMatch.host:
       if (!_schemeAllowed(saved, seen, allowHttp: allowHttp)) return false;
       // Rules saved before Host kept `www.` lost it, so a rule without one fills there too; one with it fills there alone
-      final sameHost = seen.host == saved.host || (!_ipv4.hasMatch(saved.host) && seen.host == 'www.${saved.host}');
+      final sameHost = seen.host == saved.host || (!_isOneAddress(saved.host) && seen.host == 'www.${saved.host}');
       return sameHost && seen.effectivePort == saved.effectivePort;
     case WebsiteMatch.startsWith:
       final schemeOk = saved.scheme == null ? _schemeAllowed(saved, seen, allowHttp: allowHttp) : seen.scheme == saved.scheme;
@@ -904,6 +915,16 @@ bool fillsOn(
       return schemeOk && seen.authority == saved.authority && seen.rest == saved.rest;
   }
   return false;
+}
+
+final _oneLabel = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
+
+/// The host of [uri] when it is one address of its own that `websites` does not list: a name of one label, or an IPv6 address.
+String? _oneHost(String uri) {
+  final host = _Address.parse(uri)?.host;
+  if (host == null || host.startsWith('[')) return host;
+  // `com` is a name of one label too, and no one address
+  return _oneLabel.hasMatch(host) && normaliseWebsite('http://$host') != null ? host : null;
 }
 
 /// What a rule is held on, which decides how a phone fills it.
@@ -927,7 +948,7 @@ List<String> phoneDomains(
 }) {
   final domains = <String>[];
   for (final rule in rules) {
-    final host = rule.host;
+    final host = rule.host ?? (rule.fillsOnHost ? _oneHost(rule.uri) : null);
     if (host == null) continue;
     final exact = _fillsOnItself(host, isShared);
     final List<String> found;

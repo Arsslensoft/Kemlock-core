@@ -69,6 +69,9 @@ class PublicSuffixList {
   }
 
   /// The public suffix [host] is under: `co.uk` for `www.example.co.uk`.
+  /// Whether [word] is a suffix the list itself names, not one by the list's default rule.
+  bool isListed(String word) => _rules.contains(word) || _wildcards.contains(word);
+
   String publicSuffix(String host) {
     final labels = _labels(host);
     if (labels.isEmpty) return '';

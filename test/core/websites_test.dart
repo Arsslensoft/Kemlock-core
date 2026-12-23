@@ -80,6 +80,24 @@ void main() {
       expect(normaliseWebsite('com'), isNull);
     });
 
+    test('takes a name of one label only where it is clearly an address', () {
+      expect(normaliseWebsite('http://nas'), 'nas');
+      expect(normaliseWebsite('https://NAS:5001/admin'), 'nas');
+      expect(normaliseWebsite('nas:5000'), 'nas');
+      for (final input in ['nas', 'http://com', 'net:80', 'http://de', 'file://nas', 'tel:123', 'www.nas', 'nas:http', 'http://123']) {
+        expect(normaliseWebsite(input), isNull, reason: input);
+      }
+      expect(normaliseWebsite('http://larkspur', isSuffix: (word) => word == 'larkspur'), isNull);
+    });
+
+    test('writes an IPv6 address in brackets as a browser does', () {
+      for (final input in ['[FD00:0:0::1]', 'http://[fd00::0001]:8080/x', '[fd00:0000:0000:0000:0000:0000:0000:0001]:443']) {
+        expect(normaliseWebsite(input), '[fd00::1]', reason: input);
+      }
+      expect(normaliseWebsite('[::ffff:192.168.0.1]'), '[::ffff:c0a8:1]');
+      expect(normaliseWebsite('[2001:db8:0:1:1:1:1:1]'), '[2001:db8:0:1:1:1:1:1]');
+    });
+
     test('refuses what is not a website', () {
       for (final input in [
         '',
@@ -89,7 +107,9 @@ void main() {
         'larkspur..example',
         '-larkspur.example',
         'larkspur.example:http',
-        '[::1]',
+        '[::1',
+        '[fe80::1%eth0]',
+        'fd00::1',
         'a.123',
         'under_score.example',
       ]) {

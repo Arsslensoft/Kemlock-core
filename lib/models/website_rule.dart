@@ -44,12 +44,18 @@ class WebsiteRule {
   bool get fillsOnHost => isKnown && match != WebsiteMatch.regularExpression && match != WebsiteMatch.never;
 
   /// The host this website fills on, as `websites` keeps it; null for a rule
-  /// that fills on none, and for a [uri] that holds no host.
-  String? get host => fillsOnHost ? normaliseWebsite(uri) : null;
+  /// that fills on none, and for a [uri] that holds no host. Null too for a name
+  /// of one label other than `localhost` and for an IPv6 address: earlier builds
+  /// read no host from them, and would have a rule dropped whose host is in one
+  /// build's `websites` and not another's, so `uris` alone holds them.
+  String? get host {
+    final host = fillsOnHost ? normaliseWebsite(uri) : null;
+    return host != null && (host == 'localhost' || host.contains('.')) && !host.startsWith('[') ? host : null;
+  }
 
   /// Whether this is a bare host on the default rule, which is all `websites`
   /// alone can say, so nothing more is written for it.
-  bool get isBareDefault => match == null && extra.isEmpty && normaliseWebsite(uri) == uri;
+  bool get isBareDefault => match == null && extra.isEmpty && host == uri;
 
   /// This website with another rule, keeping what it holds beyond the number.
   WebsiteRule withMatch(int? next, {String? uri}) => WebsiteRule(uri ?? this.uri, match: next, extra: extra);

@@ -2,6 +2,7 @@
 library;
 
 // Exact and Starts with compare an address as the browser shows it: a bare origin has a `/` path, and a default port is no port.
+import 'package:kemlock_core/core/website_input.dart';
 import 'package:kemlock_core/core/website_rules.dart';
 import 'package:kemlock_core/features/duplicates/duplicate_sites.dart' show isSharedHost;
 import 'package:kemlock_core/models/website_rule.dart';
@@ -91,8 +92,41 @@ void main() {
     expect(fillsOn(rule, 'https://com/', registrable: (host) => host), isTrue);
     expect(fillsOn(rule, 'https://bank.com/', registrable: (host) => host), isFalse);
     expect(fillsOn(rule, 'https://www.com/', registrable: (host) => host), isFalse);
-    // Phones hold no name without a dot, so they never fill on one
-    expect(phoneDomains(const [WebsiteRule('nas')], WebsiteKind.login), isEmpty);
+    // Phones get it as that host alone, and never a suffix
+    expect(phoneDomains(const [WebsiteRule('nas')], WebsiteKind.login), ['=nas']);
+    expect(phoneDomains(const [rule], WebsiteKind.login), isEmpty);
+  });
+
+  test('an address of one label or of IPv6 fills on exactly that host', () {
+    const nas = WebsiteRule('http://nas');
+    expect(fillsOn(nas, 'http://nas/login'), isTrue);
+    for (final other in ['http://nas.example.com/', 'http://www.nas/', 'https://nas2/']) {
+      expect(fillsOn(nas, other), isFalse, reason: other);
+    }
+    expect(fillsOn(const WebsiteRule('nas:5000', match: WebsiteMatch.host), 'http://www.nas:5000/'), isFalse);
+
+    const local = WebsiteRule('[fd00::1]');
+    expect(fillsOn(local, 'http://[FD00:0::1]:8080/'), isTrue);
+    expect(fillsOn(local, 'https://[fd00::2]/'), isFalse);
+    expect(phoneDomains(const [local], WebsiteKind.login), ['=[fd00::1]']);
+    for (final host in ['[::1]', '[fe80::1]', '[fc00::1]']) {
+      expect(fillsOn(WebsiteRule(host), 'http://$host/'), isTrue, reason: host);
+    }
+    for (final host in ['[2001:db8::1]', '[fec0::1]', '[::2]']) {
+      expect(fillsOn(WebsiteRule(host), 'http://$host/'), isFalse, reason: host);
+      expect(fillsOn(WebsiteRule(host), 'https://$host/'), isTrue, reason: host);
+    }
+  });
+
+  test('what is typed for such an address reads as one again, and only uris holds it', () {
+    for (final (typed, kept) in [('http://NAS', 'http://nas'), ('nas:5000/x', 'nas:5000'), ('[FD00::1]:80', '[fd00::1]')]) {
+      expect(websiteInput(null, typed).uri, kept);
+      expect(websiteInput(null, kept).uri, kept);
+      expect(WebsiteRule(kept).host, isNull);
+      expect(WebsiteRule(kept).isBareDefault, isFalse);
+    }
+    expect(websiteInput(WebsiteMatch.exact, 'http://nas/x').uri, 'http://nas/x');
+    expect(websiteInput(null, 'nas').uri, isNull);
   });
 
   test('phones get the host of a Host, Starts with or Exact rule as the address has it', () {
