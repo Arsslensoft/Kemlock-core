@@ -55,6 +55,10 @@ enum KmAccountIssue {
 
   /// A step the server needs a fresh proof for was given none.
   proofNeeded,
+
+  /// The password change was sent and no answer came: it may have been made, and with it the old password and this
+  /// device's session ended. The new password is to be tried first.
+  unconfirmed,
 }
 
 /// A password proof ([body], the last two messages of a fresh OPAQUE login as `{loginState, finalization}`) and the Secret Key
@@ -590,6 +594,9 @@ class KmAccountChanges {
         body: {...reauth.body, ...credential, 'signOutOthers': signOutOthers, 'proof': ?_proofOf(proof)},
       );
     } on KmError catch (e) {
+      if (e.problem == KmProblem.network && !e.handshakeFailed) {
+        throw const KmAccountError(KmAccountIssue.unconfirmed, detail: 'no answer to the password change');
+      }
       throw _wrongPassword(e) ?? e;
     }
     final tokens = answer['tokens'];
