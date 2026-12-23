@@ -144,7 +144,9 @@ void main() {
     final now = DateTime.utc(2026, 11, 22).millisecondsSinceEpoch;
     await rig.host.sync(kmTarget, local, const ScopeState(known: []), now: now);
     // As a server restored from a backup made before the first manifest was stored
-    rig.server.manifest = null;
+    rig.server
+      ..manifest = null
+      ..manifestCounter = 0;
     await expectLater(_sync(rig), throwsA(isA<KmSyncError>().having((e) => e.issue, 'issue', KmSyncIssue.older)));
 
     await rig.host.acceptRestored();
