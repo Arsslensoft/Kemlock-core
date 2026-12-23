@@ -332,7 +332,7 @@ class KmScopeSync {
   /// The end of a write outside a run: forgets what the manifest now lists, records the deletions and stores the cache.
   Future<void> _store(KmCache work, int now) async {
     work.forgetSent(_record(work)?.manifest);
-    work.items.removeWhere((_, item) => item.deleted && (item.deletedAt ?? now) < now - tombstoneTtlMs);
+    work.dropDeletions(now);
     final at = DateTime.fromMillisecondsSinceEpoch(now);
     work.deleted = work.deleted
         .recordingAll(
@@ -515,8 +515,8 @@ class KmScopeSync {
       await files.deleteRemoved(kmCachedFileIds(stored), kmCachedFileIds(work));
     }
     wrote = await _syncAnchors(work, now) || wrote;
-    // A deletion is kept as long as the server keeps tombstones
-    work.items.removeWhere((_, item) => item.deleted && (item.deletedAt ?? now) < now - tombstoneTtlMs);
+    // A deletion is kept as long as the server keeps tombstones, and its id for good
+    work.dropDeletions(now);
     if (wrote || healed) await _signManifest(work);
     work.forgetSent(_record(work)?.manifest);
 
@@ -990,6 +990,7 @@ class KmScopeSync {
       for (final finding in findings)
         if (finding.verdict case ItemVerdict.unlisted || ItemVerdict.sibling) ?pulled[uuidText(finding.itemId)],
     ]);
+    final gone = work.gone;
     for (final finding in findings) {
       final id = uuidText(finding.itemId);
       final item = work.items[id];
@@ -1002,7 +1003,8 @@ class KmScopeSync {
           break;
         case ItemVerdict.unlisted:
           final accepted = before != null && before.heldSince == null && before.revision == item.revision && before.hash == item.hash;
-          if (work.isOwn(id, item, current) || accepted || verdicts[id] == KmWriteVerdict.signed) {
+          // A signature says who wrote a revision, not that it is the latest: an id long deleted stays out
+          if (work.isOwn(id, item, current) || accepted || (verdicts[id] == KmWriteVerdict.signed && !gone.contains(id))) {
             work.items[id] = item.listed();
             healed = true;
           } else {

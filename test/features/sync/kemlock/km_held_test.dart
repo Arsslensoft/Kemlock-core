@@ -163,4 +163,23 @@ void main() {
     expect(w.server.items[_b]!.deleted, isFalse);
     expect(w.phone.ids, [_a, _b]);
   });
+
+  test('a signed copy of an item deleted longer ago than tombstones are kept is held, not taken back', () async {
+    final w = _world([_a, _b]);
+    await w.phone.run();
+    final old = w.server.items[_b]!;
+    final (ciphertext, itemKey, signature) = (old.ciphertext, old.itemKey, old.signature);
+    w.phone.lists = Lists(accounts: [acct(_a)]);
+    await w.phone.run();
+    w.clock.ms += const Duration(days: 200).inMilliseconds;
+    w.server.items.remove(_b);
+    w.phone.lists = Lists(accounts: [acct(_a), acct(_c)]);
+    await w.phone.run();
+
+    w.server.write(id: _b, kind: 'otp', revision: 1, ciphertext: ciphertext, itemKey: itemKey, signature: signature);
+    await w.phone.run();
+
+    expect(w.phone.ids, [_a, _c]);
+    expect(KmScopeSync.heldIn(w.phone.cache).single.id, _b);
+  });
 }
