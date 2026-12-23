@@ -66,6 +66,29 @@ void main() {
     expect(written, ['backmycodes_kemlock_cache']);
   });
 
+  test('two runs that note at once keep each other’s writes', () async {
+    await store.writeSent({
+      'a': [(revision: 1, hash: 'h1')],
+    });
+    await store.writeSent({
+      'a': [(revision: 2, hash: 'h2')],
+      'b': [(revision: 1, hash: 'h3')],
+    });
+    expect((await store.read()).sent, {
+      'a': [(revision: 1, hash: 'h1'), (revision: 2, hash: 'h2')],
+      'b': [(revision: 1, hash: 'h3')],
+    });
+  });
+
+  test('the note stays when the cache did not reach the storage', () async {
+    final failing = KmCacheStore(store.key, load: store.load, save: store.save, flush: () async => throw StateError('full'));
+    await failing.writeSent({
+      'a': [(revision: 1, hash: 'h1')],
+    });
+    await failing.write(KmCache());
+    expect((await store.read()).sent.keys, ['a']);
+  });
+
   test('the key of a space\u2019s note is not taken for the cache of a space', () {
     expect(kmSentKey('backmycodes_kemlock_space_1'), isNot(startsWith('backmycodes_kemlock_space_')));
   });

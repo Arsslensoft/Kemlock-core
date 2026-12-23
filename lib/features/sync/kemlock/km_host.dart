@@ -55,6 +55,16 @@ abstract interface class KmVaultValues {
   void remove(String key);
 }
 
+/// Values whose [save] returns before the storage holds them, and which can say when it does.
+abstract interface class KmFlushedValues implements KmVaultValues {
+  /// Resolves once what was saved has reached the storage, and throws when it didn't.
+  Future<void> flush();
+}
+
+/// The account's cache in [values].
+KmCacheStore kmCacheStore(KmVaultValues values) =>
+    KmCacheStore(keyKemlockCache, load: values.load, save: values.save, flush: values is KmFlushedValues ? values.flush : null);
+
 /// Forgets the account's cache and what a run cut short had noted beside it.
 void kmForgetCache(KmVaultValues values) => [keyKemlockCache, kmSentKey(keyKemlockCache)].forEach(values.remove);
 
@@ -333,7 +343,7 @@ class KmHost implements KemlockBackend {
     if (kept == null) {
       kmForgetCache(values);
     } else {
-      await values.save(keyKemlockCache, kept.toJson());
+      await kmCacheStore(values).write(kept);
     }
   }
 
@@ -405,7 +415,7 @@ class KmHost implements KemlockBackend {
               onSettings: onHome ? onMatching : null,
             )
           : null;
-      final cache = KmCacheStore(keyKemlockCache, load: values.load, save: values.save);
+      final cache = kmCacheStore(values);
       final scope = KmScopeSync(
         connection: connection,
         server: url,

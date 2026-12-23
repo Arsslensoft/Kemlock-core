@@ -429,30 +429,48 @@ String kmSentKey(String cacheKey) => cacheKey.replaceFirst('_kemlock_', '_kemloc
 /// One scope's cache in the vault's sealed values. What a run is about to send ([KmCache.sent]) is noted in a small value of
 /// its own: the cache holds every item, and writing it again before each batch stalls the screen of a large vault.
 class KmCacheStore {
-  const KmCacheStore(this.key, {required this.load, required this.save});
+  const KmCacheStore(this.key, {required this.load, required this.save, this.flush});
 
   final String key;
   final Future<Object?> Function(String key) load;
   final Future<void> Function(String key, Object? value) save;
 
+  /// Waits for what was saved to reach the storage, and throws when it didn't. Null where [save] does both.
+  final Future<void> Function()? flush;
+
   /// The cache, with what a run that was cut short had noted.
   Future<KmCache> read() async {
     final cache = KmCache.fromJson(await load(key));
-    for (final MapEntry(:key, :value) in _sentFrom(await load(kmSentKey(key))).entries) {
-      final held = cache.sent[key] ??= [];
-      held.addAll(value.where((write) => !held.contains(write)).toList());
-    }
+    _addSent(cache.sent, _sentFrom(await load(kmSentKey(key))));
     return cache;
   }
 
-  /// Stores [cache], which holds what was noted, and then drops the note.
+  /// Stores [cache], which holds what was noted or was made to hold none, and then drops the note.
   Future<void> write(KmCache cache) async {
     await save(key, cache.toJson());
-    if (await load(kmSentKey(key)) != null) await save(kmSentKey(key), null);
+    if (await load(kmSentKey(key)) == null) return;
+    try {
+      await flush?.call();
+    } on Object {
+      // The cache isn't on the storage: the note is all that would be left of what was sent
+      return;
+    }
+    await save(kmSentKey(key), null);
   }
 
-  /// Notes what is about to be sent: all of [sent], as it is in the run's own cache.
-  Future<void> writeSent(Map<String, List<KmSent>> sent) => save(kmSentKey(key), _sentJson(sent));
+  /// Notes what is about to be sent, all of [sent] as it is in the run's own cache, beside what another run noted.
+  Future<void> writeSent(Map<String, List<KmSent>> sent) async {
+    final noted = _sentFrom(await load(kmSentKey(key)));
+    _addSent(noted, sent);
+    await save(kmSentKey(key), _sentJson(noted));
+  }
+
+  static void _addSent(Map<String, List<KmSent>> to, Map<String, List<KmSent>> from) {
+    for (final MapEntry(:key, :value) in from.entries) {
+      final held = to[key] ??= [];
+      held.addAll(value.where((write) => !held.contains(write)).toList());
+    }
+  }
 }
 
 List<LostRun> _lost(Object? value) => [

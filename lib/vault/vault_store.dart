@@ -1373,6 +1373,9 @@ class VaultStore {
     return opened.plain;
   }
 
+  /// Resolves once what was saved has reached the phone's storage, and throws when it didn't ([KeyValueStore.flush]).
+  Future<void> flush() => _store.flush();
+
   /// [_openSealed] of a JSON value.
   Future<Object?> _readSealed(String storageKey, Map<String, Object?> stored, Uint8List secretKey, {required bool demand}) async {
     final opened = await openSealedJson(stored, secretKey, storageKey: storageKey);
