@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as hash;
+import 'package:http/http.dart' as http;
 import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/manifest.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_sync.dart';
@@ -230,6 +231,48 @@ void main() {
       );
       await phone.run();
       w.server.manifest = null;
+
+      await expectLater(phone.run(), throwsA(_older));
+    });
+  });
+
+  group('a phone away until the server dropped a deletion', () {
+    Future<http.Response> Function(http.Request) expired(FakeKemlockServer server) => (request) async =>
+        request.url.path.endsWith('/sync') && request.url.queryParameters['since'] != null
+        ? server.problem(410, 'full-sync-required')
+        : server.handle(request);
+
+    test('drops its copy after reading everything again, and never sends it back', () async {
+      final w = _world();
+      final phone = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [acct(_a), acct(_b)]),
+      );
+      await phone.run();
+      w.clock.ms += const Duration(days: 200).inMilliseconds;
+      w.server.items.remove(_b);
+      await _publish(w.server, phone.crypto);
+      w.server.respond = expired(w.server);
+
+      await phone.run();
+      w.server.respond = null;
+      await phone.run();
+
+      expect(phone.ids, [_a]);
+      expect(w.server.items.keys, [_a], reason: 'not created again');
+    });
+
+    test('reports an item missing that the manifest still lists', () async {
+      final w = _world();
+      final phone = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [acct(_a), acct(_b)]),
+      );
+      await phone.run();
+      w.server.items.remove(_b);
+      w.server.respond = expired(w.server);
 
       await expectLater(phone.run(), throwsA(_older));
     });

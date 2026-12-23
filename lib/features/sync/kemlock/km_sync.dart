@@ -297,7 +297,7 @@ class KmScopeSync {
       ),
       files: files,
       entry: next,
-      revision: cached?.revision,
+      revision: cached == null || cached.forgotten ? null : cached.revision,
       previous: previous,
       now: now,
     );
@@ -329,7 +329,8 @@ class KmScopeSync {
         .recordingAll(
           answer: [
             for (final MapEntry(:key, :value) in work.items.entries)
-              if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+              if (value.deleted && value.heldSince == null && !value.forgotten)
+                ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
           ],
           now: at,
         )
@@ -501,7 +502,8 @@ class KmScopeSync {
         .recordingAll(
           answer: [
             for (final MapEntry(:key, :value) in work.items.entries)
-              if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+              if (value.deleted && value.heldSince == null && !value.forgotten)
+                ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
           ],
           now: at,
         )
@@ -566,13 +568,8 @@ class KmScopeSync {
     }
     var wrote = false;
     if (theirs == null || canonical(merged) != canonical(theirs)) {
-      final write = _Write(
-        id: id,
-        kind: KmKind.spaceAnchors,
-        revision: (cached?.revision ?? 0) + 1,
-        expected: cached?.revision,
-        json: merged,
-      );
+      final held = cached == null || cached.forgotten ? null : cached.revision;
+      final write = _Write(id: id, kind: KmKind.spaceAnchors, revision: (held ?? 0) + 1, expected: held, json: merged);
       wrote = await _send(work, [write], now);
     }
     if (ours == null || canonical(merged) != canonical(ours)) {
@@ -592,6 +589,8 @@ class KmScopeSync {
   Future<List<KmSiblingSet>> _pull(KmCache work, int seenAt, int now, Map<String, KmWireItem> pulled) async {
     var since = work.cursor;
     var full = false;
+    // Whether what is read is the whole vault
+    var whole = since == null;
     var siblings = const <KmSiblingSet>[];
     // Items an older version kept opaque, of a kind this one reads, are opened by one full read: the server wouldn't send them again
     final reopen = work.unreadKnown(kmKnowsKind);
@@ -599,6 +598,7 @@ class KmScopeSync {
       since = null;
       work.cursor = null;
       full = true;
+      whole = true;
     }
     var limit = KmApi.batchSize;
     while (true) {
@@ -616,6 +616,7 @@ class KmScopeSync {
           since = null;
           work.cursor = null;
           full = true;
+          whole = true;
           continue;
         }
         rethrow;
@@ -631,14 +632,43 @@ class KmScopeSync {
       work.cursor = page.cursor;
       siblings = page.siblings;
       if (!page.more) {
+        if (whole) _forget(work, pulled, seenAt, now);
         return siblings;
       }
       since = page.cursor;
     }
   }
 
+  /// After a read of the whole vault: a live item the answer lacks was deleted so long ago that the server dropped the
+  /// deletion (a device away for more than 180 days). It becomes a deletion here, dated as one first seen now; when a
+  /// manifest still lists it as live, the manifest check reports it missing.
+  void _forget(KmCache work, Map<String, KmWireItem> pulled, int seenAt, int now) {
+    for (final id in [...work.items.keys]) {
+      final item = work.items[id]!;
+      if (item.deleted || pulled.containsKey(id)) continue;
+      if (item.entryId == null || item.heldSince != null) {
+        work.items.remove(id);
+        continue;
+      }
+      work.items[id] = KmCachedItem(
+        revision: item.revision,
+        kind: item.kind,
+        keyVersion: item.keyVersion,
+        hash: '',
+        entryId: item.entryId,
+        deletedAt: clampedDeletedAt(
+          seenAt: seenAt,
+          lastEdit: asInt(item.entry?['updatedAt']) ?? asInt(item.entry?['addedAt']),
+          now: now,
+        ),
+        extra: const {kmForgottenKey: true},
+      );
+    }
+  }
+
   Future<void> _apply(KmCache work, KmWireItem wire, int seenAt, int now, Set<String> reopen) async {
-    final existing = work.items[wire.id];
+    final cached = work.items[wire.id];
+    final existing = cached == null || cached.forgotten ? null : cached;
     final sum = wire.deleted ? '' : b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
     if (existing != null) {
       // An older revision than this phone holds: the server rolled the item back
@@ -875,6 +905,7 @@ class KmScopeSync {
     }
     final answer = [
       for (final MapEntry(:key, :value) in work.items.entries)
+        if (!value.forgotten)
         ServerItemState(
           itemId: uuidBytes(key),
           revision: value.revision,
@@ -973,14 +1004,14 @@ class KmScopeSync {
       counter: (record?.counter ?? 0) + 1,
       entries: [
         for (final MapEntry(:key, :value) in work.items.entries)
-          if (value.heldSince == null)
+          if (value.heldSince == null && !value.forgotten)
             ManifestEntry(
               itemId: uuidBytes(key),
               revision: value.revision,
               ciphertextHash: value.deleted ? Uint8List(32) : b64urlDecode(value.hash),
               deleted: value.deleted,
             )
-          else
+          else if (value.heldSince != null)
             ?record?.manifest.entryFor(uuidBytes(key)),
       ],
     );
@@ -1019,12 +1050,14 @@ class KmScopeSync {
       // An item whose siblings were merged is written even when the merge changed nothing: the server drops its
       // siblings only for a head written after it listed them
       if (cached != null && cached.applied && !forced.contains(uuid) && canonical(cached.entry) == canonical(entry.json)) continue;
+      // What the server holds of it: nothing of an item it forgot
+      final held = cached == null || cached.forgotten ? null : cached.revision;
       puts.add(
         _Write(
           id: uuid,
           kind: cached?.kind ?? entry.kind,
-          revision: (cached?.revision ?? 0) + 1,
-          expected: cached?.revision,
+          revision: (held ?? 0) + 1,
+          expected: held,
           json: entry.json,
         ),
       );

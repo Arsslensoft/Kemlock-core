@@ -27,6 +27,9 @@ typedef KmSent = ({int revision, String hash});
 /// The key of a held item's extra that keeps the copy this phone had accepted before it ([KmCachedItem.toJson]).
 const kmAcceptedKey = 'accepted';
 
+/// The key of a cached item's extra that says the server no longer has it at all ([KmCachedItem.forgotten]).
+const kmForgottenKey = 'forgotten';
+
 /// One item as this phone holds it.
 class KmCachedItem {
   const KmCachedItem({
@@ -86,6 +89,10 @@ class KmCachedItem {
   final Map<String, Object?> extra;
 
   bool get deleted => hash.isEmpty;
+
+  /// Deleted so long ago that the server dropped the deletion too: it is gone from what the server holds, so a write of
+  /// its id creates it, and no manifest lists it.
+  bool get forgotten => extra[kmForgottenKey] == true;
 
   /// Whether the entry takes part in the merge: live, readable and listed.
   bool get applied => !deleted && !opaque && heldSince == null && entry != null;
