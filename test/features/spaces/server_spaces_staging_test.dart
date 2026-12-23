@@ -2015,7 +2015,7 @@ void main() {
     await expectLater(rig.runSync(), throwsA(isA<SpaceSyncError>().having((e) => e.issue, 'issue', SpaceSyncIssue.rolledBack)));
     await rig.sync.acceptRestoredChain(await rig.sync.restorePreview());
 
-    Set<String> passwords(Lists lists) => {for (final login in lists.logins) login.password};
+    Set<String> passwords(Lists lists) => {for (final login in lists.logins) login.password ?? ''};
     Future<void> uncompared() async {
       final before = (passwords: passwords(rig.local), known: rig.state.known, cache: jsonEncode(rig.storedCache));
       final result = await rig.runSync();
