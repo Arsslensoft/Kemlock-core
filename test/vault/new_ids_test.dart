@@ -341,6 +341,36 @@ void main() {
       }
     });
 
+    test('both stay where only the older login holds a passkey an old import left in it', () {
+      Login login(String id, int updatedAt, List<String> keys) => Login.fromJson({
+        'id': id,
+        'name': 'Mail',
+        'addedAt': 1,
+        'updatedAt': updatedAt,
+        if (keys.isNotEmpty)
+          'passkeys': [
+            for (final key in keys) {'privateKey': key},
+          ],
+      });
+
+      final apart = Lists(
+        logins: [
+          login(old, 20, ['a']),
+          login(moved, 10, ['a', 'b']),
+        ],
+      );
+      expect(refused(apart)[old], isNot(anyOf(moved, random)));
+      expect(entriesOf(withNewIds(apart, refused(apart))), hasLength(2));
+
+      final same = Lists(
+        logins: [
+          login(old, 20, ['a', 'b']),
+          login(moved, 10, ['a']),
+        ],
+      );
+      expect(entriesOf(withNewIds(same, refused(same))), hasLength(1));
+    });
+
     test('both stay where the history can\u2019t take the other\u2019s content', () {
       final big = 'x' * 70000;
       final lists = Lists(

@@ -756,6 +756,9 @@ VaultEntry<Object?>? joinedCopies(VaultEntry<Object?> winner, VaultEntry<Object?
   final versioned = historyKindOf(winner) != null;
   final same = versioned ? jsonEquals(_filesOf(winner), _filesOf(loser)) : jsonEquals(_saidBy(winner, loser), _saidBy(loser, winner));
   if (!same) return null;
+  // No version holds the passkeys an old import left inside a login, so they must be in the winner already
+  final inside = _passkeysInside(winner);
+  if (_passkeysInside(loser).any((passkey) => !inside.any((kept) => jsonEquals(kept, passkey)))) return null;
   final VaultEntry<Object?> joined = switch ((winner, loser)) {
     (final Login a, final Login b) => _withVersionsOf<Login>(_withPasswordsOf(a, b), b),
     (final SecureNote a, final SecureNote b) => _withVersionsOf<SecureNote>(a, b),
@@ -775,6 +778,13 @@ VaultEntry<Object?>? joinedCopies(VaultEntry<Object?> winner, VaultEntry<Object?
   }
   return _withLinksOf(joined, loser);
 }
+
+/// What an old web import left in [entry] under `passkeys`, a member no model reads (see [contentOf]).
+List<Object?> _passkeysInside(VaultEntry<Object?> entry) => switch (entry.toJson()['passkeys']) {
+  null => const [],
+  final List<Object?> passkeys => passkeys,
+  final other => [other],
+};
 
 /// Whether one of the versions of [entry] holds [content].
 bool _holds(VaultEntry<Object?> entry, Map<String, Object?> content) {
