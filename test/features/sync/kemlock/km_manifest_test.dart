@@ -297,7 +297,8 @@ void main() {
 
     w.clock.ms += const Duration(days: 200).inMilliseconds;
     w.server.items.remove(_b);
-    final (ciphertext, itemKey) = await _sealed(phone.crypto, _b, 1, 'otp', jsonEncode(acct(_b).toJson()));
+    final again = jsonEncode(acct(_b, updatedAt: w.clock.ms).toJson());
+    final (ciphertext, itemKey) = await _sealed(phone.crypto, _b, 1, 'otp', again);
     w.server.write(id: _b, kind: 'otp', revision: 1, ciphertext: ciphertext, itemKey: itemKey);
     await _publish(w.server, phone.crypto);
 

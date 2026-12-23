@@ -241,6 +241,10 @@ const _heldKey = 'serverHeld';
 /// phone can't open it (an old or marked key). So keep is never offered and a marked-key check sees no accepted revision.
 const _unacceptedKey = 'unaccepted';
 
+/// The key of a held item's extra that says it is held because it may be a copy from before its deletion. It keeps its
+/// content, so the person judges it by its name and may keep it.
+const _deletedBeforeKey = 'deletedBefore';
+
 /// The key of an opaque item that didn't open with its collection key in hand, so no later run reads the space again for it.
 const _triedKey = 'triedKey';
 
@@ -621,6 +625,7 @@ class KmSpaceSync {
         ],
         now: DateTime.fromMillisecondsSinceEpoch(now),
       );
+      work.forgetDeletionsOfLive();
       work.items.removeWhere((_, item) => item.deleted && (item.deletedAt ?? now) < now - tombstoneTtlMs);
       if ((wrote || healed) && mayWriteItems(chain, me.id)) {
         await _signManifest(work);
@@ -1025,7 +1030,9 @@ class KmSpaceSync {
         continue;
       }
       final sum = b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
+      final deletedBefore = item?.extra[_deletedBeforeKey] == true;
       if (item != null &&
+          !deletedBefore &&
           (item.applied || item.extra[_plainKey] != null) &&
           item.revision == wire.revision &&
           item.hash == sum &&
@@ -1036,6 +1043,7 @@ class KmSpaceSync {
       final accepted = _acceptedItem(item);
       final holds = accepted != null && accepted.revision == wire.revision && accepted.hash == sum;
       final vouched =
+          !deletedBefore &&
           entry != null &&
           !entry.deleted &&
           entry.revision == wire.revision &&
@@ -1349,7 +1357,7 @@ class KmSpaceSync {
       await _checkPulled(work, stored, crypto, chain, now, now, served: served);
       final found = <HeldSpaceItem>[];
       for (final wire in served.values) {
-        final accepted = _acceptedItem(work.items[wire.id]);
+        final accepted = _keptCopy(work.items[wire.id]);
         if (!_isHeld(wire, work.items[wire.id], now) || (wire.deleted && accepted?.entry == null)) {
           continue;
         }
@@ -1384,6 +1392,9 @@ class KmSpaceSync {
   /// [item] when this phone accepted it from a verified manifest, or null for an unaccepted placeholder.
   KmCachedItem? _acceptedItem(KmCachedItem? item) => item != null && item.extra[_unacceptedKey] != true ? item : null;
 
+  /// The copy a keep writes: the accepted one, or for an item held as it may be older than its deletion the copy itself.
+  KmCachedItem? _keptCopy(KmCachedItem? item) => item?.extra[_deletedBeforeKey] == true ? item : _acceptedItem(item);
+
   /// A title for the held list: the name a login, note or card carries, when its last accepted copy is known.
   String? _nameOf(Map<String, Object?>? entry) {
     final name = entry?['name'];
@@ -1415,7 +1426,7 @@ class KmSpaceSync {
       await _pull(work, crypto, chain, now, served: served);
       await _checkPulled(work, stored, crypto, chain, now, now, served: served);
       final serverHeld = served[id];
-      final accepted = _acceptedItem(work.items[id]);
+      final accepted = _keptCopy(work.items[id]);
       final collection = accepted?.extra[_collectionKey] ?? serverHeld?.collectionId;
       if (serverHeld == null || !_isHeld(serverHeld, work.items[id], now) || collection is! String) {
         throw const HeldItemError(HeldItemProblem.notHeld);
@@ -1440,7 +1451,8 @@ class KmSpaceSync {
         collection: collection,
         revision: serverHeld.revision + 1,
         expected: serverHeld.revision,
-        json: keep ? entry : null,
+        // Kept after a deletion: stamped, so that the devices that saw it deleted take it
+        json: !keep ? null : (work.deleted.revisionOf(uuidBytes(id)) == null ? entry : kmKeptSince(entry!, now)),
       );
       await _send(work, [write], crypto, keyring, now);
       if (mayWriteItems(chain, me.id)) {
@@ -2163,8 +2175,8 @@ class KmSpaceSync {
     }
     // Before anything of [work] changes, so that it can be read again and checked as it was
     final verdicts = <String, ItemVerdict>{};
-    // Back at or below a tombstone the server keeps no longer: an id made again, or an old copy served once more
-    final madeAgain = <String>{};
+    // Ids that may be served as they were before a deletion: held, whatever lists or signed them
+    final old = <String>{};
     for (final finding in check.findings) {
       final id = uuidText(finding.itemId);
       final existing = work.items[id];
@@ -2175,14 +2187,19 @@ class KmSpaceSync {
         if (finding.revision! > stored.deleted.revisionOf(finding.itemId)!) {
           verdict = ItemVerdict.unlisted;
         } else if (stored.deleted.seenAtOf(finding.itemId)! < now - deletedItemRetention.inMilliseconds) {
-          // At or below it, the server still has the tombstone, unless it is older than it keeps one. After that only a
-          // listing vouches for the item, never its write signature, which an old copy carries too
-          final entry = check.manifest.entryFor(finding.itemId);
-          final (:revision, :sum) = _onServer(work.staged[id], existing);
-          final listed = entry != null && !entry.deleted && entry.revision == revision && b64urlEncode(entry.ciphertextHash) == sum;
-          verdict = listed ? ItemVerdict.expected : ItemVerdict.unlisted;
-          if (_acceptedItem(existing)?.deleted ?? true) {
-            madeAgain.add(id);
+          // At or below it, the server still has the tombstone, unless it is older than it keeps one. After that an id
+          // may be made again, from revision 1: only this phone's own write and a content changed since the deletion was
+          // seen say so. The rest may be an old copy, which a server can have a new device list
+          final copy = work.staged[id] ?? existing;
+          final seenAt = stored.deleted.seenAtOf(finding.itemId)!;
+          if (copy != null && (kmWrittenSince(copy, seenAt) || work.isOwn(id, copy, check.manifest))) {
+            final entry = check.manifest.entryFor(finding.itemId);
+            final (:revision, :sum) = _onServer(work.staged[id], existing);
+            final listed = entry != null && !entry.deleted && entry.revision == revision && b64urlEncode(entry.ciphertextHash) == sum;
+            verdict = listed ? ItemVerdict.expected : ItemVerdict.unlisted;
+          } else {
+            verdict = ItemVerdict.unlisted;
+            old.add(id);
           }
         }
       }
@@ -2231,7 +2248,7 @@ class KmSpaceSync {
       }
       if (verdict == ItemVerdict.unlisted && !serverHeld && copy != null) {
         if (work.isOwn(id, copy, check.manifest) ||
-            (!madeAgain.contains(id) &&
+            (!old.contains(id) &&
                 await _signedUnlisted(chain, served[id], copy, _acceptedItem(existing), check.manifest.entryFor(finding.itemId)))) {
           verdict = ItemVerdict.expected;
           healed = true;
@@ -2246,7 +2263,7 @@ class KmSpaceSync {
           if (!serverHeld) {
             hasUnlisted = true;
           }
-          _holdUnlisted(work, id, existing: existing, staged: staged, serverHeld: serverHeld, now: now);
+          _holdUnlisted(work, id, existing: existing, staged: staged, serverHeld: serverHeld, now: now, deletedBefore: old.contains(id));
         case ItemVerdict.expected || ItemVerdict.sibling:
           // Listed is not held, even when this phone can't open it (an old or marked key, a corrupt envelope): it stays
           // opaque, neither merged nor written, and is no reason to fail the space
@@ -2412,13 +2429,14 @@ class KmSpaceSync {
     required KmCachedItem? staged,
     required bool serverHeld,
     required int now,
+    bool deletedBefore = false,
   }) {
     if (!serverHeld) {
       work.staged.remove(id);
     }
     // A server's hold that ended with a write no manifest lists yet: its 24 hours start now, not when the hold began
     final released = !serverHeld && existing?.extra[_heldKey] == true;
-    if (staged != null && _acceptedItem(existing) == null) {
+    if (staged != null && (_acceptedItem(existing) == null || (deletedBefore && existing!.deleted))) {
       // No accepted copy: record only an opaque placeholder of what was read, without its entry, so the 24-hour unlisted
       // check and key replacement still see it, while no unaccepted plaintext enters work.items.
       work.items[id] = KmCachedItem(
@@ -2428,8 +2446,11 @@ class KmSpaceSync {
         hash: staged.hash,
         deletedAt: staged.deletedAt,
         heldSince: released ? now : existing?.heldSince ?? staged.heldSince ?? now,
-        opaque: !staged.deleted,
-        extra: {...staged.extra, _unacceptedKey: true},
+        // What may be older than its deletion keeps its content, to be named and kept by the person
+        entry: deletedBefore ? staged.entry : null,
+        entryId: deletedBefore ? staged.entryId : null,
+        opaque: deletedBefore ? staged.opaque : !staged.deleted,
+        extra: {...staged.extra, _unacceptedKey: true, if (deletedBefore) _deletedBeforeKey: true},
       );
       return;
     }

@@ -162,6 +162,15 @@ final class DeletedItems {
     });
   }
 
+  /// The ids seen more than [deletedItemRetention] before [now]: what [pruned] leaves out.
+  DeletedItems expired(DateTime now) {
+    final cutoff = now.subtract(deletedItemRetention).millisecondsSinceEpoch;
+    return DeletedItems({
+      for (final entry in _items.entries)
+        if (entry.value.seenAt < cutoff) entry.key: entry.value,
+    });
+  }
+
   /// A copy without the ids seen more than [deletedItemRetention] before [now].
   DeletedItems pruned(DateTime now) {
     final cutoff = now.subtract(deletedItemRetention).millisecondsSinceEpoch;

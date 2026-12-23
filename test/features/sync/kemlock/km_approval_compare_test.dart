@@ -2,7 +2,7 @@
 library;
 
 // A new device's side of an approval: nothing says who sealed the root key, so the account is handed out only after the
-// person typed the two groups of its fingerprint the device picked.
+// person typed the four groups of its fingerprint the device picked.
 import 'package:kemlock_core/crypto/account/sealed_box.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_approvals.dart';
@@ -48,11 +48,11 @@ Future<({FakeKemlockAccountServer server, KmTestAccount account, KmApprovalCompa
 List<String> _typed(KmApprovalCompare compare) => [for (final group in compare.asked) compare.fingerprint.split(' ')[group - 1]];
 
 void main() {
-  test('the account is handed out for the two groups of its fingerprint the device asks for', () async {
+  test('the account is handed out for the four groups of its fingerprint the device asks for', () async {
     final (:server, :account, :compare) = await _approved();
     expect(compare.fingerprint.split(' '), hasLength(12));
-    expect(compare.asked, hasLength(2));
-    expect(compare.asked.first, lessThan(compare.asked.last));
+    expect(compare.asked, hasLength(4));
+    expect(compare.asked, [...compare.asked.toSet()]..sort(), reason: 'distinct, in ascending order');
     expect(compare.asked, everyElement(inInclusiveRange(1, 12)));
 
     final signedIn = await compare.confirm(_typed(compare));
@@ -62,8 +62,8 @@ void main() {
     expect(server.signedOut, isEmpty);
   });
 
-  for (final wrong in [0, 1]) {
-    test('a wrong digit in group ${wrong + 1} of the two ends the session and nothing is handed out', () async {
+  for (final wrong in [0, 1, 2, 3]) {
+    test('a wrong digit in group ${wrong + 1} of the four ends the session and nothing is handed out', () async {
       final (:server, account: _, :compare) = await _approved();
       final typed = _typed(compare);
       typed[wrong] = typed[wrong] == '00000' ? '00001' : '00000';
@@ -78,10 +78,10 @@ void main() {
     });
   }
 
-  test('one group is not enough', () async {
+  test('three of the four groups are not enough', () async {
     final (server: _, account: _, :compare) = await _approved();
 
-    await expectLater(compare.confirm([_typed(compare).first]), throwsA(isA<KmApprovalError>()));
+    await expectLater(compare.confirm(_typed(compare).sublist(0, 3)), throwsA(isA<KmApprovalError>()));
   });
 
   test('the groups asked for are picked anew each time', () async {

@@ -334,16 +334,17 @@ class KmScopeSync {
     work.forgetSent(_record(work)?.manifest);
     work.dropDeletions(now);
     final at = DateTime.fromMillisecondsSinceEpoch(now);
-    work.deleted = work.deleted
-        .recordingAll(
-          answer: [
-            for (final MapEntry(:key, :value) in work.items.entries)
-              if (value.deleted && value.heldSince == null && !value.outsideManifest)
-                ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
-          ],
-          now: at,
-        )
-        .pruned(at);
+    // Kept for good: once the server and the manifest have dropped a deletion, this is all that says of an old signed copy
+    // that the item was deleted
+    work.deleted = work.deleted.recordingAll(
+      answer: [
+        for (final MapEntry(:key, :value) in work.items.entries)
+          if (value.deleted && value.heldSince == null && !value.outsideManifest)
+            ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+      ],
+      now: at,
+    );
+    work.forgetDeletionsOfLive();
     work.knew = kmKnownKinds();
     await saveCache(work);
   }
@@ -382,7 +383,9 @@ class KmScopeSync {
       final item = work.items[id];
       if (item == null || item.heldSince == null) throw const KmHeldError(KmHeldProblem.notHeld);
       final copy = keep ? _keepable(item) ?? (throw const KmHeldError(KmHeldProblem.cantKeep)) : null;
-      final write = _Write(id: id, kind: copy?.kind ?? item.kind, revision: item.revision + 1, expected: item.revision, json: copy?.json);
+      // Kept after a deletion: stamped, so that the devices that saw it deleted take it
+      final json = copy != null && work.deleted.revisionOf(uuidBytes(id)) != null ? kmKeptSince(copy.json, now) : copy?.json;
+      final write = _Write(id: id, kind: copy?.kind ?? item.kind, revision: item.revision + 1, expected: item.revision, json: json);
       await _send(work, [write], now);
       await _signAfterWrite(work, stored, min(now, lastSyncAt ?? now), now);
       await _store(work, now);
@@ -521,16 +524,17 @@ class KmScopeSync {
     work.forgetSent(_record(work)?.manifest);
 
     final at = DateTime.fromMillisecondsSinceEpoch(now);
-    work.deleted = work.deleted
-        .recordingAll(
-          answer: [
-            for (final MapEntry(:key, :value) in work.items.entries)
-              if (value.deleted && value.heldSince == null && !value.outsideManifest)
-                ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
-          ],
-          now: at,
-        )
-        .pruned(at);
+    // Kept for good: once the server and the manifest have dropped a deletion, this is all that says of an old signed copy
+    // that the item was deleted
+    work.deleted = work.deleted.recordingAll(
+      answer: [
+        for (final MapEntry(:key, :value) in work.items.entries)
+          if (value.deleted && value.heldSince == null && !value.outsideManifest)
+            ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+      ],
+      now: at,
+    );
+    work.forgetDeletionsOfLive();
     await _tagStored(work, now);
     work.knew = kmKnownKinds();
     work.extra.remove(kmRestoredDeletionsKey);
@@ -989,7 +993,12 @@ class KmScopeSync {
             deleted: value.deleted,
           ),
     ];
-    final findings = compareItems(manifest: current, deleted: work.deleted, answer: answer);
+    // Ids that may be served as they were before a deletion: held, whatever lists or signed them
+    final old = <String>{};
+    final findings = [
+      for (final finding in compareItems(manifest: current, deleted: work.deleted, answer: answer))
+        _sinceDeletion(work, finding, current, now, old),
+    ];
     for (final finding in findings) {
       if (finding.verdict case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected) {
         throw KmSyncError(KmSyncIssue.older, detail: '${finding.verdict.name} item ${uuidText(finding.itemId)}');
@@ -1000,7 +1009,6 @@ class KmScopeSync {
       for (final finding in findings)
         if (finding.verdict case ItemVerdict.unlisted || ItemVerdict.sibling) ?pulled[uuidText(finding.itemId)],
     ]);
-    final gone = work.gone;
     for (final finding in findings) {
       final id = uuidText(finding.itemId);
       final item = work.items[id];
@@ -1013,8 +1021,8 @@ class KmScopeSync {
           break;
         case ItemVerdict.unlisted:
           final accepted = before != null && before.heldSince == null && before.revision == item.revision && before.hash == item.hash;
-          // A signature says who wrote a revision, not that it is the latest: an id long deleted stays out
-          if (work.isOwn(id, item, current) || accepted || (verdicts[id] == KmWriteVerdict.signed && !gone.contains(id))) {
+          // A signature says who wrote a revision, not that it is the latest: an old copy of a deleted item stays out
+          if (!old.contains(id) && (work.isOwn(id, item, current) || accepted || verdicts[id] == KmWriteVerdict.signed)) {
             work.items[id] = item.listed();
             healed = true;
           } else {
@@ -1027,6 +1035,27 @@ class KmScopeSync {
       }
     }
     return healed;
+  }
+
+  /// [finding], but for a live item at or below a deletion older than the server keeps tombstones: the server and the
+  /// manifest may have dropped it, so it can be an id made again, which is no older data. This phone's own write, a revision
+  /// above the deletion and a content changed since it are judged as any item's. The rest may be an old copy, which a
+  /// server can have a new device list: its id goes into [old] and it is held.
+  ItemFinding _sinceDeletion(KmCache work, ItemFinding finding, Manifest listed, int now, Set<String> old) {
+    final seenAt = work.deleted.seenAtOf(finding.itemId);
+    if (finding.verdict != ItemVerdict.resurrected || seenAt == null || seenAt >= now - deletedItemRetention.inMilliseconds) return finding;
+    final id = uuidText(finding.itemId);
+    final item = work.items[id]!;
+    var verdict = ItemVerdict.unlisted;
+    if (item.revision > work.deleted.revisionOf(finding.itemId)! || work.isOwn(id, item, listed) || kmWrittenSince(item, seenAt)) {
+      final entry = listed.entryFor(finding.itemId);
+      if (entry != null && !entry.deleted && entry.revision == item.revision && b64urlEncode(entry.ciphertextHash) == item.hash) {
+        verdict = ItemVerdict.expected;
+      }
+    } else {
+      old.add(id);
+    }
+    return ItemFinding(finding.itemId, verdict, revision: finding.revision, manifestRevision: finding.manifestRevision);
   }
 
   /// The verdict of each of [items] by id; none when the crypto holds no signing key.
