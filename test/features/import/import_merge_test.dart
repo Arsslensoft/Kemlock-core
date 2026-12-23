@@ -181,6 +181,23 @@ void main() {
     expect(merged.accounts.single.isTrashed, isFalse);
   });
 
+  test('says where a folded or renumbered code went, and relinked moves the logins with it', () {
+    final rekeyed = _account('7', 'Bank', 'DDDD');
+    final preview = ImportPreview(
+      accounts: [_account('7', 'Bank', 'EEEE'), _account('a1', 'GitHub', 'JBSWY3DPEHPK3PXP'), _account('a2', 'GitHub', 'JBSWY3DPEHPK3PXP')],
+      backupServices: const [],
+      logins: const [
+        Login(id: 'bank', name: 'Bank', accountId: '7', addedAt: 0),
+        Login(id: 'hub', name: 'GitHub', accountId: 'a2', addedAt: 0),
+      ],
+    );
+
+    final merged = mergeImport(preview, accounts: [rekeyed], services: const [], mode: ImportMode.merge, newId: () => 'fresh');
+
+    expect(merged.accountIds, {'7': 'fresh', 'a2': 'a1'});
+    expect(preview.relinked(merged.accountIds).logins.map((login) => login.accountId), ['fresh', 'a1']);
+  });
+
   group('a held HOTP code', () {
     ImportPreview preview(int counter) => ImportPreview(accounts: [_hotp('import', counter)], backupServices: const []);
 
