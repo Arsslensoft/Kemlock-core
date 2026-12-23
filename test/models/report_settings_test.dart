@@ -118,6 +118,21 @@ void main() {
       expect(b.merge(a).extra, merged.extra);
     });
 
+    test('merges the spaces that have had a chain as one list, whichever copy wins the tie', () {
+      final id = make().id;
+      final here = ReportSettings.fromJson({
+        'id': id,
+        'chainedSpaces': ['a'],
+      });
+      final web = ReportSettings.fromJson({
+        'id': id,
+        'chainedSpaces': ['a', 'b'],
+      });
+      expect(here.merge(web).chainedSpaces, ['a', 'b']);
+      expect(web.merge(here).chainedSpaces, ['a', 'b']);
+      expect(here.merge(web).toJson()['chainedSpaces'], ['a', 'b']);
+    });
+
     test('is idempotent', () {
       final a = make(leak: true, leakAt: 10, days: 30, daysAt: 5);
       expect(a.merge(a), a);

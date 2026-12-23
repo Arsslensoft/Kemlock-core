@@ -13,9 +13,11 @@ import 'dart:typed_data';
 import '../../core/ids.dart';
 import '../../crypto/account/bundle.dart';
 import '../../crypto/account/encoding.dart';
+import '../../crypto/account/sig2.dart' show SigSuite;
 import '../sync/kemlock/km_account.dart';
 import '../sync/kemlock/km_api.dart';
 import '../sync/kemlock/km_kinds.dart';
+import '../sync/kemlock/km_move.dart' show kmCopyKey, kmRefusedIds;
 import '../sync/kemlock/km_move_plan.dart' show kmEntryHash;
 import '../sync/sync.dart' show ScopeState;
 import '../sync/sync_merge.dart';
@@ -34,15 +36,12 @@ typedef KmSessionRun = Future<T> Function<T>(Future<T> Function(KmConnection con
 /// The name of the collection every new space starts with.
 const everyoneCollectionName = 'Everyone';
 
+/// How many times one move gives entries new ids: only a server that refuses whatever it is sent gets this far.
+const _renameRounds = 16;
+
 /// Moves WebDAV spaces of one signed-in account to its Kemlock Server.
 class KmSpaceMover implements SpaceMover {
-  KmSpaceMover({
-    required this.run,
-    required this.syncOf,
-    required this.listedState,
-    this.signRecord = signChainEntry,
-    this.clock = DateTime.now,
-  });
+  KmSpaceMover({required this.run, required this.syncOf, required this.listedState, this.signRecord, this.clock = DateTime.now});
 
   final KmSessionRun run;
 
@@ -53,7 +52,8 @@ class KmSpaceMover implements SpaceMover {
   /// The state the server lists the space [space] under for this account (`confirmed`, `invited`, ...), or null when it lists none.
   final Future<String?> Function(KmConnection connection, String space) listedState;
 
-  final Future<SignedChainEntry> Function(SpaceChainEntry entry, Uint8List sig1PrivateKey) signRecord;
+  /// Signs a record in place of [signChainEntry] with the suite of the account's key; a test gives a cheap signature.
+  final Future<SignedChainEntry> Function(SpaceChainEntry entry, Uint8List sig1PrivateKey)? signRecord;
   final DateTime Function() clock;
 
   int get _millis => clock().millisecondsSinceEpoch;
@@ -63,7 +63,16 @@ class KmSpaceMover implements SpaceMover {
   /// Makes the space [space] named [name], with "Everyone": its `create` record, with its seals and names, is `records[0]` of the chain
   /// route of [space], and the server makes the space from it. The keys made for it are wiped when it returns. The maker knows its own
   /// chain: first contact is done by construction, once the chain begins with the record it signed.
-  Future<void> createSpace(KmConnection connection, KmAccount account, String space, String name) async {
+  ///
+  /// A `create` that got no answer and whose space can't be found either is thrown, after [onNoAnswer] was told the record signed, so
+  /// a caller can look for that space before it makes another of the name.
+  Future<void> createSpace(
+    KmConnection connection,
+    KmAccount account,
+    String space,
+    String name, {
+    void Function(SignedChainEntry signed)? onNoAnswer,
+  }) async {
     final sync = syncOf(space, connection, account);
     // The `create` is a chain record: it goes to the home alone
     sync.requireHome();
@@ -72,6 +81,7 @@ class KmSpaceMover implements SpaceMover {
       keyVersion: account.keyVersion,
       kx1PublicKey: account.kx1PublicKey,
       sig1PublicKey: account.sig1PublicKey,
+      sigSuite: SigSuite.fromPublicKeyLength(account.sig1PublicKey.length),
     );
     final built = await buildCreateSpace(
       account: account.accountId,
@@ -85,8 +95,22 @@ class KmSpaceMover implements SpaceMover {
     );
     final SignedChainEntry signed;
     try {
-      signed = await signRecord(built.action.entry, account.sig1PrivateKey);
-      await SpaceChainClient(connection: connection, server: connection.server, space: space).append(built.action.request(signed));
+      signed =
+          await signRecord?.call(built.action.entry, account.sig1PrivateKey) ??
+          await signChainEntry(built.action.entry, account.sig1PrivateKey, suite: bundle.sigSuite);
+      try {
+        await SpaceChainClient(connection: connection, server: connection.server, space: space).append(built.action.request(signed));
+      } on KmError catch (e, stack) {
+        if (e.problem != KmProblem.network) rethrow;
+        // The answer may be all that was lost: the space is this account's when its chain begins with the record just signed
+        onNoAnswer?.call(signed);
+        try {
+          await sync.rememberCreated(signed);
+        } on Object {
+          Error.throwWithStackTrace(e, stack);
+        }
+        return;
+      }
     } finally {
       built.spaceKey.fillRange(0, built.spaceKey.length, 0);
       built.collectionKey.fillRange(0, built.collectionKey.length, 0);
@@ -99,6 +123,7 @@ class KmSpaceMover implements SpaceMover {
     required String appSpaceId,
     required String name,
     required Lists local,
+    required Future<Lists> Function(Map<String, String> newIds, Uint8List copyKey) applyNewIds,
     void Function(SpaceMoveStep step, int done, int total)? onProgress,
   }) => run((connection, account) async {
     // Every member's app computes the same UUID from the WebDAV id, so a member who holds the file finds the space
@@ -124,17 +149,48 @@ class KmSpaceMover implements SpaceMover {
     }
     onProgress?.call(SpaceMoveStep.create, 1, 1);
 
-    // The entries go as the server's members know the space, by its UUID; each keeps its own id inside
-    final entries = rescopedTo(local, uuid);
-    final sentIds = {
-      for (final entry in kmEntriesOf(entries))
-        if (kmEntryId(entry).isNotEmpty) kmEntryId(entry),
-    };
-    onProgress?.call(SpaceMoveStep.upload, 0, sentIds.length);
-    // The space's own run: seals each entry into "Everyone", sends them in batches and signs the manifest once. Nothing is known of the
-    // space yet, so nothing counts as deleted. It merges what it sends with what the server already holds (a move run again after a
-    // stop, or another member's edit), so what the server holds after it is the run's merged document, not the entries that went in
-    final merged = await sync.sync(entries, const ScopeState(known: []), now: _millis);
+    // The space's entries as the host holds them now: they change when an id turns out to be another owner's
+    var held = local;
+    var sentIds = <String>{};
+    // The entries this move itself put in the space, over its rounds. Only one of these, gone here since, was deleted here: what else
+    // the space holds (an item another member added before the move was run again) is not in this vault yet
+    final ours = <String>{};
+    var scopeState = const ScopeState(known: []);
+    late SpaceSyncResult merged;
+    for (var round = 0; ; round++) {
+      // The entries go as the server's members know the space, by its UUID; each keeps its own id inside
+      final entries = rescopedTo(held, uuid);
+      sentIds = {
+        for (final entry in kmEntriesOf(entries))
+          if (kmEntryId(entry).isNotEmpty) kmEntryId(entry),
+      };
+      onProgress?.call(SpaceMoveStep.upload, 0, sentIds.length);
+      // The space's own run: seals each entry into "Everyone", sends them in batches and signs the manifest once. Nothing is known of
+      // the space before the first round, so nothing counts as deleted then. It merges what it sends with what the server already holds (a move run again
+      // after a stop, or another member's edit), so what the server holds after it is the run's merged document, not the entries that
+      // went in
+      merged = await sync.sync(entries, scopeState, now: _millis);
+      if (merged.takenIds.isEmpty) break;
+      ours
+        ..addAll(sentIds)
+        ..removeAll(merged.takenIds);
+      scopeState = ScopeState(
+        known: [
+          for (final id in merged.known)
+            if (ours.contains(id)) id,
+        ],
+      );
+      if (round == _renameRounds) {
+        throw const KmError(KmProblem.server, message: 'the server says every new id is taken');
+      }
+      // Another owner holds these ids, and the run left their entries out: they get new ones, and the run is made again
+      final copyKey = kmCopyKey(account.rootKey);
+      try {
+        held = await applyNewIds(kmRefusedIds(held, merged.takenIds, Owner.space(uuid), copyKey: copyKey), copyKey);
+      } finally {
+        copyKey.fillRange(0, copyKey.length, 0);
+      }
+    }
     onProgress?.call(SpaceMoveStep.upload, sentIds.length, sentIds.length);
 
     // What the read-back must find, under the ids that were sent: the hash of each entry of the merged document. An id the merge dropped

@@ -9,7 +9,10 @@
 /// Pure Dart, no Flutter.
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as hash;
 
 import '../../crypto/account/argon2id.dart';
 import '../../crypto/account/encoding.dart';
@@ -239,15 +242,26 @@ class SendsService {
 
   // ─── Making ────────────────────────────────────────────────────────────
 
+  /// The Send whose making got no answer, by what it was made of: looked for before the same is made again.
+  ({String input, String id})? _lost;
+
   /// Makes a Send, and for a file uploads its bytes, then gives the link. A taken id is answered once with a new one.
-  /// A file that doesn't go up after three tries is deleted again, and [SendsUploadFailed] says so.
+  /// A file that doesn't go up after three tries is deleted again, and [SendsUploadFailed] says so. When the answer to
+  /// the making is lost, the Send is looked for, then or at the next try with the same [input], and not made twice.
   Future<MadeSend> make(NewSend input) async {
     final now = clock();
     _checkNew(input, now);
+    final inputKey = _inputKey(input, now);
     return _run((connection, sends, itemWrapKey, account) async {
+      final lost = _lost;
+      if (lost != null && lost.input == inputKey) {
+        final earlier = await _takeLost(connection, sends, itemWrapKey, lost.id);
+        _lost = null;
+        if (earlier != null) return earlier;
+      }
       for (var attempt = 0; ; attempt++) {
         try {
-          return await _makeOnce(connection, sends, itemWrapKey, account.keyVersion, input, now);
+          return await _makeOnce(connection, sends, itemWrapKey, account.keyVersion, input, inputKey, now);
         } on SendsError catch (e) {
           if (e.problem != SendsProblem.taken || attempt > 0) rethrow;
         }
@@ -261,6 +275,7 @@ class SendsService {
     Uint8List itemWrapKey,
     int keyVersion,
     NewSend input,
+    String inputKey,
     DateTime now,
   ) async {
     final sendId = newSendId();
@@ -308,7 +323,23 @@ class SendsService {
         deletionAt: now.add(Duration(days: input.deleteInDays)),
         password: proof,
       );
-      var made = await connection.call((token) => sends.create(connection.server, token, request));
+      KmSend made;
+      try {
+        made = await connection.call((token) => sends.create(connection.server, token, request));
+      } on KmError catch (e) {
+        if (e.problem != KmProblem.network) rethrow;
+        // The answer may be all that was lost
+        _lost = (input: inputKey, id: request.id);
+        final MadeSend? earlier;
+        try {
+          earlier = await _takeLost(connection, sends, itemWrapKey, request.id);
+        } on Object {
+          throw e;
+        }
+        _lost = null;
+        if (earlier == null) rethrow;
+        return earlier;
+      }
       if (file != null) {
         made = await _upload(connection, sends, made, file);
       }
@@ -319,6 +350,48 @@ class SendsService {
       wipe(metaKey);
       if (proof != null) wipe(proof);
     }
+  }
+
+  /// What is left of the Send [id], whose making got no answer: a text Send is whole and given with its link; a file
+  /// Send has no bytes and no address to put them, so it is deleted. Null when there is nothing to give.
+  Future<MadeSend?> _takeLost(KmConnection connection, KmSendsApi sends, Uint8List itemWrapKey, String id) async {
+    final KmSend found;
+    try {
+      found = await connection.call((token) => sends.get(connection.server, token, id));
+    } on SendsError catch (e) {
+      if (e.problem == SendsProblem.notFound) return null;
+      rethrow;
+    }
+    if (found.kind == sendKindFile) {
+      await connection.call((token) => sends.delete(connection.server, token, id));
+      return null;
+    }
+    final sendId = uuidBytes(found.id);
+    final linkKey = await unwrapLinkKey(itemWrapKey: itemWrapKey, sendId: sendId, sealedKey: found.sealedKey);
+    try {
+      return MadeSend(send: found, link: sendLink(connection.server, sendId, linkKey));
+    } finally {
+      wipe(linkKey);
+    }
+  }
+
+  /// What [input] is made of, to tell a second try of one making from another Send. The expiry is by the hour from
+  /// [now], as each try computes its own.
+  String _inputKey(NewSend input, DateTime now) {
+    String digest(List<int> bytes) => hash.sha256.convert(bytes).toString();
+    final password = input.password;
+    return jsonEncode([
+      input.name,
+      input.text,
+      input.mime,
+      input.notes,
+      input.deleteInDays,
+      input.maxAccess,
+      input.hideEmail,
+      if (password != null && password.isNotEmpty) digest(utf8.encode(password)) else null,
+      if (input.expiresAt case final expiry?) (expiry.difference(now).inMinutes / 60).round() else null,
+      if (input.fileBytes case final bytes?) digest(bytes) else null,
+    ]);
   }
 
   /// Puts a file Send's bytes up, with two more tries, and deletes the Send when they don't go.
@@ -501,6 +574,7 @@ class SendsService {
           deletionAt: edit.deletionAt,
           password: proof,
           removePassword: proof == null && edit.removePassword,
+          keyVersion: version,
         );
         return await connection.call((token) => sends.update(connection.server, token, send.id, request));
       } finally {

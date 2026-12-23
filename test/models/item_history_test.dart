@@ -29,6 +29,98 @@ const _mail = Login(
 Login _edit(Login before, Login after, int at) => stampChanged([after], [before], now: at).single;
 
 void main() {
+  test('a version with a time out of range is read and written back, not thrown on', () {
+    for (final at in [1e18, -1e18, double.infinity, double.nan]) {
+      final version = ItemVersion.fromJson({'at': at, 'data': <String, Object?>{}});
+
+      expect(version.toJson()['at'], isA<String>());
+    }
+  });
+
+  group('what the web vault records', () {
+    /// The body the web vault stored, and the one it writes for an edit of it: the first as it was among its versions.
+    void takesNoConflict<T extends Object>(Map<String, Object?> stored, T Function(Map<String, Object?>) read, Map<String, Object?> edit) {
+      final before = {...stored, 'addedAt': 9, 'updatedAt': _t0};
+      final after = {
+        ...before,
+        ...edit,
+        'updatedAt': _t0 + _min,
+        'history': [
+          {'at': DateTime.fromMillisecondsSinceEpoch(_t0, isUtc: true).toIso8601String(), 'data': contentOf(before)},
+        ],
+      };
+      final versions = switch ((read(after), read(before))) {
+        (final Login a, final Login b) => versionsOf(keepingConflict<Login>(a, b)),
+        (final PaymentCard a, final PaymentCard b) => versionsOf(keepingConflict<PaymentCard>(a, b)),
+        (final SecureNote a, final SecureNote b) => versionsOf(keepingConflict<SecureNote>(a, b)),
+        _ => throw StateError('no such kind here'),
+      };
+      expect([for (final version in versions) version.conflict], [false], reason: '$stored');
+    }
+
+    test('is no conflict, also where the model reads empty lists or old names of members away', () {
+      for (final stored in <Map<String, Object?>>[
+        {'id': 'l1', 'name': 'Router', 'password': 'old', 'uris': <Object?>[], 'urls': <Object?>[], 'websites': <Object?>[]},
+        {
+          'id': 'l1',
+          'name': 'Router',
+          'password': 'old',
+          'websites': ['github.com'],
+          'uris': [
+            {'uri': 'github.com'},
+          ],
+        },
+        {'id': 'l1', 'name': 'Router', 'password': 'old', 'notes': 'from an old import'},
+      ]) {
+        takesNoConflict(stored, Login.fromJson, {'password': 'new'});
+      }
+      takesNoConflict({'id': 'c1', 'name': 'Bank', 'number': '4111', 'notes': 'n'}, PaymentCard.fromJson, {'number': '4222'});
+      takesNoConflict({'id': 'n1', 'name': 'Old note', 'text': 'a'}, SecureNote.fromJson, {'text': 'b'});
+    });
+
+    test('a copy that says something else is still kept as a conflict', () {
+      final winner = Login.fromJson({
+        ..._mail.toJson(),
+        'password': 'new',
+        'updatedAt': _t0 + _min,
+        'history': [
+          {
+            'at': 1,
+            'data': {'name': 'Larkspur Mail', 'password': 'other', 'uris': <Object?>[]},
+          },
+        ],
+      });
+      expect([for (final version in versionsOf(keepingConflict<Login>(winner, _mail))) version.conflict], contains(true));
+    });
+
+    test('a File item whose file was not up yet is no conflict; one with another name is', () {
+      final whole = VaultFile.fromJson({
+        'id': 'f1',
+        'name': 'Scan',
+        'file': {'id': 'a1', 'name': 'a.pdf', 'size': 3, 'type': 'application/pdf', 'key': 'k'},
+        'addedAt': 9,
+        'updatedAt': _t0 + _min,
+      });
+      VaultFile half(String name) => VaultFile.fromJson({'id': 'f1', 'name': name, 'addedAt': 9, 'updatedAt': _t0});
+      expect(versionsOf(keepingConflict<VaultFile>(whole, half('Scan'))), isEmpty);
+      expect(versionsOf(keepingConflict<VaultFile>(whole, half('Other'))).single.conflict, isTrue);
+    });
+
+    test('no version holds or shows the passkeys an old import left in a login', () {
+      final old = Login.fromJson({
+        ..._mail.toJson(),
+        'passkeys': [
+          {'privateKey': 'pk-secret'},
+        ],
+      });
+      final next = _edit(old, old.copyWith(username: 'root'), _t0 + _min);
+      expect(jsonEncode(versionsOf(next).single.data), isNot(contains('pk-secret')));
+
+      final recorded = ItemVersion(at: 1, data: {...contentOf(_mail.toJson()), 'passkeys': 'pk-secret'});
+      expect(changesSince(_mail, recorded), isEmpty);
+    });
+  });
+
   group('recording a version', () {
     test('a change to the content keeps what it was, at its own change time', () {
       final next = _edit(_mail, _mail.copyWith(username: 'ada@work.example'), _t0 + _min);

@@ -116,6 +116,11 @@ class KmMoveCheck {
       final bytes = uuidBytes(id);
       final hashBytes = item.deleted ? Uint8List(32) : b64urlDecode(item.hash);
       final listed = latest?.entryFor(bytes);
+      // Another owner's item is not the vault's to list: what was listed under its id stays
+      if (item.foreign) {
+        if (listed != null) entries.add(listed);
+        continue;
+      }
       var list = false;
       if (moved.contains(id) && !item.deleted) {
         list = true;
@@ -249,7 +254,8 @@ class KmMoveCheck {
           .recordingAll(
             answer: [
               for (final MapEntry(:key, :value) in back.items.entries)
-                if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+                if (value.deleted && value.heldSince == null && !value.foreign)
+                  ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
             ],
             now: at,
           )

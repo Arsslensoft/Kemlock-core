@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:kemlock_core/crypto/bytes.dart' show b64url;
 import 'package:kemlock_core/crypto/keys/keys.dart' as crypto;
 import 'package:kemlock_core/features/keys/key_bridge.dart' show vaultKeyOf;
 import 'package:kemlock_core/features/sync/sync_merge.dart';
@@ -180,13 +181,13 @@ void main() {
       late List<String> chunks;
       setUpAll(() async => chunks = await exportVaultQr(many, _services, 'pw'));
 
-      test('split across several QR codes of at most 2048 bytes each', () {
+      test('split across several QR codes of at most 1000 bytes each', () {
         expect(chunks.length, greaterThan(1));
         for (final (i, chunk) in chunks.indexed) {
           final parsed = parseQrChunk(chunk)!;
           expect(parsed.index, i + 1);
           expect(parsed.total, chunks.length);
-          expect(parsed.payload.length, lessThanOrEqualTo(2048));
+          expect(parsed.payload.length, lessThanOrEqualTo(1000));
         }
       });
 
@@ -199,6 +200,35 @@ void main() {
       test('report exactly which chunks are missing', () async {
         await expectLater(importVaultQr(chunks.sublist(1), 'pw'), throwsTransferError('Missing QR code(s): 1 of ${chunks.length}.'));
       });
+    });
+  });
+
+  group('the size of a code', () {
+    List<OtpAccount> one(int length) => [OtpAccount(id: 'big', issuer: 'x' * length, label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0)];
+
+    test('grows only where codes of 1000 bytes would be more than a reader takes, up to 2048', () async {
+      for (final length in [1000 * maxQrChunks, 2000 * maxQrChunks]) {
+        final chunks = exportVaultQrPlaintext(one(length), const []);
+        final sizes = [for (final chunk in chunks) parseQrChunkPlaintext(chunk)!.payload.length];
+
+        expect(chunks.length, lessThanOrEqualTo(maxQrChunks));
+        expect(sizes.first, inInclusiveRange(1001, 2048));
+        expect((await importVaultQrPlaintext(chunks)).accounts.single.issuer, hasLength(length));
+      }
+    });
+
+    test('of an earlier release, 2048 bytes, is still read', () async {
+      final bytes = utf8.encode(
+        jsonEncode({
+          'a': [
+            {'i': 'x' * 3000, 's': 'JBSWY3DPEHPK3PXP'},
+          ],
+          'b': [],
+        }),
+      );
+      final chunks = ['BMCP:01/02:${b64url(bytes.sublist(0, 2048))}', 'BMCP:02/02:${b64url(bytes.sublist(2048))}'];
+
+      expect((await importVaultQrPlaintext(chunks)).accounts.single.issuer, hasLength(3000));
     });
   });
 

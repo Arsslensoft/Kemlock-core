@@ -62,6 +62,7 @@ class KmEmergencyGrant {
     this.granteeId,
     this.recoveryInitiatedAt,
     this.dueAt,
+    this.ownerTold = true,
   });
 
   factory KmEmergencyGrant.fromJson(Map<String, Object?> json) {
@@ -78,6 +79,8 @@ class KmEmergencyGrant {
       state: asString(json['state'], 'invited'),
       recoveryInitiatedAt: DateTime.tryParse(asString(json['recoveryInitiatedAt'])),
       dueAt: DateTime.tryParse(asString(json['dueAt'])),
+      // Absent on an older server, and null when no request runs
+      ownerTold: json['ownerTold'] != false,
     );
   }
 
@@ -94,8 +97,11 @@ class KmEmergencyGrant {
   final String state;
   final DateTime? recoveryInitiatedAt;
 
-  /// While a request runs: when the wait ends and the timer approves.
+  /// While a request runs: when the timer can open access, at the wait's end or later.
   final DateTime? dueAt;
+
+  /// False while a request runs that no warning of has reached the owner: access doesn't open before one has.
+  final bool ownerTold;
 
   /// Whole days left of a wait at [now]; 0 when it has passed, null when no request runs.
   int? daysLeft(DateTime now) {
@@ -105,6 +111,10 @@ class KmEmergencyGrant {
     if (left.isNegative) return 0;
     return (left.inMinutes / (24 * 60)).ceil();
   }
+
+  /// The wait is over at [now], or in its last day, and no warning has reached the owner: access opens a day after one
+  /// does, not when the wait ends.
+  bool awaitsWarning(DateTime now) => !ownerTold && (daysLeft(now) ?? 2) <= 1;
 }
 
 /// A grant and who is on its other side.

@@ -94,6 +94,9 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
   final addedAt = epochMillis(item['createTime'], seconds: true);
   final updatedAt = epochMillis(item['modifyTime'], seconds: true);
   final extra = _extraFields(data['extraFields']);
+  for (var files = _list(item['files']).length; files > 0; files--) {
+    sink.skip(title, SkipReason.file);
+  }
   switch (textOf(data['type'])) {
     case 'login':
       final user = textOf(content['itemUsername']);

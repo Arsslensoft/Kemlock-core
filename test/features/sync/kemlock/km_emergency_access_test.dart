@@ -91,6 +91,18 @@ void main() {
     expect(overview.grantors.single.grant.daysLeft(DateTime.utc(2026, 12, 6)), isNull);
   });
 
+  test('an ended wait awaits a warning only when the server says the owner was not told', () {
+    KmEmergencyGrant running(Object? told) =>
+        KmEmergencyGrant.fromJson({..._grant('recovery-initiated', dueAt: '2026-12-08T08:00:00Z'), 'ownerTold': ?told});
+    final after = DateTime.utc(2026, 12, 9);
+
+    expect(running(false).awaitsWarning(after), isTrue);
+    expect(running(false).awaitsWarning(DateTime.utc(2026, 12, 6)), isFalse, reason: 'the wait still runs');
+    expect(running(false).awaitsWarning(DateTime.utc(2026, 12, 7, 20)), isTrue, reason: 'too late for the end of the wait to hold');
+    expect(running(true).awaitsWarning(after), isFalse);
+    expect(running(null).awaitsWarning(after), isFalse, reason: 'an older server says nothing');
+  });
+
   test('an invitation names the contact, the kind and the wait; the steps take no body', () async {
     final seen = <Seen>[];
     final access = KmEmergencyAccess(

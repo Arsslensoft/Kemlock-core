@@ -5,7 +5,8 @@ import 'background_job.dart';
 
 /// Runs [computation] in a short-lived isolate and gives its result. It and
 /// everything it captures must be sendable to another isolate.
-Future<T> runInBackground<T>(FutureOr<T> Function() computation, {String? debugName}) => Isolate.run<T>(computation, debugName: debugName);
+Future<T> runInBackground<T>(FutureOr<T> Function() computation, {String? debugName}) =>
+    runInBackgroundHere ? Future<T>.sync(computation) : Isolate.run<T>(computation, debugName: debugName);
 
 /// Starts [computation] in an isolate that [BackgroundJob.cancel] kills. A
 /// value it returns, including an exception it returns instead of throwing,

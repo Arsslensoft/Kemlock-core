@@ -177,6 +177,164 @@ void main() {
     });
   });
 
+  group('a list that spells a host another way', () {
+    Login read(List<String> websites, List<Map<String, Object?>> uris) =>
+        Login.fromJson({'id': 'l', 'name': 'n', 'websites': websites, 'uris': uris, 'addedAt': 1});
+
+    test('a host kept with its www. keeps the rule and the full address', () {
+      for (final match in [WebsiteMatch.host, WebsiteMatch.startsWith, WebsiteMatch.exact, null]) {
+        final login = read(
+          ['www.bank.example'],
+          [
+            {'uri': 'https://www.bank.example/login', 'match': ?match},
+          ],
+        );
+
+        expect(_uris(login), ['https://www.bank.example/login:$match']);
+        expect(login.websites, ['bank.example']);
+      }
+    });
+
+    test('letters outside ASCII are the same host as their Punycode', () {
+      final login = read(
+        ['bücher.example'],
+        [
+          {'uri': 'https://bücher.example/a', 'match': WebsiteMatch.exact},
+        ],
+      );
+
+      expect(_uris(login), ['https://bücher.example/a:3']);
+      expect(login.websites, ['xn--bcher-kva.example']);
+    });
+
+    test('a host of one label is not added a second time', () {
+      final login = read(
+        ['nas'],
+        [
+          {'uri': 'http://nas:5000'},
+        ],
+      );
+
+      expect(_uris(login), ['http://nas:5000:null']);
+    });
+
+    // What an import of an earlier release stored, and the web vault after it: `websites` never listed `localhost`
+    test('a localhost address that uris alone holds is read, and written again after an unrelated edit', () {
+      final stored = <String, Object?>{
+        'id': 'l1',
+        'name': 'Dev',
+        'uris': [
+          {'uri': 'http://localhost:3000'},
+        ],
+        'websites': <Object?>[],
+        'addedAt': 1,
+      };
+
+      final login = Login.fromJson(stored);
+      final written = login.copyWith(note: 'n').toJson();
+
+      expect(_uris(login), ['http://localhost:3000:null']);
+      expect(written['uris'], stored['uris']);
+      expect(_uris(Login.fromJson(written)), ['http://localhost:3000:null']);
+    });
+
+    test('localhost that an older build dropped from websites keeps its rule', () {
+      final login = read(
+        ['bank.example'],
+        [
+          {'uri': 'bank.example'},
+          {'uri': 'http://localhost:3000'},
+        ],
+      );
+
+      expect(_uris(login), ['bank.example:null', 'http://localhost:3000:null']);
+      expect(login.websites, ['bank.example']);
+      expect(_uris(Login.fromJson(login.copyWith(note: 'n').toJson())), _uris(login));
+    });
+
+    test('an edit of the websites keeps the address of a host that was never shown', () {
+      // A web login from before `uris`, edited once by a build that left these out of `websites`
+      for (final address in ['http://nas', 'http://localhost', 'http://[fd00::1]/x']) {
+        final login = Login.fromJson({
+          'id': 'l1',
+          'name': 'Dev',
+          'websites': ['bank.example'],
+          'urls': [address, 'https://bank.example/login'],
+          'addedAt': 1,
+        });
+
+        final edited = login.copyWith(websites: ['bank.example', 'shop.example']).toJson();
+
+        expect(edited['urls'], [address, 'https://bank.example/login', 'shop.example'], reason: address);
+      }
+    });
+
+    test('keeps the full addresses of a web login when one of its hosts is in uris alone', () {
+      final login = Login.fromJson({
+        'id': 'l1',
+        'name': 'Dev',
+        'urls': ['http://localhost:3000/app', 'https://bank.example/login'],
+        'addedAt': 1,
+      });
+
+      final edited = login.copyWith(uris: [...login.rules, const WebsiteRule('shop.example')]).toJson();
+
+      expect(edited['urls'], ['http://localhost:3000/app', 'https://bank.example/login', 'shop.example']);
+    });
+
+    test('drops the full address of a rule the person removed, while its host stays', () {
+      final login = Login.fromJson({
+        'id': 'l1',
+        'name': 'Bank',
+        'websites': ['bank.example'],
+        'uris': [
+          {'uri': 'https://bank.example/login'},
+          {'uri': 'https://bank.example/x'},
+        ],
+        'urls': ['https://bank.example/login', 'https://bank.example/x'],
+        'addedAt': 1,
+      });
+
+      final edited = login.copyWith(uris: const [WebsiteRule('https://bank.example/login')]).toJson();
+
+      expect(edited['urls'], ['https://bank.example/login']);
+    });
+
+    test('drops the address of a host in uris alone that the person removed', () {
+      final login = Login.fromJson({
+        'id': 'l1',
+        'name': 'Dev',
+        'urls': ['http://nas/x', 'https://bank.example/login'],
+        'addedAt': 1,
+      });
+
+      expect(login.copyWith(websites: ['bank.example']).toJson()['urls'], ['https://bank.example/login']);
+    });
+
+    test('an IPv6 address listed without brackets is the same host', () {
+      final login = read(
+        ['fd00::1'],
+        [
+          {'uri': 'http://[fd00::1]'},
+        ],
+      );
+
+      expect(_uris(login), ['http://[fd00::1]:null']);
+      expect(_uris(read(['FD00:0:0:0:0:0:0:2'], [])), ['[fd00::2]:null']);
+    });
+
+    test('localhost that websites lists too is held once', () {
+      final login = read(
+        ['localhost'],
+        [
+          {'uri': 'http://localhost:3000'},
+        ],
+      );
+
+      expect(_uris(login), ['http://localhost:3000:null']);
+    });
+  });
+
   group('copyWith', () {
     test('websites alone is what an older build does: the rules of the hosts kept stay', () {
       final changed = _sso.copyWith(websites: ['example-co.okta.com']);

@@ -25,6 +25,10 @@ import '../sync/sync_merge.dart' show Lists;
 /// The scope state's key for the collection of each of a server space's entries.
 const spaceCollectionsKey = 'collections';
 
+/// The scope state's key for the collection the last run found each entry in on the server. A host moves an entry by naming
+/// its new collection under [spaceCollectionsKey]; where the two differ, the move waits to be written.
+const spaceSeenCollectionsKey = 'collectionsSeen';
+
 /// Whether a server may list a space under [id]: a UUID, and not one of the names the vault's own entries sync under
 /// (`personal` and `vaultwarden`, which the move off Vaultwarden keeps its old scope under), as the app refuses such an invite (3f8017e7). Anything else is ignored: nothing
 /// syncs into or out of it.
@@ -40,8 +44,14 @@ String serverItemUuid(String entryId, String spaceUuid) => itemUuid(entryId, Own
 
 /// The collection of each entry in [extra], the scope state of a server space, by the entry's own id. A value that
 /// isn't a map of ids to ids reads as none.
-Map<String, String> spaceCollectionsOf(Map<String, Object?> extra) {
-  final stored = extra[spaceCollectionsKey];
+Map<String, String> spaceCollectionsOf(Map<String, Object?> extra) => _collectionsAt(extra, spaceCollectionsKey);
+
+/// The collection the last run found each entry in, or null for a scope state from before it was kept.
+Map<String, String>? spaceSeenCollectionsOf(Map<String, Object?> extra) =>
+    extra.containsKey(spaceSeenCollectionsKey) ? _collectionsAt(extra, spaceSeenCollectionsKey) : null;
+
+Map<String, String> _collectionsAt(Map<String, Object?> extra, String key) {
+  final stored = extra[key];
   if (stored is! Map<String, Object?>) {
     return {};
   }
@@ -51,11 +61,32 @@ Map<String, String> spaceCollectionsOf(Map<String, Object?> extra) {
   };
 }
 
-/// [extra] holding [collections] as the collection of each entry, and every other key as it was.
-Map<String, Object?> withSpaceCollections(Map<String, Object?> extra, Map<String, String> collections) => {
+/// [extra] holding [collections] as the collection of each entry, [seen] as where the server has them when given, and every
+/// other key as it was.
+Map<String, Object?> withSpaceCollections(Map<String, Object?> extra, Map<String, String> collections, {Map<String, String>? seen}) => {
   ...extra,
   spaceCollectionsKey: {for (final MapEntry(:key, :value) in collections.entries) key: value},
+  if (seen != null) spaceSeenCollectionsKey: {for (final MapEntry(:key, :value) in seen.entries) key: value},
 };
+
+/// [extra], a space scope's state, with what it says of each entry in [newIds] said of the id it maps to, so that an entry
+/// given a new id (`withNewIds`) stays in its collection instead of going to the space's first one. Where the new id is held
+/// already (the two are joined), what is said of the new id stays.
+Map<String, Object?> spaceExtraWithNewIds(Map<String, Object?> extra, Map<String, String> newIds) {
+  Map<String, String> renamed(Map<String, String> at) {
+    final out = {
+      for (final MapEntry(:key, :value) in at.entries)
+        if (!newIds.containsKey(key)) key: value,
+    };
+    for (final MapEntry(:key, :value) in at.entries) {
+      if (newIds[key] case final next?) out.putIfAbsent(next, () => value);
+    }
+    return out;
+  }
+
+  final seen = spaceSeenCollectionsOf(extra);
+  return withSpaceCollections(extra, renamed(spaceCollectionsOf(extra)), seen: seen == null ? null : renamed(seen));
+}
 
 /// The UUID the server gives the space the app calls [appSpaceId], or null when the id can't be mapped (it isn't a UUID and
 /// isn't 1 to 64 characters of `[A-Za-z0-9_-]`).

@@ -2,7 +2,7 @@
 
 This is the shared format of an item's earlier versions. It is read and written by kemlock-core (Dart), the
 Kemlock app and the browser extension (both on core). The Kemlock Server web vault (TypeScript) only has to
-keep the key when it saves an item (see section 6).
+keep the key and record its own edits when it saves an item (see section 6).
 
 Nothing here changes the item envelope or the server: the history is one more key of the item's own encrypted
 body, the way `previousPasswords` is, so it is as protected as the item and every device that can open the item
@@ -34,8 +34,10 @@ their secrets are not meant to be rolled back, and a one-time code's counter cha
 
 `data` is the item's body without the keys that are about the item rather than its content. Never in `data`:
 
-`id`, `spaceId`, `addedAt`, `updatedAt`, `history`, `previousPasswords`, `trashedAt`, `pinned`, `favorite`, `tags`,
+`id`, `spaceId`, `addedAt`, `updatedAt`, `history`, `previousPasswords`, `passwordHistory`, `passkeys`, `trashedAt`, `pinned`, `favorite`, `tags`,
 `links`, `passwordChangedAt`, `healthIgnore`, `codeWarning`, `source`.
+
+`passwordHistory` and `passkeys` are what an old web import wrote; they become `previousPasswords` and items of their own.
 
 Files are never in a version: a note's `attachments` list is left out whole, and a File item's `file` keeps only
 its `name`, `size` and `type` (never its id or key), so the person can tell which file it was. Old file blobs are
@@ -78,12 +80,21 @@ login's `previousPasswords` the same way.
 The merge adds nothing when:
 
 - the two contents are the same (a change to a pin or a tag only);
-- the loser's content is already one of the winner's versions. That is the normal case of one device editing
+- the loser is a File item whose file wasn't up yet, the first half of the save that made it;
+- the loser's content is already one of the winner's versions, each read through the model first: the web vault records
+  the body as stored, with empty lists or old names of members the model reads away. That is the normal case of one device editing
   after the other (the editing device's history holds the version it started from), and the case of a merge run
   again.
 
 A device that edits an item with a client that records no history looks like a conflict to the others; that
 costs one conflict version, never data. A client shows a conflict version as "Changed on two devices at once".
+
+Two limits:
+
+- Undoing a merge of duplicates puts the item back as it was, versions included. A device that synced between the merge
+  and its undo can't tell the undo from an edit made apart, and keeps the merged content, a password too, as a conflict version.
+- The `passkeys` an old web import left inside a login are in no version, so a losing copy that alone held one loses it. The
+  web vault moves them to items of their own, in a person's own vault.
 
 ## 5. Restoring
 
@@ -95,8 +106,8 @@ is changed the usual way: the password it replaces goes among `previousPasswords
 ## 6. Other readers and writers
 
 - **Web vault** (`web/src/features/vault/vault.ts`): `sealedData` saves `{...existing.data, ...fields}`, so it keeps
-  `history` as it is. It does not record a version of its own edits and does not show the history.
-  Until it does, a web edit leaves `history` stale (older versions only), never wrong.
+  `history`, and records a version of its own edits by the rules of section 3 (`history.ts`). It does not show the
+  history. A web vault from before that records none, and its edits look like conflicts (section 4).
 - **Spaces**: an item in a shared space carries its history to every member, and a member who can read the item
   can read its old secrets. Copies that leave the vault or go to another owner call `withoutHistory`: an item the person moves
   or copies into a space it was not in (`movedIntoSpace`), a Send, the plain JSON export, the Bitwarden JSON, the CSV and

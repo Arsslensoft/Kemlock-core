@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:kemlock_core/crypto/account/legacy_ids.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_kinds.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_sync.dart';
 import 'package:kemlock_core/features/sync/removal_guard.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
@@ -476,7 +477,7 @@ void main() {
       });
     }
 
-    test('what this phone neither sent nor holds stays unlisted, and is refused after a day', () async {
+    test('what this phone neither sent nor holds stays held, and the runs go on', () async {
       final w = await diedUnlisted();
       final sealed = await w.phone.crypto.sealItem(
         itemId: _c,
@@ -492,7 +493,9 @@ void main() {
       expect(w.phone.cache.items[_c]!.heldSince, isNotNull);
       expect(w.phone.ids, [_a, _b]);
       w.clock.ms += const Duration(hours: 25).inMilliseconds;
-      await expectLater(w.phone.run(), throwsA(isA<KmSyncError>()));
+      await w.phone.run();
+      expect(w.phone.cache.items[_c]!.heldSince, isNotNull);
+      expect(w.phone.ids, [_a, _b]);
     });
 
     test('a write that died and was listed since is refused when served again', () async {
@@ -603,6 +606,35 @@ void main() {
       expect(phone.ids, [_a]);
     });
 
+    for (final deleted in [true, false]) {
+      test('another owner’s ${deleted ? 'deletion' : 'item'} under an entry’s id neither removes it nor stops the run', () async {
+        final w = _world();
+        final phone = KmPhone(
+          w.server,
+          clock: w.clock,
+          lists: Lists(accounts: [acct(_a), acct(_b)]),
+        );
+        final itemId = kmItemId(_a, phone.crypto.owner);
+        w.server.items[itemId] = FakeItem(
+          id: itemId,
+          owner: 'space:00000000-0000-4000-8000-0000000000ff',
+          kind: 'otp',
+          revision: 1,
+          keyVersion: 1,
+          seq: 1,
+          ciphertext: deleted ? null : Uint8List(40),
+          itemKey: deleted ? null : Uint8List(60),
+        );
+
+        await phone.run();
+        final run = await phone.run();
+
+        expect(phone.ids, [_a, _b]);
+        expect(w.server.items[kmItemId(_b, phone.crypto.owner)], isNotNull);
+        expect(kmBlockedItemsOf(run.state), {_a}, reason: 'the server holds the id for another owner, and it is told');
+      });
+    }
+
     test('an item with another owner or another format is left alone', () async {
       final w = _world();
       final phone = KmPhone(w.server, clock: w.clock);
@@ -619,8 +651,10 @@ void main() {
 
       final result = await phone.run();
 
-      expect(result.skipped, 1);
+      expect(result.skipped, 0, reason: 'a space’s item is read by the space’s own run, so nothing is left out');
       expect(phone.ids, isEmpty);
+      expect(phone.cache.items[_c]!.heldSince, isNull, reason: 'not this vault’s to hold');
+      expect(KmScopeSync.heldIn(phone.cache), isEmpty);
     });
   });
 

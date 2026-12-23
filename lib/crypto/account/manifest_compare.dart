@@ -98,8 +98,8 @@ final class DeletedItem {
   final int seenAt;
 }
 
-/// How long a device keeps an id it saw deleted: as long as the server keeps
-/// tombstones, 180 days.
+/// How long the server keeps tombstones, 180 days: after that it takes an id as
+/// a new item's. What [DeletedItems.pruned] leaves out is what was seen before.
 const deletedItemRetention = Duration(days: 180);
 
 /// Every item id one owner's device has seen deleted, with that revision.
@@ -121,26 +121,60 @@ final class DeletedItems {
   /// The revision of the tombstone seen for [itemId], or null.
   int? revisionOf(List<int> itemId) => _items[_hex(itemId)]?.revision;
 
+  /// When the tombstone of [itemId] was first seen, in milliseconds since the epoch, or null.
+  int? seenAtOf(List<int> itemId) => _items[_hex(itemId)]?.seenAt;
+
+  /// Each id seen deleted, and when its tombstone was first seen, in milliseconds since the epoch.
+  Iterable<({Uint8List itemId, int seenAt})> get all => [
+    for (final MapEntry(:key, :value) in _items.entries)
+      (itemId: Uint8List.fromList([for (var i = 0; i < 32; i += 2) int.parse(key.substring(i, i + 2), radix: 16)]), seenAt: value.seenAt),
+  ];
+
   /// A copy that also holds [itemId] deleted at [revision], seen at [now]. A
   /// higher revision replaces a lower one; the first sighting's time stays.
   DeletedItems recording(List<int> itemId, int revision, DateTime now) {
+    final existing = _items[_hex(itemId)];
+    if (existing != null && existing.revision >= revision) return this;
+    return DeletedItems(_items).._record(itemId, revision, now);
+  }
+
+  void _record(List<int> itemId, int revision, DateTime now) {
     final key = _hex(itemId);
     final existing = _items[key];
-    if (existing != null && existing.revision >= revision) return this;
-    return DeletedItems({..._items, key: DeletedItem(revision: revision, seenAt: existing?.seenAt ?? now.millisecondsSinceEpoch)});
+    if (existing != null && existing.revision >= revision) return;
+    _items[key] = DeletedItem(revision: revision, seenAt: existing?.seenAt ?? now.millisecondsSinceEpoch);
   }
 
   /// A copy that also holds every tombstone in [manifest] and every tombstone
   /// the server answered with, seen at [now].
   DeletedItems recordingAll({Manifest? manifest, Iterable<ServerItemState> answer = const [], required DateTime now}) {
-    var out = this;
+    // One copy for all of them: a first sync with thousands of deletions would otherwise copy the record for each
+    final out = DeletedItems(_items);
     for (final entry in manifest?.entries ?? const <ManifestEntry>[]) {
-      if (entry.deleted) out = out.recording(entry.itemId, entry.revision, now);
+      if (entry.deleted) out._record(entry.itemId, entry.revision, now);
     }
     for (final item in answer) {
-      if (item.deleted) out = out.recording(item.itemId, item.revision, now);
+      if (item.deleted) out._record(item.itemId, item.revision, now);
     }
     return out;
+  }
+
+  /// A copy without [itemIds].
+  DeletedItems without(Iterable<List<int>> itemIds) {
+    final gone = {for (final id in itemIds) _hex(id)};
+    return DeletedItems({
+      for (final entry in _items.entries)
+        if (!gone.contains(entry.key)) entry.key: entry.value,
+    });
+  }
+
+  /// The ids seen more than [deletedItemRetention] before [now]: what [pruned] leaves out.
+  DeletedItems expired(DateTime now) {
+    final cutoff = now.subtract(deletedItemRetention).millisecondsSinceEpoch;
+    return DeletedItems({
+      for (final entry in _items.entries)
+        if (entry.value.seenAt < cutoff) entry.key: entry.value,
+    });
   }
 
   /// A copy without the ids seen more than [deletedItemRetention] before [now].

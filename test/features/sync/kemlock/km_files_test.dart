@@ -151,6 +151,63 @@ void main() {
     expect(kmServerFileId(one.lists.notes.single.files.single), isNull);
   });
 
+  for (final (status, slug) in const [
+    (403, 'forbidden'),
+    (404, 'not-found'),
+    (413, 'storage-limit-reached'),
+    (422, 'invalid-request'),
+    (423, 'space-keys-pending'),
+  ]) {
+    test('a file the server refuses with $status is reported, and the run goes on', () async {
+      final w = _world();
+      w.server.respond = (request) async =>
+          request.method == 'POST' && request.url.path.endsWith('/files') ? w.server.problem(status, slug) : w.server.handle(request);
+      final photo = _attachment('photo-1', 1000);
+      final one = KmPhone(
+        w.server,
+        clock: w.clock,
+        fileStore: FakeFileStore()..files['photo-1'] = photo.sealed,
+        lists: Lists(
+          notes: [
+            _noteWith([photo.file]),
+          ],
+        ),
+      );
+
+      final run = await one.run();
+
+      expect(w.server.items[_note], isNotNull);
+      expect(w.server.manifest, isNotNull, reason: 'the run reached its end');
+      expect(kmUnsentFilesOf(run.state), {'photo-1'});
+    });
+  }
+
+  test('when the answer to the write that names a file is lost, the file stays on the server', () async {
+    final w = _world();
+    var batches = 0;
+    w.server.respond = (request) async {
+      final answer = await w.server.handle(request);
+      final named = request.method == 'POST' && request.url.path.endsWith('/items:batch') && ++batches == 2;
+      return named ? w.server.problem(502, 'internal') : answer;
+    };
+    final photo = _attachment('photo-1', 1000);
+    final one = KmPhone(
+      w.server,
+      clock: w.clock,
+      fileStore: FakeFileStore()..files['photo-1'] = photo.sealed,
+      lists: Lists(
+        notes: [
+          _noteWith([photo.file]),
+        ],
+      ),
+    );
+
+    await expectLater(one.run(), throwsA(anything));
+
+    expect(w.server.items[_note]!.revision, 2, reason: 'the write was stored');
+    expect(w.server.files.values.single.bytes, photo.sealed);
+  });
+
   test('a file that is not the size its note says is not sent', () async {
     final w = _world();
     final photo = _attachment('photo-1', 1000);

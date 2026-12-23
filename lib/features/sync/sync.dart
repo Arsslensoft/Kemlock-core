@@ -11,6 +11,8 @@ import 'dart:math' show max;
 
 import '../../crypto/bytes.dart';
 import '../../models/json.dart';
+import '../../models/secure_note.dart';
+import '../../models/vault_file.dart';
 import '../spaces/server_spaces.dart' show SpaceSyncError, SpaceSyncIssue;
 import '../spaces/space_bridge.dart' show ClosedRunError;
 import 'kemlock/km_api.dart';
@@ -278,6 +280,14 @@ enum SyncProblem {
   /// the next run after the replacement goes through.
   spaceKeysPending,
 
+  /// A server space: the server's chain ends before the one this device accepted, as after a restore from a backup.
+  /// Nothing of the space moves until the person accepts the shorter chain.
+  spaceRolledBack,
+
+  /// A server space: a restore brought back members this device knew as removed. Nothing is written until each is removed
+  /// again or kept.
+  spaceMembersReturned,
+
   /// The sync file this device saw before is gone from the folder. Nothing was written: the server may mean to bring back
   /// entries other devices deleted. The person can be asked, and the sync run again with `allowMissingFile`.
   missing,
@@ -336,7 +346,7 @@ SyncProblem problemOf(Object? error) => switch (error) {
     KmProblem.insecure => SyncProblem.insecure,
     KmProblem.address => SyncProblem.kemlockAddress,
     KmProblem.auth => SyncProblem.sessionEnded,
-    KmProblem.sessionEnded => reason == 'refresh-reuse' ? SyncProblem.sessionReused : SyncProblem.sessionEnded,
+    KmProblem.sessionEnded => reason == 'refresh-token-reuse' ? SyncProblem.sessionReused : SyncProblem.sessionEnded,
     // A run meets it only when it signs in again, on a replica: the person signs in again, with SSO
     KmProblem.ssoRequired => SyncProblem.sessionEnded,
     KmProblem.stale => SyncProblem.conflict,
@@ -351,6 +361,8 @@ SyncProblem problemOf(Object? error) => switch (error) {
   ClosedRunError(:final cause) => problemOf(cause),
   SpaceSyncError(:final issue) => switch (issue) {
     SpaceSyncIssue.cantBeChecked => SyncProblem.spaceCantBeChecked,
+    SpaceSyncIssue.rolledBack => SyncProblem.spaceRolledBack,
+    SpaceSyncIssue.membersReturned => SyncProblem.spaceMembersReturned,
     SpaceSyncIssue.older => SyncProblem.kemlockOlder,
     SpaceSyncIssue.keysPending => SyncProblem.spaceKeysPending,
     SpaceSyncIssue.removals => SyncProblem.removals,
@@ -417,6 +429,7 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
   Object? anchors,
   Map<String, int>? deletedAt,
   bool allowMissingFile = false,
+  Set<String> unsentFiles = const {},
 }) async {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final key = unb64(target.key);
@@ -441,15 +454,18 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
       now: at,
       anchors: anchors,
       deletedAt: deletedAt,
+      // A file that counts as [seen] is the one this device saw last: a deletion here is not older than what it holds
+      seenChanges: count != null && count == seen ? entryChanges(remoteDoc) : null,
     );
+    final written = _withoutUnsent(merged.doc, remoteDoc, unsentFiles);
     // An uncounted file the person let in is written even unchanged, or the next run would stop on it again
-    if (remoteDoc != null && !uncounted && sameDoc(merged.doc, remoteDoc) && _sameAnchors(merged.doc, remoteDoc)) {
+    if (remoteDoc != null && !uncounted && sameDoc(written, remoteDoc) && _sameAnchors(written, remoteDoc)) {
       return (doc: merged.doc, known: merged.known, seq: count ?? seen);
     }
     final base = max(count ?? 0, seen ?? 0);
     final next = base >= maxSyncSeq ? maxSyncSeq : base + 1;
     try {
-      final text = await encryptSyncFile(_counted(merged.doc, next), key, kdf: target.kdf);
+      final text = await encryptSyncFile(_counted(written, next), key, kdf: target.kdf);
       await webDav.writeFile(target.dav, target.file, text, etag: remote?.etag, mustNotExist: remote == null);
       return (doc: merged.doc, known: merged.known, seq: next);
     } on DavError catch (e) {
@@ -463,6 +479,36 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
 /// Whether [a] and [b] carry the same anchors ([syncAnchorsKey]), so a file whose only difference is the anchors a device
 /// brought is still written.
 bool _sameAnchors(SyncDoc a, SyncDoc b) => canonical(a.extra[syncAnchorsKey]) == canonical(b.extra[syncAnchorsKey]);
+
+/// [doc] as it is written while the files [unsent] aren't in the folder, so it never names one the folder lacks: a note
+/// or File item naming one is written as [remote] holds it, or left out when it is new.
+SyncDoc _withoutUnsent(SyncDoc doc, SyncDoc? remote, Set<String> unsent) {
+  if (unsent.isEmpty) return doc;
+  final notes = {for (final note in remote?.notes ?? const <SecureNote>[]) note.id: note};
+  final files = {for (final item in remote?.files ?? const <VaultFile>[]) item.id: item};
+  return SyncDoc(
+    accounts: doc.accounts,
+    backupServices: doc.backupServices,
+    keys: doc.keys,
+    notes: [
+      for (final note in doc.notes)
+        if (!note.files.any((file) => unsent.contains(file.id))) note else ?notes[note.id],
+    ],
+    passkeys: doc.passkeys,
+    keyAccounts: doc.keyAccounts,
+    contacts: doc.contacts,
+    logins: doc.logins,
+    cards: doc.cards,
+    identities: doc.identities,
+    files: [
+      for (final item in doc.files)
+        if (!unsent.contains(item.file.id)) item else ?files[item.id],
+    ],
+    settings: doc.settings,
+    deleted: doc.deleted,
+    extra: doc.extra,
+  );
+}
 
 /// [doc] counting [seq].
 SyncDoc _counted(SyncDoc doc, int seq) => SyncDoc(

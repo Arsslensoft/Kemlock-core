@@ -22,9 +22,11 @@ import 'dart:typed_data';
 
 import '../../../crypto/account/argon2id.dart';
 import '../../../crypto/account/encoding.dart';
+import '../../../crypto/account/first_password.dart';
 import '../../../crypto/account/kx1.dart';
 import '../../../crypto/account/password_wrap.dart';
 import '../../../crypto/account/secret_key.dart';
+import '../../../crypto/account/sig1.dart';
 import '../../../crypto/account/sig2.dart';
 import '../../../crypto/bytes.dart';
 import '../../../crypto/opaque/opaque2_client.dart';
@@ -33,6 +35,7 @@ import '../../../models/json.dart';
 import 'km_account.dart';
 import 'km_api.dart';
 import 'km_auth_api.dart';
+import 'km_fresh_proof.dart';
 import 'km_secret_key_store.dart';
 import 'km_session.dart';
 import 'km_signin.dart' show KmOpaque, KmOpaque2, Opaque2KmOpaque2, checkArgon2Bounds;
@@ -55,6 +58,10 @@ enum KmAccountIssue {
 
   /// A step the server needs a fresh proof for was given none.
   proofNeeded,
+
+  /// The password change was sent and no answer came: it may have been made, and with it the old password and this
+  /// device's session ended. The new password is to be tried first.
+  unconfirmed,
 }
 
 /// A password proof ([body], the last two messages of a fresh OPAQUE login as `{loginState, finalization}`) and the Secret Key
@@ -81,6 +88,7 @@ class KmProfile {
     this.name,
     this.sso = false,
     this.hasPassword = true,
+    this.canSetFirstPassword = false,
     this.pendingEmail,
     this.twoStep = false,
     this.mail = false,
@@ -100,6 +108,7 @@ class KmProfile {
       name: asOptionalString(json['name']),
       sso: json['sso'] == true,
       hasPassword: json['hasPassword'] != false,
+      canSetFirstPassword: json['canSetFirstPassword'] == true,
       pendingEmail: asOptionalString(json['pendingEmail']),
       twoStep: json['twoStep'] == true,
       mail: json['mail'] == true,
@@ -121,6 +130,10 @@ class KmProfile {
 
   /// The account has a master password to change.
   final bool hasPassword;
+
+  /// The account has none at this server and may be given its first ([KmAccountChanges.setFirstPassword]): this server
+  /// took it over from another one.
+  final bool canSetFirstPassword;
 
   /// The address a link was mailed to, while it can still be opened.
   final String? pendingEmail;
@@ -452,6 +465,25 @@ class KmAccountChanges {
     String? email,
     KmHeldSecretKey secretKey = const KmHeldSecretKey(),
     int provedSecretKeyVersion = 0,
+  }) => _credential(
+    '/account/credentials/start',
+    profile,
+    account,
+    password,
+    email: email,
+    secretKey: secretKey,
+    provedSecretKeyVersion: provedSecretKeyVersion,
+  );
+
+  /// [newCredential], with its registration started at [route].
+  Future<Map<String, Object?>> _credential(
+    String route,
+    KmProfile profile,
+    KmAccount account,
+    String password, {
+    String? email,
+    required KmHeldSecretKey secretKey,
+    int provedSecretKeyVersion = 0,
   }) async {
     final protocol = await _checkedProtocol(profile);
     const settings = Argon2idSettings();
@@ -497,7 +529,7 @@ class KmAccountChanges {
       }
       final started = await _call(
         'POST',
-        '/account/credentials/start',
+        route,
         body: {'request': b64urlEncode(request), 'email': ?email, if (protocol == 2) 'authProtocolVersion': 2},
       );
       final response = started['response'];
@@ -582,21 +614,85 @@ class KmAccountChanges {
     _needsProof(profile, proof);
     final reauth = await proveCurrent(profile, current, secretKey: secretKey);
     final credential = await newCredential(profile, account, next, secretKey: secretKey, provedSecretKeyVersion: reauth.secretKeyVersion);
-    final Map<String, Object?> answer;
+    final body = {...reauth.body, ...credential, 'signOutOthers': signOutOthers, 'proof': ?_proofOf(proof)};
     try {
-      answer = await _call(
-        'PUT',
-        '/account/password',
-        body: {...reauth.body, ...credential, 'signOutOthers': signOutOthers, 'proof': ?_proofOf(proof)},
+      await connection.callReplacing<Map<String, Object?>?>(
+        (token) => _api.call('PUT', _server, '/account/password', token: token, body: body),
+        tokensOf: (answer) => switch (answer?['tokens']) {
+          final Map<String, Object?> tokens => KmTokens.fromResponse(tokens, clock().millisecondsSinceEpoch),
+          _ => null,
+        },
       );
     } on KmError catch (e) {
+      if (e.problem == KmProblem.network && !e.handshakeFailed) {
+        throw const KmAccountError(KmAccountIssue.unconfirmed, detail: 'no answer to the password change');
+      }
       throw _wrongPassword(e) ?? e;
     }
-    final tokens = answer['tokens'];
-    if (tokens is Map<String, Object?>) {
-      final kept = KmTokens.fromResponse(tokens, clock().millisecondsSinceEpoch);
-      await connection.replaceTokens(kept);
+  }
+
+  /// Gives an account that has no password at this server its first one ([KmProfile.canSetFirstPassword]). There is no
+  /// password to prove, so the account proves itself with [passkey], a passkey's or security key's answer
+  /// (`KmFreshProof.webauthn`, or `KmFreshProof.later` making one), when it has either; else with a signature by its own
+  /// signing key over this request, which the server takes only from a device that may sign in by its key. The two are
+  /// never sent together. `KmTwoStepApi.proofWebauthnOptions` answers whether there is a passkey or security key to ask.
+  /// An account with a second step on and neither is refused here as [KmAccountIssue.proofNeeded]: it adds a passkey with
+  /// that step first. [KmAccountIssue.unconfirmed] means no answer came and the password may have been set.
+  Future<void> setFirstPassword({
+    required KmProfile profile,
+    required KmAccount account,
+    required String password,
+    KmFreshProof? passkey,
+    KmHeldSecretKey secretKey = const KmHeldSecretKey(),
+  }) async {
+    if (profile.twoStep && passkey == null) throw const KmAccountError(KmAccountIssue.proofNeeded);
+    final credential = await _credential('/account/password/first/start', profile, account, password, secretKey: secretKey);
+    final Map<String, Object?> proved;
+    if (passkey == null) {
+      proved = {'keyProof': await _keyProof(account, credential)};
+    } else {
+      // Made now, after the slow work above: its challenge is short-lived
+      final answer = await kmProofWire(passkey);
+      if (answer == null) throw const KmAccountError(KmAccountIssue.proofNeeded);
+      proved = {'proof': answer};
     }
+    try {
+      await _call('POST', '/account/password/first', body: {...credential, ...proved});
+    } on KmError catch (e) {
+      if (e.problem == KmProblem.network && !e.handshakeFailed) {
+        throw const KmAccountError(KmAccountIssue.unconfirmed, detail: 'no answer to the first password');
+      }
+      rethrow;
+    }
+  }
+
+  /// The signature of [account]'s signing key over what [credential] carries, as `keyProof`.
+  Future<String> _keyProof(KmAccount account, Map<String, Object?> credential) async {
+    final kdf = credential['kdf']! as Map<String, Object?>;
+    final Uint8List message;
+    try {
+      message = firstPasswordMessage(
+        ticket: b64urlDecode(credential['ticket']! as String),
+        upload: b64urlDecode(credential['upload']! as String),
+        wrappedRootKey: b64urlDecode(credential['wrappedRootKey']! as String),
+        salt: b64urlDecode(kdf['salt']! as String),
+        memoryKib: kdf['memoryKib']! as int,
+        iterations: kdf['iterations']! as int,
+        parallelism: kdf['parallelism']! as int,
+        // Left out of the request where they are these
+        secretKeyVersion: credential['secretKeyVersion'] as int? ?? 0,
+        authProtocolVersion: credential['authProtocolVersion'] as int? ?? 1,
+      );
+    } on MalformedException catch (e) {
+      throw KmError(KmProblem.server, message: e.message);
+    }
+    final signature = await DualSig.sign(
+      account.sig1PrivateKey,
+      message,
+      context: SignContext.firstPassword,
+      suite: SigSuite.fromPublicKeyLength(account.sig1PublicKey.length),
+    );
+    return b64urlEncode(signature);
   }
 
   /// Asks to change the sign-in address to [newEmail]: the server mails a link to it and changes nothing until it is

@@ -95,9 +95,12 @@ class AttachmentSync {
 
   /// Steps 1 and 2: lists the folder and uploads each of [local]'s files
   /// this phone has and the folder lacks, or holds cut short. Throws, before
-  /// the document is written, when an upload fails. Returns the names the
+  /// the document is written, when an upload fails. With [failed], the ids of
+  /// the files that didn't go up are added to it instead, for a document that
+  /// leaves their items out: after one failure no other file is tried, so a
+  /// line that can't carry them holds the run up once. Returns the names the
   /// folder holds now.
-  Future<Set<String>> upload(DavAccount dav, Lists local, {String? scope}) async {
+  Future<Set<String>> upload(DavAccount dav, Lists local, {String? scope, Set<String>? failed}) async {
     final files = attachmentsOf(local).toList();
     if (files.isEmpty) return const {};
     final listed = {for (final entry in await webDav.listFolder(dav)) entry.name: entry.size};
@@ -108,10 +111,20 @@ class AttachmentSync {
       final Uint8List? sealed = await store.readSealed(vaultId, storageKey(file.id, scope: scope));
       // Not on this phone either: another phone has it to upload
       if (sealed == null) continue;
-      if (names.contains(name)) {
-        await webDav.replaceBytes(dav, name, sealed);
-      } else {
-        await webDav.writeBytesIfAbsent(dav, name, sealed);
+      if (failed != null && failed.isNotEmpty) {
+        failed.add(file.id);
+        continue;
+      }
+      try {
+        if (names.contains(name)) {
+          await webDav.replaceBytes(dav, name, sealed);
+        } else {
+          await webDav.writeBytesIfAbsent(dav, name, sealed);
+        }
+      } on DavError {
+        if (failed == null) rethrow;
+        failed.add(file.id);
+        continue;
       }
       names.add(name);
     }
@@ -122,7 +135,7 @@ class AttachmentSync {
   /// cut short (a server that keeps the part it got), which would never be written again. Only a copy of this phone that is
   /// the size the entry says counts as the truth, so an entry that names a wrong size never makes the file go up on every run.
   Future<bool> _cutShort(NoteAttachment file, int? size, {String? scope}) async {
-    if (size == null || file.size < 0 || file.size > attachmentSizeLimit) return false;
+    if (size == null || file.size < 0 || file.size > attachmentReadLimit) return false;
     final whole = kma1Length(file.size);
     if (size >= whole) return false;
     final sealed = await store.readSealed(vaultId, storageKey(file.id, scope: scope));
@@ -134,11 +147,11 @@ class AttachmentSync {
   /// doesn't have it. Throws a [DavError] when the folder can't be read, and an [AttachmentDamagedError] for a file that doesn't
   /// open or isn't the one the entry names (it is not stored then).
   Future<Uint8List?> fetch(DavAccount dav, NoteAttachment file, {String? scope}) async {
-    if (file.size < 0 || file.size > attachmentSizeLimit) throw const AttachmentDamagedError('the entry names a size no file has');
+    if (file.size < 0 || file.size > attachmentReadLimit) throw const AttachmentDamagedError('the entry names a size no file has');
     final sealed = await webDav.readBytes(
       dav,
       syncedFileName(file.id),
-      maxBytes: kma1Length(file.size > 0 ? file.size : attachmentSizeLimit),
+      maxBytes: kma1Length(file.size > 0 ? file.size : attachmentReadLimit),
     );
     if (sealed == null) return null;
     final plain = await kma1Decrypt(sealed, unb64(file.key));

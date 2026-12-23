@@ -266,6 +266,8 @@ class _TwoCollectionRig {
           this.compared = true;
         }
       },
+      loadRestores: (_) async => const [],
+      saveRestore: (_, _) async {},
       chainCrypto: const FakeChainCrypto(),
       manifestCrypto: _FakeSpaceManifestCrypto({b64urlEncode(callerSig1Private): caller.bundle.sig1PublicKey}),
       signRecord: (entry, _) async => SignedChainEntry(entry, fakeSignature(caller.bundle.sig1PublicKey, 'space-chain', entry.bytes)),

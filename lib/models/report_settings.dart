@@ -6,13 +6,14 @@
 ///   "id": "<settingsItemId>",
 ///   "leakCheck":       { "value": false, "changedAt": 0 },
 ///   "listRefresh":     { "value": false, "changedAt": 0 },
-///   "oldPasswordDays": { "value": 365,   "changedAt": 0 }
+///   "oldPasswordDays": { "value": 365,   "changedAt": 0 },
+///   "chainedSpaces":   ["<space id>"]
 /// }
 /// ```
 ///
 /// Each field merges on its own: the later `changedAt` wins, and on a tie the value that sends less over the network does.
 /// Fields this version doesn't know are kept. Nothing is written until the person changes a setting, so an account with no
-/// item has the defaults.
+/// item has the defaults. `chainedSpaces`, the spaces a client saw a chain for, only grows: two copies' lists merge as one.
 library;
 
 import 'dart:convert';
@@ -56,6 +57,7 @@ class ReportSettings implements VaultEntry<ReportSettings> {
     this.leakCheck = const SettingValue(false, 0),
     this.listRefresh = const SettingValue(false, 0),
     this.oldPasswordDays = const SettingValue(defaultOldPasswordDays, 0),
+    this.chainedSpaces = const [],
     this.extra = const {},
   });
 
@@ -67,10 +69,11 @@ class ReportSettings implements VaultEntry<ReportSettings> {
     leakCheck: _flag(json['leakCheck']),
     listRefresh: _flag(json['listRefresh']),
     oldPasswordDays: _days(json['oldPasswordDays']),
+    chainedSpaces: _spaces(json['chainedSpaces']),
     extra: extraKeys(json, _keys),
   );
 
-  static const _keys = {'id', 'leakCheck', 'listRefresh', 'oldPasswordDays'};
+  static const _keys = {'id', 'leakCheck', 'listRefresh', 'oldPasswordDays', 'chainedSpaces'};
 
   /// Whether Pwned Passwords is asked about the vault's passwords. Each device still needs its own confirmation before the first
   /// request (see `LeakCheckConfirmation`).
@@ -81,6 +84,9 @@ class ReportSettings implements VaultEntry<ReportSettings> {
 
   /// The age in days at which a password is old; 0 turns the check off.
   final SettingValue<int> oldPasswordDays;
+
+  /// The ids of the spaces that have had a chain, sorted: a space listed here and served with no chain is refused.
+  final List<String> chainedSpaces;
 
   @override
   final String id;
@@ -120,6 +126,7 @@ class ReportSettings implements VaultEntry<ReportSettings> {
     'leakCheck': leakCheck.toJson(),
     'listRefresh': listRefresh.toJson(),
     'oldPasswordDays': oldPasswordDays.toJson(),
+    if (chainedSpaces.isNotEmpty) 'chainedSpaces': chainedSpaces,
     ...extra,
   };
 
@@ -135,6 +142,7 @@ class ReportSettings implements VaultEntry<ReportSettings> {
     oldPasswordDays: oldPasswordDays == null || oldPasswordDays == this.oldPasswordDays.value
         ? this.oldPasswordDays
         : SettingValue(oldPasswordDays < 0 ? 0 : oldPasswordDays, now, extra: this.oldPasswordDays.extra),
+    chainedSpaces: chainedSpaces,
     extra: extra,
   );
 
@@ -149,6 +157,7 @@ class ReportSettings implements VaultEntry<ReportSettings> {
       leakCheck: _pick(leakCheck, other.leakCheck, (a, b) => !a && b),
       listRefresh: _pick(listRefresh, other.listRefresh, (a, b) => !a && b),
       oldPasswordDays: _pick(oldPasswordDays, other.oldPasswordDays, (a, b) => a < b),
+      chainedSpaces: _sorted({...chainedSpaces, ...other.chainedSpaces}),
       extra: {...earlier.extra, ...later.extra},
     );
   }
@@ -176,6 +185,11 @@ SettingValue<T> _pick<T extends Object>(SettingValue<T> a, SettingValue<T> b, bo
   if (lessSent(b.value, a.value)) return b;
   return jsonEncode(a.toJson()).compareTo(jsonEncode(b.toJson())) >= 0 ? a : b;
 }
+
+List<String> _spaces(Object? json) =>
+    json is List<Object?> ? _sorted({...json.whereType<String>().where((id) => id.isNotEmpty)}) : const [];
+
+List<String> _sorted(Set<String> ids) => ids.toList()..sort();
 
 SettingValue<bool> _flag(Object? json) {
   if (json is Map<String, Object?> && json['value'] is bool) {

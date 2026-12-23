@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show InputMemoryStream, ZLibDecoderWeb, ZLibEncoderWeb;
@@ -26,7 +27,9 @@ import '../models/vault_key.dart';
 //  3. PBKDF2-SHA256 (200,000 rounds) derives an AES-256-GCM key from the
 //     transfer password, which encrypts the compressed JSON.
 //  4. salt (16) || iv (12) || ciphertext is split into chunks of at most
-//     2,048 bytes, one per QR code: `BMC1:<index>/<total>:<base64url>`.
+//     1,000 bytes, one per QR code: `BMC1:<index>/<total>:<base64url>`. A vault
+//     that would need more than [maxQrChunks] of those takes larger chunks, up
+//     to 2,048 bytes. A reader takes a chunk of any size.
 //
 // A plain transfer skips 2 and 3 and starts its chunks with `BMCP`.
 //
@@ -47,6 +50,11 @@ import '../models/vault_key.dart';
 
 const qrMagic = 'BMC1';
 const qrMagicPlaintext = 'BMCP';
+
+/// What one code holds, few enough bytes for a phone's camera to read it from a screen.
+const _bytesPerChunk = 1000;
+
+/// What one code holds at most, where codes of [_bytesPerChunk] would be more than a reader takes.
 const _maxBytesPerChunk = 2048;
 const _pbkdf2Iterations = 200000;
 
@@ -298,14 +306,16 @@ Uint8List _compactJson(List<OtpAccount> allAccounts, List<BackupService> allBack
 }
 
 List<String> _chunk(Uint8List bytes, String magic) {
-  final total = bytes.isEmpty ? 1 : (bytes.length / _maxBytesPerChunk).ceil();
-  // A reader takes no more codes than this, and a code can't say a larger total
-  if (total > maxQrChunks) throw const QrTransferTooLarge();
+  // The larger codes only where the small ones are too many, so that no vault that moved before is refused now
+  final size = max(_bytesPerChunk, (bytes.length / maxQrChunks).ceil());
+  // A reader takes no more codes than [maxQrChunks], and a code can't say a larger total
+  if (size > _maxBytesPerChunk) throw const QrTransferTooLarge();
+  final total = bytes.isEmpty ? 1 : (bytes.length / size).ceil();
   final tot = total.toString().padLeft(2, '0');
   return [
     for (var i = 0; i < total; i++)
       '$magic:${(i + 1).toString().padLeft(2, '0')}/$tot:'
-          '${b64url(bytes.sublist(i * _maxBytesPerChunk, ((i + 1) * _maxBytesPerChunk).clamp(0, bytes.length)))}',
+          '${b64url(bytes.sublist(i * size, min((i + 1) * size, bytes.length)))}',
   ];
 }
 

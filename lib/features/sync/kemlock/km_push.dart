@@ -81,10 +81,13 @@ Future<KmPushResult> kmPushItemWithFiles({
     current = named;
     try {
       last = await write(named, last.revision);
-    } catch (_) {
-      // The item does not name what just went up (another device wrote it, or the write failed): remove those files, and
-      // only those; the ones the item already names stay, so a retry loses nothing
-      await files.discard(kmNewFileIds({itemId: _fileIds(trusted)}, {itemId: _fileIds(named)}));
+    } catch (error) {
+      // A refused write (another device wrote the item) leaves it not naming what just went up: remove those files, and
+      // only those; the ones the item already names stay, so a retry loses nothing. After a lost answer the item may
+      // name them, so they stay
+      if (kmWriteRefused(error)) {
+        await files.discard(kmNewFileIds({itemId: _fileIds(trusted)}, {itemId: _fileIds(named)}));
+      }
       rethrow;
     }
   }

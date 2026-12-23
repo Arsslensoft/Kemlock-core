@@ -8,7 +8,7 @@ alone says nothing. Every place below holds the same bytes.
 
 `KMA1` is fixed (`lib/crypto/attachment_core.dart`, fixture `test/fixtures/attachments/kma1.json`): `"KMA1"`, an 8-byte nonce prefix,
 then 64 KiB chunks of AES-256-GCM, the last chunk marked in its associated data. A file of `n` plain bytes is `kma1Length(n)` bytes.
-The most a file holds is 50 MiB (`attachmentSizeLimit`), the same as Kemlock Server's limit, and a note holds at most 100.
+A phone or the extension attaches at most 50 MiB (`attachmentSizeLimit`). A file of up to 100 MiB (`attachmentReadLimit`, Kemlock Server's limit, which the web vault attaches up to) opens and syncs. A note holds at most 100 files.
 
 ## WebDAV sync (`lib/features/sync/attachment_sync.dart`)
 

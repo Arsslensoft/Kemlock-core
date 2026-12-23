@@ -10,6 +10,7 @@ import 'package:kemlock_core/crypto/bytes.dart';
 import 'package:kemlock_core/features/sync/attachment_sync.dart';
 import 'package:kemlock_core/features/sync/space_bridge_run.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
+import 'package:kemlock_core/features/sync/sync_crypto.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/features/sync/sync_personal.dart';
 import 'package:kemlock_core/features/sync/webdav.dart';
@@ -144,6 +145,34 @@ void main() {
     });
   });
 
+  test('a file that cannot go up leaves its item out of the document, and everything else still syncs', () async {
+    final a = await attach(100);
+    final target = SyncTarget(dav: dav, file: 'backmycodes-sync.json', key: b64(randomBytes(32)));
+    final local = Lists(
+      notes: [
+        _note('plain', const []),
+        _note('n1', [a.entry]),
+      ],
+    );
+    server.respond = (request) async => request.method == 'PUT' && request.url.path.endsWith(syncedFileName(a.entry.id))
+        ? throw StateError('the line gave up')
+        : server.handle(request);
+
+    final run = await runWebDavScope(
+      webDav: WebDav(server.client),
+      target: target,
+      local: local,
+      state: const ScopeState(known: []),
+      now: 1000,
+      files: sync,
+    );
+
+    expect(run.doc.notes.map((note) => note.id), unorderedEquals(['plain', 'n1']), reason: 'this device keeps both');
+    final written = await decryptSyncFile((await WebDav(server.client).readFile(dav, target.file))!.text, unb64(target.key));
+    expect(written.notes.map((note) => note.id), ['plain']);
+    expect(run.state['unsentFiles'], [a.entry.id]);
+  });
+
   group('fetching on demand', () {
     test('reads the file, keeps it once it opens, and gives it back', () async {
       final a = await attach(3000);
@@ -187,7 +216,7 @@ void main() {
     });
 
     test('refuses an entry that names a size no file has, before it asks the folder', () async {
-      final entry = NoteAttachment(id: 'x', name: 'x', size: attachmentSizeLimit + 1, key: b64(randomBytes(32)), addedAt: 1);
+      final entry = NoteAttachment(id: 'x', name: 'x', size: attachmentReadLimit + 1, key: b64(randomBytes(32)), addedAt: 1);
 
       await expectLater(sync.fetch(dav, entry), throwsA(isA<AttachmentDamagedError>()));
       expect(server.requests, isEmpty);
@@ -423,7 +452,8 @@ void main() {
         local: local,
         state: const ScopeState(known: []),
         now: 1000,
-        server: (lists, state) async => (doc: listsAsDoc(lists), known: const <String>[], state: const <String, Object?>{}, skipped: 0),
+        server: (lists, state) async =>
+            (doc: listsAsDoc(lists), known: const <String>[], state: const <String, Object?>{}, skipped: 0, takenIds: const <String>[]),
         files: sync,
       );
 

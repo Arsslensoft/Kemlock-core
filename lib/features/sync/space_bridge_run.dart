@@ -52,6 +52,7 @@ typedef BridgedRun = ({
   List<String> known,
   Map<String, Object?> state,
   int skipped,
+  List<String> takenIds,
   BridgeSignal? signal,
   SpaceCopyClosed? reason,
   Object? failure,
@@ -107,6 +108,7 @@ Future<BridgedRun> runBridged({
         known: state.known,
         state: state.extra,
         skipped: 0,
+        takenIds: const <String>[],
         signal: BridgeSignal.closed,
         reason: closed.reason,
         failure: closed.cause,
@@ -117,7 +119,16 @@ Future<BridgedRun> runBridged({
     // which came first.
     try {
       final alone = await readWebDavOnce(webDav, target, local, state, now);
-      return (doc: alone.doc, known: alone.known, state: alone.state, skipped: 0, signal: null, reason: null, failure: failure);
+      return (
+        doc: alone.doc,
+        known: alone.known,
+        state: alone.state,
+        skipped: 0,
+        takenIds: const <String>[],
+        signal: null,
+        reason: null,
+        failure: failure,
+      );
     } catch (_) {
       throw failure!;
     }
@@ -134,6 +145,7 @@ Future<BridgedRun> runBridged({
         known: alone.known,
         state: alone.state,
         skipped: 0,
+        takenIds: const <String>[],
         signal: BridgeSignal.uncompared,
         reason: null,
         failure: const SpaceSyncError(SpaceSyncIssue.cantBeChecked, detail: 'no fingerprint was compared for this space on this account'),
@@ -144,6 +156,7 @@ Future<BridgedRun> runBridged({
         known: state.known,
         state: state.extra,
         skipped: 0,
+        takenIds: const <String>[],
         signal: BridgeSignal.uncompared,
         reason: null,
         failure: e,
@@ -158,6 +171,7 @@ Future<BridgedRun> runBridged({
       known: state.known,
       state: state.extra,
       skipped: 0,
+      takenIds: const <String>[],
       signal: taken.signal,
       reason: taken.reason,
       failure: null,
@@ -170,6 +184,7 @@ Future<BridgedRun> runBridged({
       known: served.known,
       state: taken.state,
       skipped: served.skipped,
+      takenIds: served.takenIds,
       signal: BridgeSignal.closed,
       reason: taken.reason,
       failure: null,
@@ -188,9 +203,10 @@ Future<BridgedRun> runBridged({
   } catch (e) {
     return (
       doc: served.doc,
-      known: served.known,
+      known: _withFileIds(served.known, served.takenIds, state.known),
       state: taken.state,
       skipped: served.skipped,
+      takenIds: served.takenIds,
       signal: taken.signal,
       reason: taken.reason,
       failure: e,
@@ -205,6 +221,7 @@ Future<BridgedRun> runBridged({
       known: file.known,
       state: file.state,
       skipped: served.skipped,
+      takenIds: served.takenIds,
       signal: taken.signal,
       reason: taken.reason,
       failure: null,
@@ -218,11 +235,13 @@ Future<BridgedRun> runBridged({
     );
     final next = takeBridgeSignal(again.state);
     if (next.signal != BridgeSignal.gone) {
+      final takenIds = {...served.takenIds, ...again.takenIds}.toList();
       return (
         doc: again.doc,
-        known: again.known,
+        known: _withFileIds(again.known, takenIds, file.known),
         state: next.state,
         skipped: again.skipped,
+        takenIds: takenIds,
         signal: next.signal ?? taken.signal,
         reason: next.reason ?? taken.reason,
         failure: null,
@@ -241,10 +260,22 @@ Future<BridgedRun> runBridged({
     known: file.known,
     state: file.state,
     skipped: served.skipped,
+    takenIds: served.takenIds,
     signal: closedNow == null ? taken.signal : BridgeSignal.closed,
     reason: closedNow ?? taken.reason,
     failure: failure,
   );
+}
+
+/// [known] with the ids of [takenIds] the file holds, which [inFile] lists. The space's server doesn't hold them, but the file
+/// does: once the host has given such an entry a new id, the old one is deleted from the file only while the scope knows it.
+List<String> _withFileIds(List<String> known, List<String> takenIds, List<String> inFile) {
+  final held = {...inFile};
+  return [
+    ...known,
+    for (final id in takenIds)
+      if (held.contains(id) && !known.contains(id)) id,
+  ];
 }
 
 /// Reads the file once and merges it into [local], writing nothing: what a joining phone does with the copy it found, and a bridged

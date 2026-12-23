@@ -30,6 +30,7 @@ class KeePassAttachment {
 class KeePassEntry {
   const KeePassEntry({
     required this.strings,
+    this.uuid = '',
     this.tags = const [],
     this.created,
     this.modified,
@@ -40,6 +41,9 @@ class KeePassEntry {
   });
 
   final List<KeePassString> strings;
+
+  /// The entry's id as the XML holds it (Base64 of 16 bytes), which a field reference names; '' when there is none.
+  final String uuid;
   final List<String> tags;
 
   /// Epoch ms, when the database says.

@@ -72,6 +72,22 @@ void main() {
       expect(cardStubSerials(keyFixture('gnupg/ed25519-protected.secret.gpg')), isEmpty);
     });
 
+    test('keeps the secret of a key that did not go to the card', () {
+      final secret = keyFixture('gnupg/ed25519.secret.gpg');
+      final stub = cardStubKey(public, cardAid: aid, onCard: [info.subkeys.single.fingerprint], keepSecretsOf: secret);
+
+      expect(readPackets(stub).first.encoded, readPackets(secret).first.encoded);
+      expect(cardStubSerials(stub).keys, [info.subkeys.single.fingerprintHex]);
+      expect(parseKeyPacket(readPackets(stub).first).isStub, isFalse);
+    });
+
+    test('keeps nothing of a key that went to the card', () {
+      final secret = keyFixture('gnupg/ed25519.secret.gpg');
+      final onCard = [info.primary.fingerprint, info.subkeys.single.fingerprint];
+
+      expect(cardStubKey(public, cardAid: aid, onCard: onCard, keepSecretsOf: secret), keyFixture('gnupg/card/stub-ed25519.gpg'));
+    });
+
     test('is made from a public key only', () {
       expect(() => cardStubKey(keyFixture('gnupg/ed25519.secret.gpg'), cardAid: aid, onCard: const []), throwsArgumentError);
     });

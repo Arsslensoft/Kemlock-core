@@ -112,7 +112,7 @@ class KmError implements Exception {
   /// The server's own words, for logs.
   final String? message;
 
-  /// For [KmProblem.sessionEnded]: why, as the server said (`refresh-reuse`, `signed-out`, …).
+  /// For [KmProblem.sessionEnded]: why, as the server said (`refresh-token-reuse`, `signed-out`, …).
   final String? reason;
 
   /// For [KmProblem.ssoRequired]: the space that requires single sign-on.
@@ -417,7 +417,24 @@ class KmWireItem {
     this.deletedAt,
     this.collectionId,
     this.held = false,
+    this.writer,
+    this.writerKeyVersion,
+    this.writeSignature,
   });
+
+  /// [item] as it goes on the wire, unsigned: `KmItemSigner.signed` signs it.
+  factory KmWireItem.of(Kem1Item item, {String? collectionId}) => KmWireItem(
+    id: item.id,
+    owner: item.owner.toWire(),
+    kind: item.kind,
+    format: kem1Format,
+    revision: item.revision,
+    keyVersion: item.keyVersion,
+    deleted: item.deleted,
+    ciphertext: item.ciphertext,
+    itemKey: item.itemKey,
+    collectionId: collectionId,
+  );
 
   /// Reads one item of an answer. A field of the wrong type, an id that isn't a UUID, base64url that
   /// isn't canonical, or a tombstone that carries a ciphertext is a [FormatException].
@@ -443,8 +460,12 @@ class KmWireItem {
     final itemKey = json['itemKey'];
     if (deleted && (ciphertext != null || itemKey != null)) throw const FormatException('a tombstone carries no ciphertext');
     if (!deleted && ciphertext is! String) throw const FormatException('an item carries a ciphertext');
+    final signature = _writeSignature(json);
     try {
       return KmWireItem(
+        writer: signature?.writer,
+        writerKeyVersion: signature?.version,
+        writeSignature: signature?.signature,
         id: id,
         owner: string('owner'),
         kind: string('kind'),
@@ -492,11 +513,46 @@ class KmWireItem {
   /// server: to confirm (the name of the field)
   final bool held;
 
+  /// The account that signed this write (docs/crypto.md, "Signed item writes"); with [writerKeyVersion] and
+  /// [writeSignature], all or none. Null for an unsigned write.
+  final String? writer;
+  final int? writerKeyVersion;
+  final Uint8List? writeSignature;
+
   /// Whether this version opens items of this format.
   bool get isKem1 => format == kem1Format;
 
-  /// The item as `kem1` reads it; a [MalformedException] when it isn't one.
-  Kem1Item toKem1() => Kem1Item.fromJson(toJson());
+  /// Whether the item carries a write signature, which says nothing of whether it verifies.
+  bool get isSigned => writer != null && writerKeyVersion != null && writeSignature != null;
+
+  /// The same item with its write signature, and with [collectionId] when given.
+  KmWireItem signedBy({required String writer, required int writerKeyVersion, required Uint8List writeSignature, String? collectionId}) =>
+      KmWireItem(
+        id: id,
+        owner: owner,
+        kind: kind,
+        format: format,
+        revision: revision,
+        keyVersion: keyVersion,
+        deleted: deleted,
+        ciphertext: ciphertext,
+        itemKey: itemKey,
+        deletedAt: deletedAt,
+        collectionId: collectionId ?? this.collectionId,
+        held: held,
+        writer: writer,
+        writerKeyVersion: writerKeyVersion,
+        writeSignature: writeSignature,
+      );
+
+  /// The item as `kem1` reads it; a [MalformedException] when it isn't one. The write signature is no part of the
+  /// envelope.
+  Kem1Item toKem1() => Kem1Item.fromJson(
+    toJson()
+      ..remove('writer')
+      ..remove('writerKeyVersion')
+      ..remove('writeSignature'),
+  );
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -508,7 +564,24 @@ class KmWireItem {
     if (ciphertext != null) 'ciphertext': b64urlEncode(ciphertext!),
     if (itemKey != null) 'itemKey': b64urlEncode(itemKey!),
     'deleted': deleted,
+    if (isSigned) ...{'writer': writer, 'writerKeyVersion': writerKeyVersion, 'writeSignature': b64urlEncode(writeSignature!)},
   };
+}
+
+/// The write signature an item of an answer carries, or null. All three members or none: a part of one, or one that
+/// can't be read, counts as none, so the item is judged as unsigned.
+({String writer, int version, Uint8List signature})? _writeSignature(Map<String, Object?> json) {
+  final writer = json['writer'];
+  final version = json['writerKeyVersion'];
+  final signature = json['writeSignature'];
+  if (writer is! String || !isUuidText(writer) || version is! int || version < 0 || version > 0xffffffff || signature is! String) {
+    return null;
+  }
+  try {
+    return (writer: writer, version: version, signature: b64urlDecode(signature));
+  } on MalformedException {
+    return null;
+  }
 }
 
 /// The versions of one item that two servers wrote apart: they sit beside the item the page lists, its head.
@@ -540,6 +613,31 @@ class KmSiblingSet {
 
   /// The versions held beside the head, each with its own revision and ciphertext.
   final List<KmWireItem> versions;
+}
+
+/// Watches one read of the changes, and stops one that would never end or brings more than a vault holds: a page that
+/// says more follow but holds nothing or doesn't move the cursor, or more items or bytes than [maxItems] and [maxBytes].
+class KmPageGuard {
+  KmPageGuard({this.maxItems = KmApi.maxSyncItems, this.maxBytes = KmApi.maxSyncBytes});
+
+  final int maxItems;
+  final int maxBytes;
+  var _items = 0;
+  var _bytes = 0;
+
+  /// Takes [page] in, which was asked with the cursor [since].
+  void check(KmSyncPage page, {String? since}) {
+    if (page.more && (page.items.isEmpty || page.cursor == since)) {
+      throw const KmError(KmProblem.server, message: 'the server keeps saying more follows');
+    }
+    _items += page.items.length;
+    for (final item in page.items) {
+      _bytes += item.ciphertext?.length ?? 0;
+    }
+    if (_items > maxItems || _bytes > maxBytes) {
+      throw const KmError(KmProblem.server, message: 'the server sends more than a vault holds');
+    }
+  }
 }
 
 /// One page of the delta.
@@ -620,6 +718,16 @@ class KmApi {
 
   /// The most items one batch carries, the server's limit.
   static const batchSize = 500;
+
+  /// The most items one read of the changes brings, deletions included: far more than a vault holds, and few enough to
+  /// keep in memory.
+  static const maxSyncItems = 100000;
+
+  /// The most bytes of ciphertext one read of the changes brings.
+  static const maxSyncBytes = 256 * 1024 * 1024;
+
+  /// About the most bytes of one batch: the server takes 6 MiB, and a slow line should get one through in time.
+  static const batchBytes = 1024 * 1024;
 
   /// A cursor longer than this goes in the body of a POST, not in the URL.
   static const postCursorLength = 1500;
@@ -874,11 +982,14 @@ class KmApi {
   /// and `tagVersion` (the server takes both or neither, and drops them when server matching is off for the owner
   /// or they were made under another key version: the item is written either way). Returns the items as stored and
   /// the ids of those whose tags the server stored. A write with no entry in [tags] clears the item's tags there.
+  /// [signed] gives the signed form of a write by item id: its `writer`, `writerKeyVersion` and `writeSignature`
+  /// go beside the item.
   Future<({List<KmWireItem> items, Set<String> tagged})> batchTagged(
     Uri server,
     String token,
     List<KmWrite> writes, {
     Map<String, KmTagSet> tags = const {},
+    Map<String, KmWireItem> signed = const {},
   }) async {
     if (writes.isEmpty || writes.length > batchSize) throw ArgumentError.value(writes.length, 'writes', 'between 1 and $batchSize');
     final res = await _send(
@@ -890,10 +1001,12 @@ class KmApi {
           for (final write in writes)
             {
               'expectedRevision': write.expected,
-              'item': {...write.item.toJson(), ..._tagFields(tags[write.item.id])},
+              'item': {...write.item.toJson(), ..._signatureFields(signed[write.item.id]), ..._tagFields(tags[write.item.id])},
             },
         ],
       },
+      // The answer repeats every item written
+      maxBytes: maxPageBytes,
     );
     final json = _expect(res);
     final items = json['items'];
@@ -1143,6 +1256,11 @@ bool _isInvalidToken(http.Response res) {
   return challenge != null && _dpopInvalidToken.hasMatch(challenge);
 }
 
+/// The signature members of [item], which a write of an item carries beside it; none for an unsigned one.
+Map<String, Object?> _signatureFields(KmWireItem? item) => item == null || !item.isSigned
+    ? const {}
+    : {'writer': item.writer, 'writerKeyVersion': item.writerKeyVersion, 'writeSignature': b64urlEncode(item.writeSignature!)};
+
 /// `tags` and `tagVersion` of [set], which an item of a write carries beside its ciphertext; none for no tags.
 Map<String, Object?> _tagFields(KmTagSet? set) => set == null
     ? const {}
@@ -1237,28 +1355,176 @@ bool kmCarriesLoginState(Object? body) {
   return false;
 }
 
-/// Calls the API with a live access token: renews it when it is about to end, or when the server
-/// refuses it, and keeps each new session before the request that uses it, so a crash never leaves
-/// the phone holding a refresh token the server has already used (which ends the session).
-/// One renewal runs at a time: a second caller waits for it.
-class KmConnection {
-  KmConnection({required this.api, required this.server, required this._session, required this.save, this.clock = DateTime.now});
-
-  final KmApi api;
-  final Uri server;
+/// The tokens of one session on one server, shared by every connection to it, so one renewal runs at a time whoever
+/// asks. A refresh token is used once: two renewals of one token end the session (docs/api.md), so a host keeps one
+/// holder per server and hands it to each [KmConnection].
+///
+/// [load] reads the session as it is stored: it is read again before a renewal and before a request that the server
+/// refused is run again, since another host of the vault (a sign-out, a new sign-in, another isolate) may have
+/// written it. It answers null when the session was forgotten, and throws when it ended.
+class KmSessionHolder {
+  KmSessionHolder(this._session, {required this.save, this.load});
 
   /// Stores a session whose tokens were renewed, sealed, before it is used.
   final Future<void> Function(KmSession session) save;
-  final DateTime Function() clock;
+  final Future<KmSession?> Function()? load;
 
   KmSession _session;
   Future<void>? _renewing;
 
+  /// How often the tokens changed, so a slow read of the store doesn't put an older session back.
+  var _changes = 0;
+
   /// The session as it is now.
   KmSession get session => _session;
 
+  /// The renewal or the replacement ([KmConnection.callReplacing]) under way, its save included; null when there is none.
+  Future<void>? get renewing => _replacing ?? _renewing;
+
+  /// Takes what the store holds now, unless a renewal is writing it.
+  Future<void> reread() async {
+    final load = this.load;
+    if (load == null || _renewing != null) return;
+    final seen = _changes;
+    final stored = await load();
+    if (stored != null && seen == _changes && _renewing == null) _session = stored;
+  }
+
+  /// A request under way whose answer holds new tokens ([KmConnection.callReplacing]); null when there is none. It
+  /// never fails.
+  Future<void>? _replacing;
+
+  /// Runs [action], which asks for new tokens in place of these and keeps them ([_replace]). A renewal that already runs
+  /// ends first, and none starts until [action] is done.
+  Future<T> _whileReplacing<T>(Future<T> Function() action) async {
+    while (_replacing != null) {
+      await _replacing;
+    }
+    final done = Completer<void>();
+    _replacing = done.future;
+    try {
+      try {
+        await _renewing;
+      } catch (_) {
+        // Its own caller is told; what it means for these tokens, the server says to [action]
+      }
+      return await action();
+    } finally {
+      _replacing = null;
+      done.complete();
+    }
+  }
+
+  /// Saves the session with [tokens] before memory holds it. A session that was forgotten meanwhile isn't put back, and one
+  /// signed in anew stands. One marked as ended goes on: the server has just given it these.
+  Future<void> _replace(KmTokens tokens) => _run(() async {
+    KmSession? stored = _session;
+    try {
+      if (load case final load?) stored = await load();
+    } on KmError catch (e) {
+      if (e.problem != KmProblem.sessionEnded) rethrow;
+    }
+    if (stored == null) return;
+    if (stored.tokens.refresh != _session.tokens.refresh) {
+      _take(stored);
+      return;
+    }
+    final next = _session.withTokens(tokens);
+    await save(next);
+    _take(next);
+  });
+
+  void _take(KmSession next) {
+    _session = next;
+    _changes++;
+  }
+
+  Future<void> _run(Future<void> Function() action) {
+    Future<void>? run;
+    run = action().whenComplete(() {
+      if (identical(_renewing, run)) _renewing = null;
+    });
+    return _renewing = run;
+  }
+
+  /// Renews the tokens whose access token [used] was about to end or was refused. Nothing is done when they were
+  /// renewed since, and a second caller waits for the renewal that runs.
+  Future<void> _renew(KmApi api, Uri server, KmSession used, DateTime Function() clock) {
+    final replacing = _replacing;
+    if (replacing != null) return replacing.then((_) => _renew(api, server, used, clock));
+    if (_session.tokens.refresh != used.tokens.refresh) return Future.value();
+    return _renewing ?? _run(() => _doRenew(api, server, used, clock));
+  }
+
+  /// The stored session, with [KmError] `sessionEnded` when it was forgotten: a renewal then must not put it back.
+  Future<KmSession> _stored() async {
+    final load = this.load;
+    if (load == null) return _session;
+    final stored = await load();
+    if (stored == null) throw const KmError(KmProblem.sessionEnded, reason: 'signed-out');
+    return stored;
+  }
+
+  Future<void> _doRenew(KmApi api, Uri server, KmSession used, DateTime Function() clock, {bool again = false}) async {
+    final held = await _stored();
+    if (held.tokens.refresh != used.tokens.refresh) {
+      _take(held);
+      // Renewed elsewhere, and still good: nothing to renew
+      if (clock().millisecondsSinceEpoch + KmConnection.margin.inMilliseconds < held.tokens.accessExpiresAt) return;
+    }
+    final refresh = _session.tokens.refresh;
+    final KmTokens tokens;
+    try {
+      tokens = await api.refresh(server, refresh);
+    } on KmError catch (e) {
+      // The answer may be all that was lost, and the token used with it: the server takes it again from the same key,
+      // so it is asked once more now rather than at the next request. A 5xx says no more: a proxy may answer one after
+      // the server renewed
+      if (!again && ((e.problem == KmProblem.network && !e.handshakeFailed) || e.status >= 500)) {
+        return _doRenew(api, server, used, clock, again: true);
+      }
+      // A refresh token the server doesn't know is a session that is over
+      if (e.problem == KmProblem.auth) throw KmError(KmProblem.sessionEnded, status: e.status, message: e.message, reason: 'expired');
+      rethrow;
+    }
+    // Signed out or signed in again while the request was out: that session stands
+    final now = await _stored();
+    if (now.tokens.refresh != refresh) {
+      _take(now);
+      return;
+    }
+    final next = _session.withTokens(tokens);
+    await save(next);
+    _take(next);
+  }
+}
+
+/// Calls the API with a live access token: renews it when it is about to end, or when the server
+/// refuses it, and keeps each new session before the request that uses it, so a crash never leaves
+/// the phone holding a refresh token the server has already used (which ends the session).
+/// One renewal runs at a time for every connection of one [KmSessionHolder].
+class KmConnection {
+  KmConnection({
+    required this.api,
+    required this.server,
+    required KmSession session,
+    required Future<void> Function(KmSession session) save,
+    this.clock = DateTime.now,
+  }) : holder = KmSessionHolder(session, save: save);
+
+  /// A connection over [holder], which other connections to the same server share.
+  KmConnection.shared({required this.api, required this.server, required this.holder, this.clock = DateTime.now});
+
+  final KmApi api;
+  final Uri server;
+  final KmSessionHolder holder;
+  final DateTime Function() clock;
+
+  /// The session as it is now.
+  KmSession get session => holder.session;
+
   /// How long before an access token ends it is renewed.
-  static const _margin = Duration(seconds: 30);
+  static const margin = Duration(seconds: 30);
 
   /// Runs [request] with the access token. A token that ended, or that the server refuses with
   /// `WWW-Authenticate: DPoP error="invalid_token"`, is renewed once and the request is run again; a session the server ended
@@ -1267,63 +1533,44 @@ class KmConnection {
   /// [replay] false is a second guard for requests that carry a one-time login state or fresh proof (see
   /// [kmCarriesLoginState]): even with `invalid_token`, such a request is never replayed and its 401 is thrown as it is.
   Future<T> call<T>(Future<T> Function(String token) request, {bool replay = true}) async {
-    if (clock().millisecondsSinceEpoch + _margin.inMilliseconds >= _session.tokens.accessExpiresAt) await _renew(_session.tokens.refresh);
+    final used = await _live();
     try {
-      return await request(_session.tokens.access);
+      return await request(used.tokens.access);
     } on KmError catch (e) {
-      if (!replay || e.problem != KmProblem.auth || e.status != 401 || !e.invalidToken) rethrow;
-      await _renew(_session.tokens.refresh);
-      return request(_session.tokens.access);
-    }
-  }
-
-  /// Replaces the live session's tokens (as after a password change with `signOutOthers`, which revokes the old ones and answers
-  /// new ones). Saves the updated session before updating memory, serialized with any in-flight token renewal.
-  Future<void> replaceTokens(KmTokens tokens) {
-    final previous = _renewing;
-    Future<void>? run;
-    run = _doReplaceTokens(previous, tokens).whenComplete(() {
-      if (identical(_renewing, run)) _renewing = null;
-    });
-    return _renewing = run;
-  }
-
-  Future<void> _doReplaceTokens(Future<void>? previous, KmTokens tokens) async {
-    if (previous != null) {
-      try {
-        await previous;
-      } catch (_) {
-        // An in-flight renewal of revoked tokens may fail once the server rotated them; the new tokens replace it either way.
+      if (!replay) rethrow;
+      if (e.problem == KmProblem.sessionEnded) {
+        // The tokens a [callReplacing] replaces end before their successors are here: the session goes on with those
+        await holder._replacing;
+        if (session.tokens.refresh == used.tokens.refresh) rethrow;
+        return request(session.tokens.access);
       }
+      if (e.problem != KmProblem.auth || e.status != 401 || !e.invalidToken) rethrow;
+      await holder._renew(api, server, used, clock);
+      return request(session.tokens.access);
     }
-    final next = _session.withTokens(tokens);
-    await save(next);
-    _session = next;
   }
 
-  Future<void> _renew(String refreshToken) {
-    // A renewal that already ran for this token is not run again
-    if (_session.tokens.refresh != refreshToken) return Future.value();
-    final existing = _renewing;
-    if (existing != null) return existing;
-    Future<void>? run;
-    run = _doRenew(refreshToken).whenComplete(() {
-      if (identical(_renewing, run)) _renewing = null;
+  /// Runs [request], for which the server ends the tokens in use and answers new ones, which [tokensOf] reads (null when
+  /// it left the old ones): a password change that signs the other devices out. The new ones are kept before this
+  /// returns. The server ends the old ones before its answer is here, so any other request it refuses meanwhile waits for
+  /// the new ones and is run again with them, rather than taking the session for over. [request] itself is run once.
+  Future<T> callReplacing<T>(Future<T> Function(String token) request, {required KmTokens? Function(T answer) tokensOf}) async {
+    await _live();
+    return holder._whileReplacing(() async {
+      final answer = await request(session.tokens.access);
+      final tokens = tokensOf(answer);
+      if (tokens != null) await holder._replace(tokens);
+      return answer;
     });
-    return _renewing = run;
   }
 
-  Future<void> _doRenew(String refreshToken) async {
-    try {
-      final tokens = await api.refresh(server, refreshToken);
-      final next = _session.withTokens(tokens);
-      await save(next);
-      _session = next;
-    } on KmError catch (e) {
-      // A refresh token the server doesn't know is a session that is over
-      if (e.problem == KmProblem.auth) throw KmError(KmProblem.sessionEnded, status: e.status, message: e.message, reason: 'expired');
-      rethrow;
+  /// The session, renewed first when its access token is about to end.
+  Future<KmSession> _live() async {
+    final used = session;
+    if (clock().millisecondsSinceEpoch + margin.inMilliseconds >= used.tokens.accessExpiresAt) {
+      await holder._renew(api, server, used, clock);
     }
+    return session;
   }
 }
 

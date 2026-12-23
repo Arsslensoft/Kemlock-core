@@ -446,12 +446,14 @@ void main() {
     });
 
     test('a session that ended says why', () async {
-      final api = _api((_) async => _problem(401, 'session-ended', {'reason': 'refresh-reuse'}));
+      final api = _api((_) async => _problem(401, 'session-ended', {'reason': 'refresh-token-reuse'}));
 
       await expectLater(
         api.refresh(_server, 'r'),
         throwsA(
-          isA<KmError>().having((e) => e.problem, 'problem', KmProblem.sessionEnded).having((e) => e.reason, 'reason', 'refresh-reuse'),
+          isA<KmError>()
+              .having((e) => e.problem, 'problem', KmProblem.sessionEnded)
+              .having((e) => e.reason, 'reason', 'refresh-token-reuse'),
         ),
       );
     });
@@ -528,6 +530,41 @@ void main() {
       expect(page, isNotNull);
       expect(refreshes, 1);
       expect(calls, 2);
+    });
+
+    test('a renewal whose answer was lost is asked once more with the same token', () async {
+      final sent = <String>[];
+      final api = _api((request) async {
+        if (request.url.path.endsWith('/auth/token')) {
+          sent.add((jsonDecode(request.body) as Map<String, Object?>)['refreshToken']! as String);
+          if (sent.length == 1) throw http.ClientException('the answer was lost');
+          return _json(tokens(2));
+        }
+        return _json({'items': [], 'cursor': 'c', 'more': false});
+      });
+      final connection = KmConnection(api: api, server: _server, session: session(expires: 0), save: (_) async {});
+
+      await connection.call((token) => api.sync(_server, token));
+
+      expect(sent, ['r1', 'r1']);
+      expect(connection.session.tokens.refresh, 'r2');
+    });
+
+    test('a renewal a proxy answered 502 is asked once more with the same token', () async {
+      final sent = <String>[];
+      final api = _api((request) async {
+        if (request.url.path.endsWith('/auth/token')) {
+          sent.add((jsonDecode(request.body) as Map<String, Object?>)['refreshToken']! as String);
+          return sent.length == 1 ? _problem(502, 'internal') : _json(tokens(2));
+        }
+        return _json({'items': [], 'cursor': 'c', 'more': false});
+      });
+      final connection = KmConnection(api: api, server: _server, session: session(expires: 0), save: (_) async {});
+
+      await connection.call((token) => api.sync(_server, token));
+
+      expect(sent, ['r1', 'r1']);
+      expect(connection.session.tokens.refresh, 'r2');
     });
 
     test('a 401 without WWW-Authenticate DPoP invalid_token is not renewed or replayed', () async {
@@ -623,53 +660,146 @@ void main() {
     });
 
     test('a session the server ended by reuse says so', () async {
-      final api = _api((_) async => _problem(401, 'session-ended', {'reason': 'refresh-reuse'}));
+      final api = _api((_) async => _problem(401, 'session-ended', {'reason': 'refresh-token-reuse'}));
       final connection = KmConnection(api: api, server: _server, session: session(), save: (_) async {});
 
       await expectLater(
         connection.call((token) => api.sync(_server, token)),
-        throwsA(isA<KmError>().having((e) => e.reason, 'reason', 'refresh-reuse')),
+        throwsA(isA<KmError>().having((e) => e.reason, 'reason', 'refresh-token-reuse')),
       );
     });
 
-    test('replaceTokens saves and updates the in-memory session serialized with an in-flight renewal', () async {
-      final refreshStarted = Completer<void>();
-      final releaseRefresh = Completer<void>();
-      final saved = <KmSession>[];
-      final seenAuth = <String?>[];
-      final api = _api((request) async {
-        if (request.url.path.endsWith('/auth/token')) {
-          refreshStarted.complete();
-          await releaseRefresh.future;
-          return _problem(401, 'unauthorized');
-        }
-        seenAuth.add(request.headers['Authorization']);
-        return _json({'items': [], 'cursor': 'c', 'more': false});
-      });
-      final connection = KmConnection(api: api, server: _server, session: session(), save: (s) async => saved.add(s));
+    group('a request that replaces the tokens', () {
+      const inHour = 3600000;
 
-      final expiredCall = connection.call((token) => api.sync(_server, token));
-      await refreshStarted.future;
+      /// A server that ends the tokens `a1` and `r1` when the password request arrives, and answers it with `a2` and
+      /// `r2` once [answer] completes. [refusal] is what any other request with `a1` gets from then on.
+      ({KmConnection connection, List<String> seen, List<KmSession> saved, Completer<void> ended, Completer<void> answer}) changing(
+        http.Response Function() refusal, {
+        http.Response Function()? answerWith,
+      }) {
+        final seen = <String>[];
+        final saved = <KmSession>[];
+        final ended = Completer<void>();
+        final answer = Completer<void>();
+        final api = _api((request) async {
+          final path = request.url.path.replaceFirst('/kem/v1', '');
+          final token = request.headers['Authorization']?.replaceFirst('DPoP ', '');
+          seen.add('$path ${token ?? (jsonDecode(request.body) as Map)['refreshToken']}');
+          switch (path) {
+            case '/account/password':
+              ended.complete();
+              await answer.future;
+              return answerWith?.call() ?? _json({'tokens': tokens(2)});
+            case '/auth/token':
+              return _json(tokens(3));
+            default:
+              return token == 'a1' ? refusal() : _json({'items': [], 'cursor': 'c', 'more': false});
+          }
+        });
+        final connection = KmConnection(
+          api: api,
+          server: _server,
+          session: session(expires: DateTime.now().millisecondsSinceEpoch + inHour),
+          save: (s) async => saved.add(s),
+        );
+        return (connection: connection, seen: seen, saved: saved, ended: ended, answer: answer);
+      }
 
-      final replacement = KmTokens(
-        access: 'fresh-access',
-        refresh: 'fresh-refresh',
-        accessExpiresAt: DateTime.now().millisecondsSinceEpoch + 3600000,
-        refreshExpiresAt: 1 << 50,
+      Future<Map<String, Object?>?> change(KmConnection connection) => connection.callReplacing(
+        (token) => connection.api.call('PUT', _server, '/account/password', token: token, body: const {}),
+        tokensOf: (answer) => switch (answer?['tokens']) {
+          final Map<String, Object?> tokens => KmTokens.fromResponse(tokens, DateTime.now().millisecondsSinceEpoch),
+          _ => null,
+        },
       );
-      final replacing = connection.replaceTokens(replacement);
-      final expectation = expectLater(expiredCall, throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.sessionEnded)));
-      releaseRefresh.complete();
 
-      await expectation;
-      await replacing;
+      final refusals = <String, http.Response Function()>{
+        'session-ended': () => _problem(401, 'session-ended', {'reason': 'security-stamp-changed'}),
+        'invalid_token': () => _problem(401, 'unauthorized', const {}, {'WWW-Authenticate': 'DPoP error="invalid_token"'}),
+      };
+      for (final MapEntry(key: name, value: refusal) in refusals.entries) {
+        test('another request refused meanwhile ($name) waits for the new ones and goes on with them', () async {
+          final rig = changing(refusal);
 
-      expect(saved.single.tokens.access, 'fresh-access');
-      expect(connection.session.tokens.access, 'fresh-access');
-      expect(connection.session.tokens.refresh, 'fresh-refresh');
+          final changed = change(rig.connection);
+          await rig.ended.future;
+          var done = false;
+          final sync = rig.connection.call((token) => rig.connection.api.sync(_server, token)).whenComplete(() => done = true);
+          await pumpEventQueue();
+          expect(rig.seen, ['/account/password a1', '/sync a1']);
+          expect(done, isFalse);
 
-      await connection.call((token) => api.sync(_server, token));
-      expect(seenAuth, ['DPoP fresh-access']);
+          rig.answer.complete();
+          await changed;
+          await sync;
+
+          expect(rig.seen, ['/account/password a1', '/sync a1', '/sync a2']);
+          expect(rig.saved.single.tokens.refresh, 'r2');
+          expect(rig.connection.session.tokens.access, 'a2');
+        });
+      }
+
+      test('that fails leaves the others to their own answers', () async {
+        final rig = changing(refusals['invalid_token']!, answerWith: () => _problem(401, 'invalid-credentials'));
+
+        final changed = expectLater(change(rig.connection), throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.auth)));
+        await rig.ended.future;
+        final sync = rig.connection.call((token) => rig.connection.api.sync(_server, token));
+        await pumpEventQueue();
+        rig.answer.complete();
+        await changed;
+        await sync;
+
+        expect(rig.seen, ['/account/password a1', '/sync a1', '/auth/token r1', '/sync a3']);
+      });
+
+      test('and answers none leaves a session that ended as ended', () async {
+        final rig = changing(refusals['session-ended']!, answerWith: () => _json({'tokens': null}));
+
+        final changed = change(rig.connection);
+        await rig.ended.future;
+        final sync = expectLater(
+          rig.connection.call((token) => rig.connection.api.sync(_server, token)),
+          throwsA(isA<KmError>().having((e) => e.reason, 'reason', 'security-stamp-changed')),
+        );
+        await pumpEventQueue();
+        rig.answer.complete();
+        await changed;
+        await sync;
+
+        expect(rig.saved, isEmpty);
+      });
+
+      test('starts once a renewal under way has ended, with the token that gave', () async {
+        final refreshStarted = Completer<void>();
+        final releaseRefresh = Completer<void>();
+        final seen = <String>[];
+        final api = _api((request) async {
+          final path = request.url.path.replaceFirst('/kem/v1', '');
+          seen.add('$path ${request.headers['Authorization']}');
+          if (path == '/auth/token') {
+            refreshStarted.complete();
+            await releaseRefresh.future;
+            return _json(tokens(2));
+          }
+          return path == '/account/password' ? _json({'tokens': tokens(3)}) : _json({'items': [], 'cursor': 'c', 'more': false});
+        });
+        final connection = KmConnection(api: api, server: _server, session: session(), save: (_) async {});
+
+        final sync = connection.call((token) => api.sync(_server, token));
+        await refreshStarted.future;
+        final changed = change(connection);
+        await pumpEventQueue();
+        expect(seen, ['/auth/token null']);
+
+        releaseRefresh.complete();
+        await sync;
+        await changed;
+
+        expect(seen, unorderedEquals(['/auth/token null', '/sync DPoP a2', '/account/password DPoP a2']));
+        expect(connection.session.tokens.refresh, 'r3');
+      });
     });
   });
 }

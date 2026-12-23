@@ -64,6 +64,30 @@ void main() {
     expect(uuidText(bundle.accountId), kmTestUser);
     expect(await verifyBundle(bundle, b64urlDecode(finish['bundleSignature']! as String)), isTrue);
     expect(finish.keys.any((key) => key.toLowerCase().contains('password')), isFalse);
+    expect(finish.containsKey('opaqueEpoch'), isFalse, reason: 'the server named none, and an older one refuses the field');
+  });
+
+  test('the server key the start names is sent back with the finish', () async {
+    final seen = <Seen>[];
+    final api = _api((request, body) async {
+      if (request.url.path.endsWith('/register/start')) {
+        return jsonResponse({'response': b64urlEncode(Uint8List(32)), 'opaqueEpoch': 3});
+      }
+      return jsonResponse({'userId': kmTestUser, 'admin': false}, 201);
+    }, seen);
+
+    await registerKmAccount(
+      api: api,
+      server: kmTestServer,
+      email: 'me@example.com',
+      name: '',
+      password: 'a long enough password',
+      opaque: FakeKmOpaque(),
+      argon2: cheapArgon2,
+      newId: () => kmTestUser,
+    );
+
+    expect((seen.last.body! as Map<String, Object?>)['opaqueEpoch'], 3);
   });
 
   test('a server that holds the account back for its link says so', () async {

@@ -216,6 +216,17 @@ bool kmReadable(String kind, Object? json, String itemId, Owner owner) {
   }
 }
 
+/// Whether this version's model reads [json], an entry of [kind], and writes it out again: a value it can't take would
+/// otherwise fail the whole run that merges it.
+bool kmModels(String kind, Map<String, Object?> json) {
+  try {
+    kmEntriesOf(kmDocOf([(kind: kind, json: json)]));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// A sync document of [entries], each in the list of its kind, with the deletions [deleted]. An entry of
 /// a kind this version doesn't know is left out.
 SyncDoc kmDocOf(Iterable<KmEntry> entries, {List<Tombstone> deleted = const []}) {

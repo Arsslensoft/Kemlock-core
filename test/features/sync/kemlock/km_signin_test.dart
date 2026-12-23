@@ -260,6 +260,24 @@ void main() {
       expect(jsonEncode(server.securityKeyAnswers.single), isNot(contains('prf')));
     });
 
+    test('a step that comes too late says to start again, whichever way it is answered', () async {
+      final server = await _opaqueServer();
+      server.secondStep = ['totp', 'email', 'webauthn'];
+      final (:signIn, key: _) = _signIn(server);
+      await signIn.password(_email, _password);
+      server.challengeExpired = true;
+      final late = throwsA(isA<KmSignInError>().having((e) => e.issue, 'issue', KmSignInIssue.challengeExpired));
+      await expectLater(signIn.secondStep('totp', '123456'), late);
+      await expectLater(signIn.secondStep('recovery', server.recoveryCode), late);
+      await expectLater(signIn.sendEmailCode(), late);
+      await expectLater(signIn.securityKeyOptions(), late);
+
+      // And from the password, it goes through
+      server.challengeExpired = false;
+      await signIn.password(_email, _password);
+      expect(_signedIn(await signIn.secondStep('totp', '123456')).account!.rootKey, _account.root);
+    });
+
     test('nothing is mailed and no key is asked before a second step is owed', () async {
       final server = await _opaqueServer();
       final (:signIn, key: _) = _signIn(server);

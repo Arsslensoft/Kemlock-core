@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as hash;
+import 'package:http/http.dart' as http;
 import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/manifest.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_sync.dart';
@@ -235,6 +236,137 @@ void main() {
     });
   });
 
+  test('another device writing between the pages and the manifest is read once more, not taken for an older copy', () async {
+    final w = _world();
+    final one = KmPhone(
+      w.server,
+      clock: w.clock,
+      lists: Lists(accounts: [acct(_a)]),
+    );
+    await one.run();
+    final two = one.another();
+    await two.run();
+    two.lists = Lists(
+      accounts: [acct(_a, label: 'from two', updatedAt: w.clock.ms + 1)],
+    );
+    var wrote = false;
+    w.server.respond = (request) async {
+      if (!wrote && request.method == 'GET' && request.url.path.contains('/manifests/')) {
+        wrote = true;
+        await two.run();
+      }
+      return w.server.handle(request);
+    };
+
+    await one.run();
+
+    expect(one.lists.accounts.single.label, 'from two');
+  });
+
+  test('a note the web wrote without the members the model always writes is not written again', () async {
+    final w = _world();
+    final phone = KmPhone(w.server, clock: w.clock);
+    final sealed = await phone.crypto.sealItem(
+      itemId: _a,
+      revision: 1,
+      kind: 'note',
+      plaintext: Uint8List.fromList(utf8.encode(jsonEncode({'id': _a, 'text': 'from the web'}))),
+    );
+    w.server.write(id: _a, kind: 'note', revision: 1, ciphertext: sealed.ciphertext, itemKey: sealed.itemKey);
+    await _publish(w.server, phone.crypto);
+
+    await phone.run();
+    await phone.run();
+
+    expect(phone.lists.notes.single.text, 'from the web');
+    expect(w.server.items[_a]!.revision, 1);
+  });
+
+  test('an id created again after the server purged its tombstone is taken in, not read as older', () async {
+    final w = _world();
+    final phone = KmPhone(
+      w.server,
+      clock: w.clock,
+      lists: Lists(accounts: [acct(_a), acct(_b)]),
+    );
+    await phone.run();
+    w.server.write(id: _b, kind: 'otp', revision: 2);
+    await _publish(w.server, phone.crypto);
+    await phone.run();
+    expect(phone.ids, [_a]);
+
+    w.clock.ms += const Duration(days: 200).inMilliseconds;
+    w.server.items.remove(_b);
+    final again = jsonEncode(acct(_b, updatedAt: w.clock.ms).toJson());
+    final (ciphertext, itemKey) = await _sealed(phone.crypto, _b, 1, 'otp', again);
+    w.server.write(id: _b, kind: 'otp', revision: 1, ciphertext: ciphertext, itemKey: itemKey);
+    await _publish(w.server, phone.crypto);
+
+    await phone.run();
+
+    expect(phone.ids, [_a, _b]);
+  });
+
+  group('a phone away until the server dropped a deletion', () {
+    Future<http.Response> Function(http.Request) expired(FakeKemlockServer server) =>
+        (request) async => request.url.path.endsWith('/sync') && request.url.queryParameters['since'] != null
+        ? server.problem(410, 'full-sync-required')
+        : server.handle(request);
+
+    test('drops its copy after reading everything again, and never sends it back', () async {
+      final w = _world();
+      final phone = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [acct(_a), acct(_b)]),
+      );
+      await phone.run();
+      w.clock.ms += const Duration(days: 200).inMilliseconds;
+      w.server.items.remove(_b);
+      await _publish(w.server, phone.crypto);
+      w.server.respond = expired(w.server);
+
+      await phone.run();
+      w.server.respond = null;
+      await phone.run();
+
+      expect(phone.ids, [_a]);
+      expect(w.server.items.keys, [_a], reason: 'not created again');
+    });
+
+    test('a full read soon after the last run sends again what the server lost and no manifest lists', () async {
+      final w = _world();
+      final phone = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [acct(_a), acct(_b)]),
+      );
+      await phone.run();
+      w.server.items.remove(_b);
+      await _publish(w.server, phone.crypto);
+      w.server.respond = expired(w.server);
+
+      await phone.run();
+
+      expect(phone.ids, [_a, _b]);
+      expect(w.server.items.keys, containsAll([_a, _b]));
+    });
+
+    test('reports an item missing that the manifest still lists', () async {
+      final w = _world();
+      final phone = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [acct(_a), acct(_b)]),
+      );
+      await phone.run();
+      w.server.items.remove(_b);
+      w.server.respond = expired(w.server);
+
+      await expectLater(phone.run(), throwsA(_older));
+    });
+  });
+
   group('an item no signed manifest lists', () {
     test('is held, not applied, and applied once a later manifest lists it', () async {
       final w = _world();
@@ -261,7 +393,7 @@ void main() {
       expect(phone.cache.items[_c]!.heldSince, isNull);
     });
 
-    test('does not stop the run for a day, then is a problem', () async {
+    test('never stops the run, however long it stays held', () async {
       final w = _world();
       final phone = KmPhone(
         w.server,
@@ -273,11 +405,38 @@ void main() {
       w.server.write(id: _c, kind: 'otp', revision: 1, ciphertext: ciphertext, itemKey: key);
       await phone.run();
 
-      w.clock.ms += const Duration(hours: 23).inMilliseconds;
-      await phone.run();
-      w.clock.ms += const Duration(hours: 2).inMilliseconds;
+      w.clock.ms += const Duration(days: 30).inMilliseconds;
+      phone.lists = Lists(
+        accounts: [acct(_a, label: 'still syncing', updatedAt: w.clock.ms + 1)],
+      );
+      final late = await phone.run();
 
-      await expectLater(phone.run(), throwsA(_older));
+      expect(late.skipped, 1);
+      expect(w.server.items[_a]!.revision, 2, reason: 'the rest of the vault syncs');
+      expect(phone.ids, [_a]);
+    });
+
+    test('deleting it here while it is held is not forgotten', () async {
+      final w = _world();
+      final one = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [acct(_a), acct(_b)]),
+      );
+      await one.run();
+      final (ciphertext, key) = await _sealed(one.crypto, _b, 2, 'otp', jsonEncode(acct(_b, label: 'unlisted', updatedAt: 5).toJson()));
+      w.server.write(id: _b, kind: 'otp', revision: 2, ciphertext: ciphertext, itemKey: key);
+      await one.run();
+
+      one.lists = Lists(accounts: [acct(_a)]);
+      await one.run();
+      expect(one.state.known, contains(_b), reason: 'the deletion is still to send');
+
+      await _publish(w.server, one.crypto);
+      await one.run();
+
+      expect(one.ids, [_a]);
+      expect(w.server.items[_b]!.deleted, isTrue);
     });
 
     test('is not listed by the manifest the phone signs, since it does not vouch for what nothing listed', () async {

@@ -161,6 +161,9 @@ class VaultSession {
 
   /// Zeroes the in-memory private key. Call when locking the vault or discarding the session.
   void wipe() => secretKey.fillRange(0, secretKey.length, 0);
+
+  /// Whether [wipe] ran: nothing is opened with this session any more, and nothing is to be saved with it.
+  bool get wiped => secretKey.every((byte) => byte == 0);
 }
 
 /// A Recovery Kit's key and how it was split.
@@ -487,6 +490,10 @@ class VaultStore {
 
   /// Saves under way, which a replacement lets land before it starts.
   var _saving = 0;
+
+  /// By storage key: how many saves and removals were started, and the last of them that reached the store.
+  final _turns = <String, int>{};
+  final _written = <String, int>{};
   Completer<void>? _saved;
 
   /// The public key each key pair replaced while the app ran was replaced
@@ -800,17 +807,19 @@ class VaultStore {
   /// key alone has no password to change: its mode is changed with
   /// [setUnlockMode].
   Future<VaultSession> changePassword(VaultSession session, String newPassword, {OwnerProof? proof}) async {
-    final config = _readConfig();
+    // Read once: another vault may be opened while the password is derived, and nothing of this one goes to it
+    final vault = _vaults.active;
+    final config = _readConfig(vault);
     if (config == null) throw const VaultMissingError('No vault config found.');
     final unlock = KeyUnlock.of(config);
     if (proof != null) {
-      await _check(_vaults.active, config, proof, session);
+      await _check(vault, config, proof, session);
       if (unlock != null && !unlock.mode.hasPassword) throw StateError('A vault that opens with a key alone has no password to change.');
     } else if (unlock != null) {
       throw const ProofIncompleteError();
     }
-    if (await passwordOpensAVault(newPassword, except: _vaults.active)) throw const PasswordInUseError();
-    return _writePassword(config, unlock, session, newPassword, proof);
+    if (await passwordOpensAVault(newPassword, except: vault)) throw const PasswordInUseError();
+    return _writePassword(vault, config, unlock, session, newPassword, proof);
   }
 
   /// Gives the active vault, opened in [session] by its Recovery Kit, a new
@@ -820,18 +829,20 @@ class VaultStore {
   /// with every enrolled key, is removed. A vault without keys gets what
   /// [changePassword] writes, byte for byte.
   Future<VaultSession> resetToPassword(VaultSession session, String newPassword) async {
-    final config = _readConfig();
+    final vault = _vaults.active;
+    final config = _readConfig(vault);
     if (config == null) throw const VaultMissingError('No vault config found.');
-    if (await passwordOpensAVault(newPassword, except: _vaults.active)) throw const PasswordInUseError();
-    return _writePassword(config, KeyUnlock.of(config), session, newPassword, null);
+    if (await passwordOpensAVault(newPassword, except: vault)) throw const PasswordInUseError();
+    return _writePassword(vault, config, KeyUnlock.of(config), session, newPassword, null);
   }
 
-  /// The private key under [newPassword], with the vault's own salt
+  /// The private key of [vault] under [newPassword], with the vault's own salt
   /// ([_keptSalt]): with [proof], in the vault's mode, and without one,
   /// alone, `keyUnlock` going with the keys. A vault from before
   /// authenticated values moves over on the way, the new wrap being its
   /// commit.
   Future<VaultSession> _writePassword(
+    String vault,
     Map<String, Object?> config,
     KeyUnlock? unlock,
     VaultSession session,
@@ -850,7 +861,7 @@ class VaultStore {
         changed = unlock.copyWith(check: passwordCheck(kek, unlock.salt));
         wrapKey = bothModeWrapKey(kek, keySecret, unlock.salt);
       }
-      if (moving) await _moveValues(_vaults.active, session);
+      if (moving) await _moveValues(vault, session);
       wrapped = await aesGcmEncrypt(wrapKey, session.secretKey, nonce: authenticatedWrapNonce());
     } finally {
       _wipe(kek);
@@ -869,8 +880,8 @@ class VaultStore {
       // The Recovery Kit's reset: the plain wrap, and no key left enrolled
       next.remove('keyUnlock');
     }
-    if (moving) await _authenticateKitWrap(_vaults.active, next, session);
-    _writeConfig(next);
+    if (moving) await _authenticateKitWrap(vault, next, session);
+    _writeConfig(next, vault);
     if (moving) session._authenticated = true;
     return session;
   }
@@ -1016,10 +1027,15 @@ class VaultStore {
   /// password or security key has it, a vault from before authenticated
   /// values then moves over.
   Future<void> _afterUnlock(String vault, VaultSession session, {Uint8List? wrapKey, bool byBiometrics = false}) async {
-    await _resumeReplacement(vault, session);
-    await _classifyKey(vault, session);
-    if (!byBiometrics) await _dropOldEntry(vault, session);
-    if (wrapKey != null) await _moveOver(vault, session, wrapKey);
+    try {
+      await _resumeReplacement(vault, session);
+      await _classifyKey(vault, session);
+      if (!byBiometrics) await _dropOldEntry(vault, session);
+      if (wrapKey != null) await _moveOver(vault, session, wrapKey);
+    } on StorageWriteError {
+      // A storage that takes nothing doesn't keep the vault shut: its items can still be read, exported and removed,
+      // and what stopped here is done again at a later unlock
+    }
   }
 
   // ─── Moving a vault over to authenticated values ───────────────────────────
@@ -1357,6 +1373,16 @@ class VaultStore {
     return opened.plain;
   }
 
+  /// Resolves once what was saved has reached the phone's storage, and throws when it didn't ([KeyValueStore.flush]).
+  Future<void> flush() => _store.flush();
+
+  /// [_openSealed] of a JSON value.
+  Future<Object?> _readSealed(String storageKey, Map<String, Object?> stored, Uint8List secretKey, {required bool demand}) async {
+    final opened = await openSealedJson(stored, secretKey, storageKey: storageKey);
+    if (demand && !opened.verified) throw const AesGcmAuthError();
+    return opened.value;
+  }
+
   Future<void> _saveTo(String storageKey, Object? value, VaultSession session) async {
     if (_replacing != null) await _whileReplacing();
     var publicKey = session.publicKey;
@@ -1367,11 +1393,18 @@ class VaultStore {
         authKey = next.authKey;
       }
     }
+    // A key a lock overwrote seals nothing that would open again
+    if (authKey == null && session.wiped) throw StateError('The vault locked: nothing is written with its wiped key.');
     _saving++;
+    final turn = _turns[storageKey] = (_turns[storageKey] ?? 0) + 1;
     final tempAuthKey = authKey == null ? sealAuthKey(session.secretKey) : null;
     try {
       final sealed = await sealValue(utf8.encode(jsonEncode(value)), publicKey, storageKey: storageKey, authKey: authKey ?? tempAuthKey!);
-      _store.setItem(storageKey, jsonEncode(sealed));
+      // A value saved or removed later may be done first, as a large one takes longer to seal: not to be undone
+      if ((_written[storageKey] ?? 0) < turn) {
+        _written[storageKey] = turn;
+        _store.setItem(storageKey, jsonEncode(sealed));
+      }
     } finally {
       if (tempAuthKey != null) _wipe(tempAuthKey);
       if (--_saving == 0) {
@@ -1387,16 +1420,14 @@ class VaultStore {
     final raw = _store.getItem(storageKey);
     if (raw == null || raw.isEmpty) return null;
     final stored = jsonDecode(raw) as Map<String, Object?>;
-    final Uint8List plain;
     try {
-      plain = await _openSealed(storageKey, stored, session.secretKey, demand: session.authenticated);
+      return await _readSealed(storageKey, stored, session.secretKey, demand: session.authenticated);
     } on AesGcmAuthError {
       // Mid-replacement, a value not sealed again yet is still the previous key's
       final previous = await _previousKey(vault, session);
       if (previous == null) rethrow;
-      return jsonDecode(utf8.decode(await _openSealed(storageKey, stored, previous, demand: session.authenticated)));
+      return _readSealed(storageKey, stored, previous, demand: session.authenticated);
     }
-    return jsonDecode(utf8.decode(plain));
   }
 
   /// The replacement under way in [vault], when there is one and
@@ -1457,7 +1488,11 @@ class VaultStore {
   /// to the previous one opens too.
   Future<Object?> loadEncryptedValue(String base, VaultSession session) => _loadFrom(_vaults.vaultKey(base), session, _vaults.active);
 
-  void removeEncryptedValue(String base) => _store.removeItem(_vaults.vaultKey(base));
+  void removeEncryptedValue(String base) {
+    final key = _vaults.vaultKey(base);
+    _written[key] = _turns[key] = (_turns[key] ?? 0) + 1;
+    _store.removeItem(key);
+  }
 
   Future<List<Object?>> _loadList(String base, VaultSession session) async =>
       (await loadEncryptedValue(base, session) as List<Object?>?) ?? [];

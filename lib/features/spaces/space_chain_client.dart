@@ -2,6 +2,7 @@
 // and checks"), all under `/kem/v1/spaces/{id}/chain`:
 //
 // - `GET` answers the whole chain as an array of wire-form records, and `GET ?from=n` the records with `seq >= n`;
+//   with `limit`, one page of them as `{records, more}` (a server without pages answers the array);
 // - `GET /{seq}/seals` answers the seal hashes record `seq` committed;
 // - `POST` appends 1 to 16 records with the boxes and sealed names their commitments cover, and the live items a key
 //   replacement names held: `201 {link, seq}`, `409 {head}` when the head moved (read the chain again and rebuild the
@@ -21,6 +22,13 @@ import 'space_seals.dart';
 
 /// The most records one append carries.
 const maxAppendRecords = 16;
+
+/// The records asked for in one page of a chain. The server also ends a page at about 4 MiB.
+const chainPageRecords = 500;
+
+/// The most bytes one chain answer may be: the whole of the longest chain ([maxChainBytes] of records, their signatures and
+/// base64 on top), which a server without pages sends at once.
+const maxChainAnswerBytes = 2 * maxChainBytes;
 
 /// What the server answers an append with: the link of the new head and its `seq`.
 typedef ChainAppended = ({String link, int seq});
@@ -81,16 +89,47 @@ class SpaceChainClient {
 
   KmApi get _api => connection.api;
 
-  /// The records with `seq >= from` (all of them by default), as the server sent them. A body that isn't a list of
-  /// records is a [ChainRefusal] of [ChainProblem.malformed] or [ChainProblem.tooLarge], from [parseChain].
+  /// The records with `seq >= from` (all of them by default), read in pages. A body that isn't a list or a page of
+  /// records, and a page that doesn't move on, is a [ChainRefusal] of [ChainProblem.malformed] or [ChainProblem.tooLarge],
+  /// which [parseChain] also gives.
   Future<List<SignedChainEntry>> read({int from = 0}) async {
     if (from < 0) {
       throw ArgumentError.value(from, 'from', 'a sequence number from 0');
     }
     final safeSpace = kmPathSegment(space, label: 'space');
-    final query = from == 0 ? null : {'from': '$from'};
-    final raw = await connection.call((token) => _api.callValue('GET', server, '/spaces/$safeSpace/chain', token: token, query: query));
-    return parseChain(raw);
+    final records = <SignedChainEntry>[];
+    var next = from;
+    var bytes = 0;
+    while (true) {
+      final query = {if (next > 0) 'from': '$next', 'limit': '$chainPageRecords'};
+      final bool hasMore;
+      final int? last;
+      final raw = await connection.call(
+        (token) => _api.callValue('GET', server, '/spaces/$safeSpace/chain', token: token, query: query, maxBytes: maxChainAnswerBytes),
+      );
+      // An answer without `more` is the whole chain: a server without pages
+      if (raw case {'records': final Object? items, 'more': final bool more}) {
+        final page = parseChain(items);
+        records.addAll(page);
+        for (final record in page) {
+          bytes += record.entry.bytes.length;
+        }
+        hasMore = more;
+        last = page.isEmpty ? null : page.last.entry.seq;
+      } else {
+        return parseChain(raw);
+      }
+      if (records.length > maxChainRecords || bytes > maxChainBytes) {
+        throw const ChainRefusal(ChainProblem.tooLarge, 'a longer chain than one may be');
+      }
+      if (!hasMore) {
+        return records;
+      }
+      if (last == null || last < next) {
+        throw const ChainRefusal(ChainProblem.malformed, 'a page of a chain that does not move on');
+      }
+      next = last + 1;
+    }
   }
 
   /// The seal hashes the record at [seq] committed.

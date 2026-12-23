@@ -3,7 +3,7 @@
 /// changed since its cursor instead of downloading the whole vault every five
 /// minutes. It holds, per item id, the revision, the kind, the hash of the
 /// ciphertext and the decrypted entry JSON; the cursor; the highest manifest
-/// this phone verified; the ids it saw deleted; and the entries recent runs
+/// this phone verified; the ids it saw deleted, for good; and the entries recent runs
 /// took off this phone, for the removal guard.
 ///
 /// The cursor is stored only at the end of a run, with the merge: a run that
@@ -18,11 +18,46 @@ import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/manifest.dart';
 import '../../../crypto/account/manifest_compare.dart';
 import '../../../models/json.dart';
+import '../../../models/vault_entry.dart' show changeStamp, maxClockSkewMs;
 import '../removal_guard.dart' show LostRun;
 import '../sync_merge.dart' show tombstoneTtlMs;
 
 /// The revision and ciphertext hash (empty for a tombstone) of a write this phone sent.
 typedef KmSent = ({int revision, String hash});
+
+/// The key of a held item's extra that keeps the copy this phone had accepted before it ([KmCachedItem.toJson]).
+const kmAcceptedKey = 'accepted';
+
+/// The key of a cached item's extra that says the server no longer has it at all ([KmCachedItem.forgotten]).
+const kmForgottenKey = 'forgotten';
+
+/// The key of a cached item's extra that holds its owner when that isn't the vault: the server's delta covers the
+/// account's spaces too.
+const kmOwnerKey = 'foreignOwner';
+
+/// The key of the cache's extra that holds [KmCache.restoredDeletions].
+const kmRestoredDeletionsKey = 'restoredDeletions';
+
+/// The key of the cache's extra that says the items it holds back were judged by their write signatures. Without it they
+/// are from a version that checked none.
+const kmJudgedKey = 'judged';
+
+/// Whether the content of [item] says it was written after [seenAt], when this device saw its id deleted, by more than
+/// two clocks may differ. Once the server keeps no tombstone, an item made again under the id starts at revision 1, which
+/// an old copy served once more may have too: both are signed and can be listed, and only what is inside tells them
+/// apart. An item this phone can't read says nothing.
+bool kmWrittenSince(KmCachedItem item, int seenAt) {
+  final entry = item.entry;
+  if (entry == null) return false;
+  return max(asInt(entry['updatedAt']) ?? 0, asInt(entry['addedAt']) ?? 0) > seenAt + maxClockSkewMs;
+}
+
+/// [entry] stamped as changed at [now], for a person who keeps an item that was deleted before: the devices that remember
+/// the deletion then take it as written since ([kmWrittenSince]).
+Map<String, Object?> kmKeptSince(Map<String, Object?> entry, int now) => {
+  ...entry,
+  'updatedAt': changeStamp(now, asInt(entry['updatedAt']) ?? 0),
+};
 
 /// One item as this phone holds it.
 class KmCachedItem {
@@ -84,6 +119,16 @@ class KmCachedItem {
 
   bool get deleted => hash.isEmpty;
 
+  /// Deleted so long ago that the server dropped the deletion too: it is gone from what the server holds, so a write of
+  /// its id creates it, and no manifest lists it.
+  bool get forgotten => extra[kmForgottenKey] == true;
+
+  /// An item of another owner than the vault's.
+  bool get foreign => extra.containsKey(kmOwnerKey);
+
+  /// Whether this vault's manifest has nothing to say of the item: it is [forgotten] or [foreign].
+  bool get outsideManifest => forgotten || foreign;
+
   /// Whether the entry takes part in the merge: live, readable and listed.
   bool get applied => !deleted && !opaque && heldSince == null && entry != null;
 
@@ -111,7 +156,7 @@ class KmCachedItem {
           entryId: entryId,
           deletedAt: deletedAt,
           opaque: opaque,
-          extra: extra,
+          extra: extra.containsKey(kmAcceptedKey) ? ({...extra}..remove(kmAcceptedKey)) : extra,
         );
 
   /// The same item with [extra] as its other keys.
@@ -193,17 +238,8 @@ class KmCache {
     try {
       final items = json['items'];
       final manifest = json['manifest'];
-      final sent = json['sent'];
       return KmCache(
-        sent: {
-          if (sent is Map<String, Object?>)
-            for (final MapEntry(:key, :value) in sent.entries)
-              if (value is List<Object?>)
-                key: [
-                  for (final pair in value)
-                    if (pair case [final int revision, final String hash]) (revision: revision, hash: hash),
-                ],
-        },
+        sent: _sentFrom(json['sent']),
         cursor: asOptionalString(json['cursor']),
         items: {
           if (items is Map<String, Object?>)
@@ -295,8 +331,56 @@ class KmCache {
     deleted: DeletedItems.fromJson(deleted.toJson()),
     lost: [...lost],
     knew: knew,
-    extra: extra,
+    extra: {...extra},
   );
+
+  /// By item id, when the entries this phone saw deleted were deleted: kept when a restored server's copy is taken as
+  /// the base ([KmHost.acceptRestored]), so the next run deletes them there again.
+  Map<String, int> get restoredDeletions => {
+    if (extra[kmRestoredDeletionsKey] case final Map<String, Object?> kept)
+      for (final MapEntry(:key, :value) in kept.entries) key: ?asInt(value),
+  };
+
+  /// Drops the tombstones older than the server keeps them at [now]. [deleted] goes on saying so, for good: dated when
+  /// the item was deleted where this cache had not recorded it. For a cache [copy] made.
+  void dropDeletions(int now) {
+    final old = [
+      for (final MapEntry(:key, :value) in items.entries)
+        if (value.deleted && (value.deletedAt ?? now) < now - tombstoneTtlMs) key,
+    ];
+    for (final id in old) {
+      final item = items.remove(id)!;
+      if (!item.foreign && item.heldSince == null) {
+        deleted = deleted.recording(uuidBytes(id), item.revision, DateTime.fromMillisecondsSinceEpoch(item.deletedAt!));
+      }
+    }
+  }
+
+  /// Forgets the deletion of each id this cache holds live: the run that took the item had it written since
+  /// ([kmWrittenSince]) or wrote it itself.
+  void forgetDeletionsOfLive() {
+    final live = [
+      for (final MapEntry(:key, :value) in items.entries)
+        if (!value.deleted && !value.foreign && value.heldSince == null && (deleted.revisionOf(uuidBytes(key)) ?? 0) >= value.revision)
+          uuidBytes(key),
+    ];
+    if (live.isNotEmpty) deleted = deleted.without(live);
+  }
+
+  /// What is left of this cache when a restored server's copy is taken as the base: the deletions of the vault's own
+  /// items, dated as this phone holds them, or [now], and the record of those deleted longer ago than tombstones are
+  /// kept, whose ids the server may serve again. Null when there is neither.
+  KmCache? forRestored(int now) {
+    final work = copy()..dropDeletions(now);
+    final deletions = {
+      ...restoredDeletions,
+      for (final MapEntry(:key, :value) in work.items.entries)
+        if (value.deleted && !value.foreign && value.heldSince == null) key: value.deletedAt ?? now,
+    };
+    final older = work.deleted.expired(DateTime.fromMillisecondsSinceEpoch(now));
+    if (deletions.isEmpty && older.length == 0) return null;
+    return KmCache(deleted: older, extra: {if (deletions.isNotEmpty) kmRestoredDeletionsKey: deletions});
+  }
 
   /// The ids of the live items this version reads ([knows]) that the cache holds as opaque because the version that stored it
   /// didn't know their kind: the server won't send them again, so a run reads the whole vault once to open them.
@@ -317,15 +401,101 @@ class KmCache {
         for (final run in lost) [run.at, run.count],
       ],
     'knew': ?knew,
-    if (sent.isNotEmpty)
-      'sent': {
-        for (final MapEntry(:key, :value) in sent.entries)
-          key: [
-            for (final write in value) [write.revision, write.hash],
-          ],
-      },
+    if (sent.isNotEmpty) 'sent': _sentJson(sent),
     ...extra,
   };
+}
+
+Map<String, List<KmSent>> _sentFrom(Object? json) => {
+  if (json is Map<String, Object?>)
+    for (final MapEntry(:key, :value) in json.entries)
+      if (value is List<Object?>)
+        key: [
+          for (final pair in value)
+            if (pair case [final int revision, final String hash]) (revision: revision, hash: hash),
+        ],
+};
+
+Map<String, Object?> _sentJson(Map<String, List<KmSent>> sent) => {
+  for (final MapEntry(:key, :value) in sent.entries)
+    key: [
+      for (final write in value) [write.revision, write.hash],
+    ],
+};
+
+/// The key of the note a run makes before each batch ([KmCacheStore.writeSent]), beside the cache kept under [cacheKey].
+String kmSentKey(String cacheKey) => cacheKey.replaceFirst('_kemlock_', '_kemlock_sent_');
+
+/// One scope's cache in the vault's sealed values. What a run is about to send ([KmCache.sent]) is noted in a small value of
+/// its own: the cache holds every item, and writing it again before each batch stalls the screen of a large vault. One is made
+/// for each run, and knows what of the note is that run's.
+class KmCacheStore {
+  KmCacheStore(this.key, {required this.load, required this.save, this.flush});
+
+  final String key;
+  final Future<Object?> Function(String key) load;
+  final Future<void> Function(String key, Object? value) save;
+
+  /// Waits for what was saved to reach the storage, and throws when it didn't. Null where [save] does both.
+  final Future<void> Function()? flush;
+
+  /// What this run read from the note or added to it. Null when it did neither: it starts the cache over, note and all.
+  Map<String, List<KmSent>>? _own;
+
+  /// The cache, with what a run that was cut short had noted.
+  Future<KmCache> read() async {
+    final cache = KmCache.fromJson(await load(key));
+    final noted = _sentFrom(await load(kmSentKey(key)));
+    _addSent(cache.sent, noted);
+    _addSent(_own ??= {}, noted);
+    return cache;
+  }
+
+  /// Stores [cache], which holds what this run noted or was made to hold none, and then drops the note, but for what another run
+  /// under way added to it.
+  Future<void> write(KmCache cache) async {
+    await save(key, cache.toJson());
+    if (await load(kmSentKey(key)) == null) return;
+    try {
+      await flush?.call();
+    } on Object {
+      // The cache isn't on the storage: the note is all that would be left of what was sent
+      return;
+    }
+    final own = _own;
+    final others = own == null ? const <String, List<KmSent>>{} : _without(_sentFrom(await load(kmSentKey(key))), own);
+    await save(kmSentKey(key), others.isEmpty ? null : _sentJson(others));
+  }
+
+  /// Notes what is about to be sent, all of [sent] as it is in the run's own cache, beside the last few writes of each item that
+  /// it doesn't hold: another run's. Not all of them, or the ones [KmCache.remember] let go would pile up while a server refuses.
+  Future<void> writeSent(Map<String, List<KmSent>> sent) async {
+    final noted = {
+      for (final MapEntry(:key, :value) in _without(_sentFrom(await load(kmSentKey(key))), sent).entries)
+        key: value.sublist(max(0, value.length - KmCache._sentKept)),
+    };
+    _addSent(noted, sent);
+    _addSent(_own ??= {}, sent);
+    await save(kmSentKey(key), _sentJson(noted));
+  }
+
+  /// The writes in [from] that [known] doesn't have.
+  static Map<String, List<KmSent>> _without(Map<String, List<KmSent>> from, Map<String, List<KmSent>> known) => {
+    for (final MapEntry(:key, :value) in from.entries)
+      if ([
+            for (final write in value)
+              if (!(known[key]?.contains(write) ?? false)) write,
+          ]
+          case final left when left.isNotEmpty)
+        key: left,
+  };
+
+  static void _addSent(Map<String, List<KmSent>> to, Map<String, List<KmSent>> from) {
+    for (final MapEntry(:key, :value) in from.entries) {
+      final held = to[key] ??= [];
+      held.addAll(value.where((write) => !held.contains(write)).toList());
+    }
+  }
 }
 
 List<LostRun> _lost(Object? value) => [

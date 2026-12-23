@@ -11,8 +11,11 @@
 ///    that doesn't open, stays in the cache untouched. Then the account's signed
 ///    manifest is checked against the whole answer: a rolled-back, missing or
 ///    resurrected item, or a manifest that fails, stops the run as older data
-///    before anything is stored, and an item no manifest lists is held out of
-///    the merge until one does. The versions a federated vault holds beside an
+///    before anything is stored. An item no manifest lists is taken in when it
+///    carries this account's own write signature ("Signed item writes",
+///    docs/crypto.md), and listed in the next manifest; else it is held out of
+///    the merge, reported ([KmScopeSync.heldIn]), until a manifest lists it or
+///    the person keeps or deletes it ([KmScopeSync.releaseHeld]). The versions a federated vault holds beside an
 ///    item's head (`siblings` on the page) are merged into the head here, with
 ///    the same field merge, and the item is written once more whatever the
 ///    merge changed;
@@ -21,8 +24,8 @@
 ///    `syncScope` does for WebDAV;
 /// 4. diffs the merged document against the remote into puts and deletes, and
 ///    runs the removal guard (`removal_guard.dart`);
-/// 5. seals each put and sends `POST /kem/v1/items:batch` in chunks of up to
-///    500, each write guarded by the revision it replaces, or create-if-absent
+/// 5. seals each put, signs the batch and sends `POST /kem/v1/items:batch` in chunks of up to
+///    500 writes and about a MiB, each write guarded by the revision it replaces, or create-if-absent
 ///    for a new id. Ids are made on the phone, so a resent batch never
 ///    duplicates. Puts go before deletes, so a run cut short never leaves less
 ///    than it found. An item whose siblings were merged is then resolved
@@ -50,7 +53,7 @@ import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/kem1.dart';
 import '../../../crypto/account/manifest.dart';
 import '../../../crypto/account/manifest_compare.dart';
-import '../../../models/json.dart' show asInt;
+import '../../../models/json.dart' show asInt, jsonEquals;
 import '../../spaces/space_head_store.dart' show SpaceAnchors;
 import '../removal_guard.dart';
 import '../sync.dart';
@@ -66,13 +69,13 @@ import 'km_models.dart';
 import 'km_move_copy.dart' show kmMergeEntry;
 import 'km_move_server.dart';
 import 'km_push.dart';
+import 'km_taken.dart';
 
 /// Why a Kemlock Server sync stopped before changing anything. The names are the ends of the
 /// `sync.problem.*` message ids where a sheet says them.
 enum KmSyncIssue {
   /// The server handed back an older copy of the vault than this phone already saw: a rolled-back,
-  /// missing or resurrected item, a manifest that fails, or an item no signed manifest lists for over
-  /// a day. Nothing was stored.
+  /// missing or resurrected item, or a manifest that fails. Nothing was stored.
   older,
 
   /// The run would remove many entries; the user decides.
@@ -98,9 +101,42 @@ class KmSyncError implements Exception {
 /// How many attempts a run gets when items keep changing under it.
 const _attempts = 3;
 
-/// How long an item no signed manifest lists may be held before it is a problem: another device signs
-/// a manifest at the end of the run that wrote it, so a held item is normally listed by the next sync.
-const _heldLimit = Duration(hours: 24);
+/// An item of the own vault held out of the merge: neither a signed manifest nor a write signature of this account
+/// vouches for it. [deleted] says it is a deletion. [name] is the name of the held copy, or of the one accepted
+/// before it. [canKeep] when there is a copy to write again.
+typedef KmHeldItem = ({String id, String kind, int revision, bool deleted, String? name, bool canKeep});
+
+/// Why a held item wasn't kept or deleted.
+enum KmHeldProblem {
+  /// It is not held (any more).
+  notHeld,
+
+  /// There is no copy of it this phone can write, so it can only be deleted.
+  cantKeep,
+}
+
+/// A keep or a delete of a held item that wasn't made.
+class KmHeldError implements Exception {
+  const KmHeldError(this.problem);
+
+  final KmHeldProblem problem;
+
+  @override
+  String toString() => 'KmHeldError(${problem.name})';
+}
+
+/// The copy of the held [item] a keep writes again: its own when this phone opened it, else the one accepted before
+/// it; null when there is neither.
+({String kind, Map<String, Object?> json})? _keepable(KmCachedItem item) {
+  if (item.entry case final entry? when !item.deleted) {
+    return (kind: item.kind, json: entry);
+  }
+  if (item.extra[kmAcceptedKey] case final Map<String, Object?> accepted) {
+    final before = KmCachedItem.fromJson(accepted);
+    if (before.entry case final entry?) return (kind: before.kind, json: entry);
+  }
+  return null;
+}
 
 /// The key of the ciphertext hashes this phone had of a cached item: copies it applied or wrote, and siblings it merged into
 /// it. A lower-revision sibling among them is known to be in the item already. The name is the one released caches store.
@@ -108,6 +144,15 @@ const _hadKey = 'mergedSiblings';
 
 /// How many of those hashes are kept for an item: the newest.
 const _hadLimit = 16;
+
+/// The key of the scope state that lists the ids of the entries the server refused to store, since another owner's item
+/// sits on their item id.
+const kmBlockedItemsKey = 'blockedItems';
+
+/// The ids [extra], a scope state's `extra`, lists under [kmBlockedItemsKey].
+Set<String> kmBlockedItemsOf(Map<String, Object?> extra) => {
+  if (extra[kmBlockedItemsKey] case final List<Object?> ids) ...ids.whereType<String>(),
+};
 
 /// The files a [KmScopeSync.pushEntry] of an engine with no store of its own can send: none. An entry that names files this phone
 /// can't read is written without them and says so in the result.
@@ -157,6 +202,7 @@ class KmScopeSync {
     required this.crypto,
     required this.loadCache,
     required this.saveCache,
+    this.saveSent,
     this.files,
     this.anchors,
     this.dedup,
@@ -180,6 +226,9 @@ class KmScopeSync {
 
   /// Stores the cache, sealed.
   final Future<void> Function(KmCache cache) saveCache;
+
+  /// Notes what a batch is about to send in a value of its own ([KmCacheStore.writeSent]). Null: it goes into the cache.
+  final Future<void> Function(Map<String, List<KmSent>> sent)? saveSent;
 
   /// The vault's attached files, synced beside their notes' items; without them, notes sync without their files.
   final KmFiles? files;
@@ -236,12 +285,13 @@ class KmScopeSync {
     }
     final stored = await loadCache();
     final work = stored.copy();
-    await _pull(work, min(now, lastSyncAt ?? now), now);
-    await _checkManifest(work, stored, now);
+    await _readAndCheck(work, stored, min(now, lastSyncAt ?? now), now);
 
     final itemId = kmItemId(kmEntryId(entry), crypto.owner);
-    final cached = work.items[itemId];
-    if (cached != null && !cached.deleted && (!cached.applied || cached.kind != entry.kind)) {
+    final found = work.items[itemId];
+    // Another owner's item under this id says nothing of the vault's own: the server decides whether the id is free
+    final cached = found == null || found.foreign ? null : found;
+    if (cached != null && (cached.heldSince != null || (!cached.deleted && (!cached.applied || cached.kind != entry.kind)))) {
       // Another owner's, a kind or format this version doesn't read, or no signed manifest lists it yet: not to be written over
       throw KmSyncError(KmSyncIssue.older, detail: 'item $itemId is not one this phone writes');
     }
@@ -261,7 +311,7 @@ class KmScopeSync {
       ),
       files: files,
       entry: next,
-      revision: cached?.revision,
+      revision: cached == null || cached.forgotten ? null : cached.revision,
       previous: previous,
       now: now,
     );
@@ -279,22 +329,75 @@ class KmScopeSync {
       ),
       cached,
     );
-    await _signManifest(work);
+    await _signAfterWrite(work, stored, min(now, lastSyncAt ?? now), now);
+    await _store(work, now);
+    return result;
+  }
+
+  /// The end of a write outside a run: forgets what the manifest now lists, records the deletions and stores the cache.
+  Future<void> _store(KmCache work, int now) async {
     work.forgetSent(_record(work)?.manifest);
-    work.items.removeWhere((_, item) => item.deleted && (item.deletedAt ?? now) < now - tombstoneTtlMs);
+    work.dropDeletions(now);
     final at = DateTime.fromMillisecondsSinceEpoch(now);
-    work.deleted = work.deleted
-        .recordingAll(
-          answer: [
-            for (final MapEntry(:key, :value) in work.items.entries)
-              if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
-          ],
-          now: at,
-        )
-        .pruned(at);
+    // Kept for good: once the server and the manifest have dropped a deletion, this is all that says of an old signed copy
+    // that the item was deleted
+    work.deleted = work.deleted.recordingAll(
+      answer: [
+        for (final MapEntry(:key, :value) in work.items.entries)
+          if (value.deleted && value.heldSince == null && !value.outsideManifest)
+            ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+      ],
+      now: at,
+    );
+    work.forgetDeletionsOfLive();
     work.knew = kmKnownKinds();
     await saveCache(work);
-    return result;
+  }
+
+  /// The items [cache] holds out of the merge, for the person to keep or delete. The anchors item is not one: a run
+  /// writes it again itself.
+  static List<KmHeldItem> heldIn(KmCache cache) {
+    final held = <KmHeldItem>[];
+    for (final MapEntry(:key, :value) in cache.items.entries) {
+      if (value.heldSince == null || value.kind == KmKind.spaceAnchors || value.foreign) continue;
+      final keep = _keepable(value);
+      // Nothing the person could judge or keep: it is never applied, and counts among the skipped
+      if (keep == null && value.opaque) continue;
+      String? name;
+      for (final member in const ['name', 'title', 'issuer', 'label', 'rpName', 'rpId']) {
+        if (keep?.json[member] case final String text when text.isNotEmpty) {
+          name = text;
+          break;
+        }
+      }
+      held.add((id: key, kind: value.kind, revision: value.revision, deleted: value.deleted, name: name, canKeep: keep != null));
+    }
+    return held..sort((a, b) => a.id.compareTo(b.id));
+  }
+
+  /// Releases the held item [id] with a signed write over the server's revision, listed in the manifest: with [keep],
+  /// its own copy when this phone opens it, else the one accepted before it; without, a tombstone. It reads what
+  /// changed first, as [pushEntry] does, and throws what it throws, or a [KmHeldError].
+  Future<void> releaseHeld(String id, {required bool keep, required int now, int? lastSyncAt}) async {
+    final dedup = this.dedup;
+    _matching = dedup == null ? null : await KmMatching.open(connection, server, dedup, crypto.owner.toWire());
+    try {
+      final stored = await loadCache();
+      final work = stored.copy();
+      await _readAndCheck(work, stored, min(now, lastSyncAt ?? now), now);
+      final item = work.items[id];
+      if (item == null || item.heldSince == null) throw const KmHeldError(KmHeldProblem.notHeld);
+      final copy = keep ? _keepable(item) ?? (throw const KmHeldError(KmHeldProblem.cantKeep)) : null;
+      // Kept after a deletion: stamped, so that the devices that saw it deleted take it
+      final json = copy != null && work.deleted.revisionOf(uuidBytes(id)) != null ? kmKeptSince(copy.json, now) : copy?.json;
+      final write = _Write(id: id, kind: copy?.kind ?? item.kind, revision: item.revision + 1, expected: item.revision, json: json);
+      await _send(work, [write], now);
+      await _signAfterWrite(work, stored, min(now, lastSyncAt ?? now), now);
+      await _store(work, now);
+    } finally {
+      _matching?.dispose();
+      _matching = null;
+    }
   }
 
   Future<KmSyncResult> _run(Lists local, ScopeState state, {required int now, RemovalChoice? choice}) async {
@@ -313,9 +416,9 @@ class KmScopeSync {
     final work = stored.copy();
     // A deletion first seen now happened after the last sync that didn't see it
     final seenAt = min(now, state.lastSyncAt ?? now);
-    final siblings = await _pull(work, seenAt, now);
-    // Writes of this phone's that a run cut short never listed: listed now, so this run signs a manifest whatever else it does
-    final healed = await _checkManifest(work, stored, now);
+    // Healed: writes of this account's that no manifest lists yet (a run cut short) are listed now, so this run signs a
+    // manifest whatever else it does
+    final (:siblings, :healed) = await _readAndCheck(work, stored, seenAt, now);
     final joined = await _mergeSiblings(work, stored, siblings, now);
 
     final owner = crypto.owner;
@@ -325,6 +428,11 @@ class KmScopeSync {
         if (kmEntryId(entry).isNotEmpty) kmItemId(kmEntryId(entry), owner): kmEntryId(entry),
     };
     final keepAll = choice == RemovalChoice.keep;
+    // Deletions carried over a restore: the server holds these items again
+    final again = [
+      for (final MapEntry(:key, value: at) in work.restoredDeletions.entries)
+        if (work.items[key] case final item? when item.applied) Tombstone(id: item.entryId!, at: min(at, now)),
+    ];
     final remote = kmDocOf(
       [
         for (final item in work.items.values)
@@ -333,8 +441,9 @@ class KmScopeSync {
       deleted: keepAll
           ? const []
           : [
+              ...again,
               for (final MapEntry(:key, :value) in work.items.entries)
-                if (value.deleted && value.heldSince == null)
+                if (value.deleted && value.heldSince == null && !value.foreign)
                   Tombstone(id: value.entryId ?? idByUuid[key] ?? key, at: min(value.deletedAt ?? now, now)),
             ],
     );
@@ -344,6 +453,12 @@ class KmScopeSync {
       remote,
       now: now,
       deletedAt: state.deletedAt,
+      // The copies this phone had already seen when it deleted them: the deletion is not older than they are
+      seenChanges: {
+        for (final MapEntry(:key, :value) in stored.items.entries)
+          if (value.applied && work.items[key]?.revision == value.revision)
+            value.entryId!: ?asInt(value.entry!['updatedAt']) ?? asInt(value.entry!['addedAt']),
+      },
     );
     // An item new here names no file of another owner's item
     final mergedDoc = kmWithoutForeignFiles(merged.doc, isNew: (id) => _isNew(work, kmItemId(id, owner)));
@@ -365,12 +480,26 @@ class KmScopeSync {
     work.lost = guard.lostNow;
 
     var doc = mergedDoc;
-    var wrote = await _send(work, plan.writes, now);
+    // Entries whose id the server holds for another owner: left out, so that they don't stop the rest
+    final taken = KmTakenIds();
+    var wrote = await _send(work, plan.writes, now, taken: taken);
+    // An id another owner's item sits on is written by itself, so a server that refuses it stops that item only
+    final blocked = <String>{};
+    for (final write in plan.clashing) {
+      try {
+        wrote = await _send(work, [write], now) || wrote;
+      } on KmError catch (e) {
+        if (e.status != 403 && e.status != 404 && e.status != 409) rethrow;
+        blocked.add(write.json!['id'] as String);
+        if (kmIsIdTaken(e)) taken.taken.add(write.json!['id'] as String);
+      }
+    }
     final files = this.files;
     if (files != null) {
       files.refused
         ..clear()
         ..addAll(kmRefusedFilesOf(state.extra));
+      files.unsent.clear();
       // A file goes up once its note's or File item's item is on the server, and the item is written again naming it
       final stamped = await files.upload(
         doc,
@@ -382,47 +511,78 @@ class KmScopeSync {
         final before = kmFileIdsOf(doc, itemIdOf: (id) => kmItemId(id, owner));
         doc = stamped;
         try {
-          wrote = await _send(work, _plan(work, local, doc).writes, now) || wrote;
-        } catch (_) {
-          // The items don't name the files just uploaded (another device wrote one: the run is made again, and uploads them
-          // again): remove them, and never a file an item already named
-          await files.discard(kmNewFileIds(before, kmFileIdsOf(stamped, itemIdOf: (id) => kmItemId(id, owner))));
+          wrote = await _send(work, _plan(work, local, doc).writes, now, taken: taken) || wrote;
+        } catch (error) {
+          // A refused write (another device wrote an item: the run is made again, and uploads them again) names none of
+          // the files just uploaded: remove them, and never a file an item already named or one an earlier batch of this
+          // write stored. After a lost answer the items may name them, so they stay
+          if (kmWriteRefused(error)) {
+            final uploaded = kmNewFileIds(before, kmFileIdsOf(stamped, itemIdOf: (id) => kmItemId(id, owner)));
+            await files.discard(kmNewFileIds(kmCachedFileIds(work), uploaded));
+          }
           rethrow;
         }
       }
       await files.deleteRemoved(kmCachedFileIds(stored), kmCachedFileIds(work));
     }
     wrote = await _syncAnchors(work, now) || wrote;
-    // A deletion is kept as long as the server keeps tombstones
-    work.items.removeWhere((_, item) => item.deleted && (item.deletedAt ?? now) < now - tombstoneTtlMs);
+    // A deletion is kept as long as the server keeps tombstones, and its id for good
+    work.dropDeletions(now);
     if (wrote || healed) await _signManifest(work);
     work.forgetSent(_record(work)?.manifest);
 
     final at = DateTime.fromMillisecondsSinceEpoch(now);
-    work.deleted = work.deleted
-        .recordingAll(
-          answer: [
-            for (final MapEntry(:key, :value) in work.items.entries)
-              if (value.deleted && value.heldSince == null) ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
-          ],
-          now: at,
-        )
-        .pruned(at);
+    // Kept for good: once the server and the manifest have dropped a deletion, this is all that says of an old signed copy
+    // that the item was deleted
+    work.deleted = work.deleted.recordingAll(
+      answer: [
+        for (final MapEntry(:key, :value) in work.items.entries)
+          if (value.deleted && value.heldSince == null && !value.outsideManifest)
+            ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
+      ],
+      now: at,
+    );
+    work.forgetDeletionsOfLive();
     await _tagStored(work, now);
     work.knew = kmKnownKinds();
-    await saveCache(work);
+    work.extra.remove(kmRestoredDeletionsKey);
+    if (crypto is KmWriteSigning) work.extra[kmJudgedKey] = true;
+    // Sealing the whole cache is a stall worth saving on the runs that found nothing
+    if (!jsonEquals(work.toJson(), stored.toJson())) await saveCache(work);
     // Only once the writes are listed and what this phone had of each item is stored: a resolve that fails is made again from there
     await _resolve(joined.resolve, plan.writes);
     // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
     await files?.download(doc, itemIdOf: (id) => kmItemId(id, owner));
 
+    final here = {...doc.ids};
+    final left = taken.left;
     return (
-      doc: doc,
-      known: merged.known,
-      state: files == null ? state.extra : kmWithRefusedFiles(state.extra, files.refused),
-      skipped: work.items.values.where((item) => item.kind != KmKind.spaceAnchors && (item.opaque || item.heldSince != null)).length,
+      doc: kmWithEntriesFrom(doc, merged.doc, left),
+      takenIds: taken.taken.toList(),
+      // An item deleted here while the server's copy is held stays known, so the deletion is sent once it is let in
+      known: [
+        for (final id in merged.known)
+          if (!left.contains(id)) id,
+        for (final id in state.known)
+          if (!here.contains(id) && !merged.known.contains(id) && work.items[kmItemId(id, owner)]?.heldSince != null) id,
+      ],
+      state: _withBlocked(
+        files == null ? state.extra : kmWithUnsentFiles(kmWithRefusedFiles(state.extra, files.refused), files.unsent),
+        blocked,
+      ),
+      // Not a shared space's items, which the server lists here too: the space's own run reads them
+      skipped: work.items.values
+          .where((item) => !item.foreign && item.kind != KmKind.spaceAnchors && (item.opaque || item.heldSince != null))
+          .length,
     );
   }
+
+  /// [extra] listing [blocked] under [kmBlockedItemsKey], and every other key as it was.
+  static Map<String, Object?> _withBlocked(Map<String, Object?> extra, Set<String> blocked) => {
+    for (final MapEntry(:key, :value) in extra.entries)
+      if (key != kmBlockedItemsKey) key: value,
+    if (blocked.isNotEmpty) kmBlockedItemsKey: blocked.toList(),
+  };
 
   /// Carries the anchors: the union of this vault's and the server's item (`SpaceAnchors.mergedWith`), written to the
   /// item when it differs from the server's and kept in the vault when it differs from what it held. The item is
@@ -442,8 +602,13 @@ class KmScopeSync {
     }
     final id = kmItemId(kmSpaceAnchorsEntryId, crypto.owner);
     final cached = work.items[id];
+    // Another owner's item under the anchors' id: nothing is written where the server would refuse it
+    if (cached != null && cached.foreign) {
+      return false;
+    }
     final Map<String, Object?>? theirs;
-    if (cached == null || cached.deleted) {
+    if (cached == null || cached.deleted || (cached.heldSince != null && ours != null)) {
+      // A held copy vouches for nothing: what this vault holds is written over it
       theirs = null;
     } else if (cached.kind == KmKind.spaceAnchors && cached.entry != null && cached.heldSince == null) {
       theirs = cached.entry;
@@ -461,13 +626,8 @@ class KmScopeSync {
     }
     var wrote = false;
     if (theirs == null || canonical(merged) != canonical(theirs)) {
-      final write = _Write(
-        id: id,
-        kind: KmKind.spaceAnchors,
-        revision: (cached?.revision ?? 0) + 1,
-        expected: cached?.revision,
-        json: merged,
-      );
+      final held = cached == null || cached.forgotten ? null : cached.revision;
+      final write = _Write(id: id, kind: KmKind.spaceAnchors, revision: (held ?? 0) + 1, expected: held, json: merged);
       wrote = await _send(work, [write], now);
     }
     if (ours == null || canonical(merged) != canonical(ours)) {
@@ -482,28 +642,63 @@ class KmScopeSync {
 
   // ─── Step 2: the delta ─────────────────────────────────────────────────
 
-  /// Reads every page since the cursor into [work]; returns the sets of siblings the last page listed.
-  Future<List<KmSiblingSet>> _pull(KmCache work, int seenAt, int now) async {
+  /// [_pull] and [_checkManifest]. Another device's batch and manifest can both be stored between the two, and the
+  /// newer manifest then lists what the pages lacked, so what looks like an older copy is read and judged once more.
+  Future<({List<KmSiblingSet> siblings, bool healed})> _readAndCheck(KmCache work, KmCache stored, int seenAt, int now) async {
+    // A tombstone the server keeps no longer says nothing of what it serves under that id now
+    work.dropDeletions(now);
+    final pulled = <String, KmWireItem>{};
+    var siblings = await _pull(work, seenAt, now, pulled);
+    try {
+      return (siblings: siblings, healed: await _checkManifest(work, stored, now, pulled));
+    } on KmSyncError {
+      final again = await _pull(work, seenAt, now, pulled);
+      if (again.isNotEmpty) siblings = again;
+      return (siblings: siblings, healed: await _checkManifest(work, stored, now, pulled));
+    }
+  }
+
+  /// Reads every page since the cursor into [work], and each item as served into [pulled]; returns the sets of
+  /// siblings the last page listed.
+  Future<List<KmSiblingSet>> _pull(KmCache work, int seenAt, int now, Map<String, KmWireItem> pulled) async {
     var since = work.cursor;
     var full = false;
+    // Whether what is read is the whole vault
+    var whole = since == null;
     var siblings = const <KmSiblingSet>[];
-    // Items an older version kept opaque, of a kind this one reads, are opened by one full read: the server wouldn't send them again
-    final reopen = work.unreadKnown(kmKnowsKind);
+    // Items an older version kept opaque, of a kind this one reads, or held without checking their write signatures, are
+    // read by one full read: the server wouldn't send them again
+    final reopen = {
+      ...work.unreadKnown(kmKnowsKind),
+      if (work.extra[kmJudgedKey] != true && crypto is KmWriteSigning)
+        for (final MapEntry(:key, :value) in work.items.entries)
+          if (value.heldSince != null) key,
+    };
     if (reopen.isNotEmpty) {
       since = null;
       work.cursor = null;
       full = true;
+      whole = true;
     }
+    var limit = KmApi.batchSize;
+    var guard = KmPageGuard();
     while (true) {
       final KmSyncPage? page;
       try {
-        page = await connection.call((token) => _api.sync(server, token, since: since));
+        page = await connection.call((token) => _api.sync(server, token, since: since, limit: limit));
       } on KmError catch (e) {
+        // A page of large items: ask for fewer
+        if (e.problem == KmProblem.tooLarge && limit > 1) {
+          limit ~/= 2;
+          continue;
+        }
         // A cursor the server no longer trusts: read everything again, once
         if (e.problem == KmProblem.fullSync && since != null && !full) {
           since = null;
           work.cursor = null;
           full = true;
+          whole = true;
+          guard = KmPageGuard();
           continue;
         }
         rethrow;
@@ -512,21 +707,63 @@ class KmScopeSync {
       if (page == null) {
         return siblings;
       }
+      guard.check(page, since: since);
       for (final item in page.items) {
+        if (item.owner == crypto.owner.toWire()) pulled[item.id] = item;
         await _apply(work, item, seenAt, now, reopen);
       }
       work.cursor = page.cursor;
       siblings = page.siblings;
       if (!page.more) {
+        if (whole) _forget(work, pulled, seenAt, now);
         return siblings;
       }
       since = page.cursor;
     }
   }
 
+  /// After a read of the whole vault: a live item the answer lacks. On a device away as long as the server keeps a
+  /// deletion, it was deleted and the deletion dropped: it becomes a deletion here, dated as one first seen now. On any
+  /// other it was never deleted (a server restored from a backup): its cached copy goes, so what this device holds is
+  /// sent again. Either way a manifest that still lists it reports it missing.
+  void _forget(KmCache work, Map<String, KmWireItem> pulled, int seenAt, int now) {
+    for (final id in [...work.items.keys]) {
+      final item = work.items[id]!;
+      if (item.deleted || item.foreign || pulled.containsKey(id)) continue;
+      if (item.entryId == null || item.heldSince != null || now - seenAt < tombstoneTtlMs) {
+        work.items.remove(id);
+        continue;
+      }
+      work.items[id] = KmCachedItem(
+        revision: item.revision,
+        kind: item.kind,
+        keyVersion: item.keyVersion,
+        hash: '',
+        entryId: item.entryId,
+        deletedAt: clampedDeletedAt(seenAt: seenAt, lastEdit: asInt(item.entry?['updatedAt']) ?? asInt(item.entry?['addedAt']), now: now),
+        extra: const {kmForgottenKey: true},
+      );
+    }
+  }
+
   Future<void> _apply(KmCache work, KmWireItem wire, int seenAt, int now, Set<String> reopen) async {
-    final existing = work.items[wire.id];
+    final cached = work.items[wire.id];
+    // Another owner's item cached under this id says nothing of the vault's own
+    final existing = cached == null || cached.forgotten || cached.foreign ? null : cached;
     final sum = wire.deleted ? '' : b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
+    // Not of this vault: kept aside, never judged by this vault's manifest, and never over an item of the vault's own
+    if (wire.owner != crypto.owner.toWire()) {
+      if (cached != null && !cached.foreign) return;
+      work.items[wire.id] = KmCachedItem(
+        revision: wire.revision,
+        kind: wire.kind,
+        keyVersion: wire.keyVersion,
+        hash: sum,
+        opaque: true,
+        extra: {kmOwnerKey: wire.owner},
+      );
+      return;
+    }
     if (existing != null) {
       // An older revision than this phone holds: the server rolled the item back
       if (wire.revision < existing.revision) {
@@ -608,8 +845,8 @@ class KmScopeSync {
           heldSince: existing?.heldSince,
         );
       }
-      if (!kmReadable(wire.kind, json, wire.id, crypto.owner)) return opaque();
-      final entry = json as Map<String, Object?>;
+      if (!kmReadable(wire.kind, json, wire.id, crypto.owner) || !kmModels(wire.kind, json as Map<String, Object?>)) return opaque();
+      final entry = json;
       return KmCachedItem(
         revision: wire.revision,
         kind: wire.kind,
@@ -721,13 +958,15 @@ class KmScopeSync {
   // ─── Step 3: the manifest ──────────────────────────────────────────────
 
   /// Sorts the whole answer (the cache after the delta) against the account's latest signed manifest and
-  /// the ids this phone saw deleted. A rolled-back, missing or resurrected item, a manifest whose
-  /// signature or counter fails, and an item left unlisted for over a day stop the run as older data.
-  /// An item no manifest lists is held, and one a manifest lists again is let in.
+  /// the ids this phone saw deleted. A rolled-back, missing or resurrected item, and a manifest whose
+  /// signature or counter fails, stop the run as older data.
   ///
-  /// An item no manifest lists that is this phone's own ([KmCache.isOwn]) is listed: returns whether any was, so the run signs a
-  /// manifest that says so.
-  Future<bool> _checkManifest(KmCache work, KmCache stored, int now) async {
+  /// An item no manifest lists is taken in when it is this phone's own ([KmCache.isOwn]), when the last run had
+  /// accepted this very revision, or when it is signed by this account's key ([KmWriteSigning.checkWrites] over the
+  /// item as [pulled]); else it is held until a manifest lists it, and never fails the run. A signature that is
+  /// invalid also holds an item that would be merged as a sibling. Returns whether one no manifest lists was taken in,
+  /// so the run signs a manifest that says so.
+  Future<bool> _checkManifest(KmCache work, KmCache stored, int now, Map<String, KmWireItem> pulled) async {
     var healed = false;
     final fetched = await connection.call((token) => _api.manifest(server, token, crypto.owner.toWire()));
     final record = _record(stored);
@@ -760,38 +999,97 @@ class KmScopeSync {
     }
     final answer = [
       for (final MapEntry(:key, :value) in work.items.entries)
-        ServerItemState(
-          itemId: uuidBytes(key),
-          revision: value.revision,
-          ciphertextHash: value.deleted ? Uint8List(32) : b64urlDecode(value.hash),
-          deleted: value.deleted,
-        ),
+        if (!value.outsideManifest)
+          ServerItemState(
+            itemId: uuidBytes(key),
+            revision: value.revision,
+            ciphertextHash: value.deleted ? Uint8List(32) : b64urlDecode(value.hash),
+            deleted: value.deleted,
+          ),
     ];
-    for (final finding in compareItems(manifest: current, deleted: stored.deleted, answer: answer)) {
+    // Ids that may be served as they were before a deletion: held, whatever lists or signed them
+    final old = <String>{};
+    final findings = [
+      for (final finding in compareItems(manifest: current, deleted: work.deleted, answer: answer))
+        _sinceDeletion(work, finding, current, now, old),
+    ];
+    for (final finding in findings) {
+      if (finding.verdict case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected) {
+        throw KmSyncError(KmSyncIssue.older, detail: '${finding.verdict.name} item ${uuidText(finding.itemId)}');
+      }
+    }
+    // The signatures of what no manifest vouches for, checked together
+    final verdicts = await _checkWrites([
+      for (final finding in findings)
+        if (finding.verdict case ItemVerdict.unlisted || ItemVerdict.sibling) ?pulled[uuidText(finding.itemId)],
+    ]);
+    for (final finding in findings) {
       final id = uuidText(finding.itemId);
+      final item = work.items[id];
+      if (item == null) continue;
+      // What was cached of another owner's item accepts nothing of the vault's own
+      final was = stored.items[id];
+      final before = was == null || was.foreign ? null : was;
       switch (finding.verdict) {
         case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected:
-          throw KmSyncError(KmSyncIssue.older, detail: '${finding.verdict.name} item $id');
+          break;
         case ItemVerdict.unlisted:
-          final item = work.items[id]!;
-          if (work.isOwn(id, item, current)) {
+          final accepted = before != null && before.heldSince == null && before.revision == item.revision && before.hash == item.hash;
+          // A signature says who wrote a revision, not that it is the latest: an old copy of a deleted item stays out
+          if (!old.contains(id) && (work.isOwn(id, item, current) || accepted || verdicts[id] == KmWriteVerdict.signed)) {
             work.items[id] = item.listed();
             healed = true;
           } else {
-            work.items[id] = item.held(now);
+            work.items[id] = _holding(item, before, now);
           }
-        case ItemVerdict.expected || ItemVerdict.sibling:
-          work.items[id] = work.items[id]!.listed();
-      }
-    }
-    // Only a key holder could seal it, but a device signed out, or a server replaying old envelopes, must not add items
-    for (final MapEntry(:key, :value) in work.items.entries) {
-      final since = value.heldSince;
-      if (since != null && now - since > _heldLimit.inMilliseconds) {
-        throw KmSyncError(KmSyncIssue.older, detail: 'item $key unlisted since $since');
+        case ItemVerdict.sibling:
+          work.items[id] = verdicts[id] == KmWriteVerdict.invalid ? _holding(item, before, now) : item.listed();
+        case ItemVerdict.expected:
+          work.items[id] = item.listed();
       }
     }
     return healed;
+  }
+
+  /// [finding], but for a live item at or below a deletion older than the server keeps tombstones: the server and the
+  /// manifest may have dropped it, so it can be an id made again, which is no older data. This phone's own write, a revision
+  /// above the deletion and a content changed since it are judged as any item's. The rest may be an old copy, which a
+  /// server can have a new device list: its id goes into [old] and it is held.
+  ItemFinding _sinceDeletion(KmCache work, ItemFinding finding, Manifest listed, int now, Set<String> old) {
+    final seenAt = work.deleted.seenAtOf(finding.itemId);
+    if (finding.verdict != ItemVerdict.resurrected || seenAt == null || seenAt >= now - deletedItemRetention.inMilliseconds) return finding;
+    final id = uuidText(finding.itemId);
+    final item = work.items[id]!;
+    var verdict = ItemVerdict.unlisted;
+    if (item.revision > work.deleted.revisionOf(finding.itemId)! || work.isOwn(id, item, listed) || kmWrittenSince(item, seenAt)) {
+      final entry = listed.entryFor(finding.itemId);
+      if (entry != null && !entry.deleted && entry.revision == item.revision && b64urlEncode(entry.ciphertextHash) == item.hash) {
+        verdict = ItemVerdict.expected;
+      }
+    } else {
+      old.add(id);
+    }
+    return ItemFinding(finding.itemId, verdict, revision: finding.revision, manifestRevision: finding.manifestRevision);
+  }
+
+  /// The verdict of each of [items] by id; none when the crypto holds no signing key.
+  Future<Map<String, KmWriteVerdict>> _checkWrites(List<KmWireItem> items) async {
+    final crypto = this.crypto;
+    if (crypto is! KmWriteSigning || items.isEmpty) return const {};
+    final verdicts = await crypto.checkWrites(items);
+    return {for (final (index, item) in items.indexed) item.id: verdicts[index]};
+  }
+
+  /// [item] held, beside the copy this phone had accepted before it ([before], the cache as last stored), which a
+  /// keep can write again.
+  KmCachedItem _holding(KmCachedItem item, KmCachedItem? before, int now) {
+    final Object? accepted = switch (before) {
+      null => null,
+      final held when held.heldSince != null => held.extra[kmAcceptedKey],
+      final kept => {...kept.toJson()}..remove(kmAcceptedKey),
+    };
+    final next = item.held(now);
+    return accepted == null ? next : next.withExtra({...next.extra, kmAcceptedKey: accepted});
   }
 
   /// Stores what is about to be sent ([KmCache.sent]) beside what the last run stored, and only that: a run cut short after
@@ -803,6 +1101,8 @@ class KmScopeSync {
         hash: item.deleted ? '' : b64urlEncode(hash.sha256.convert(item.ciphertext!).bytes),
       ));
     }
+    final saveSent = this.saveSent;
+    if (saveSent != null) return saveSent(work.sent);
     final kept = await loadCache();
     kept.sent.addAll(work.sent);
     await saveCache(kept);
@@ -818,8 +1118,21 @@ class KmScopeSync {
     }
   }
 
+  /// [_signManifest] after a write outside a run: another device's manifest stored meanwhile is read first, so the
+  /// write that was stored is listed and the call doesn't fail for it.
+  Future<void> _signAfterWrite(KmCache work, KmCache stored, int seenAt, int now) async {
+    try {
+      await _signManifest(work);
+    } on KmError catch (e) {
+      if (e.problem != KmProblem.stale) rethrow;
+      await _readAndCheck(work, stored, seenAt, now);
+      await _signManifest(work);
+    }
+  }
+
   /// Signs one manifest of the merged state, above every counter this phone saw, and sends it after the
-  /// last batch. Held items are not listed: this phone doesn't vouch for what no manifest listed.
+  /// last batch. A held item is listed as the last manifest listed it, or not at all: this phone doesn't vouch for
+  /// what nothing did, and doesn't drop what a signer vouched for either.
   Future<void> _signManifest(KmCache work) async {
     final record = _record(work);
     final manifest = Manifest(
@@ -827,13 +1140,15 @@ class KmScopeSync {
       counter: (record?.counter ?? 0) + 1,
       entries: [
         for (final MapEntry(:key, :value) in work.items.entries)
-          if (value.heldSince == null)
+          if (value.heldSince == null && !value.outsideManifest)
             ManifestEntry(
               itemId: uuidBytes(key),
               revision: value.revision,
               ciphertextHash: value.deleted ? Uint8List(32) : b64urlDecode(value.hash),
               deleted: value.deleted,
-            ),
+            )
+          else if (value.heldSince != null || value.foreign)
+            ?record?.manifest.entryFor(uuidBytes(key)),
       ],
     );
     final signed = await crypto.signManifest(manifest);
@@ -845,12 +1160,17 @@ class KmScopeSync {
   /// Whether the cache holds no live item with the id [itemId]: what is written under it now is a new item.
   bool _isNew(KmCache work, String itemId) {
     final cached = work.items[itemId];
-    return cached == null || cached.deleted;
+    return cached == null || cached.foreign || (cached.deleted && cached.heldSince == null);
   }
 
   // ─── Step 4: the diff ──────────────────────────────────────────────────
 
-  ({List<_Write> writes, int removals, int removedHere, int scope}) _plan(
+  /// What the server holds of [cached] as this version's model writes it, so that it compares with a local entry by what
+  /// it says: the web leaves out members the model always writes, and a write for those alone would change nothing.
+  Map<String, Object?> _asWritten(KmCachedItem cached) =>
+      kmEntriesOf(kmDocOf([(kind: cached.kind, json: cached.entry!)])).firstOrNull?.json ?? cached.entry!;
+
+  ({List<_Write> writes, List<_Write> clashing, int removals, int removedHere, int scope}) _plan(
     KmCache work,
     Lists local,
     SyncDoc merged, {
@@ -858,6 +1178,7 @@ class KmScopeSync {
   }) {
     final owner = crypto.owner;
     final puts = <_Write>[];
+    final clashing = <_Write>[];
     final deletes = <_Write>[];
     final liveIds = <String>{};
     for (final entry in kmEntriesOf(merged)) {
@@ -865,20 +1186,19 @@ class KmScopeSync {
       if (id.isEmpty) continue;
       liveIds.add(id);
       final uuid = kmItemId(id, owner);
-      final cached = work.items[uuid];
+      final found = work.items[uuid];
+      // Another owner's item under this id is not this entry's: the entry is sent as a new one
+      final clash = found != null && found.foreign;
+      final cached = clash ? null : found;
       // What this version can't read or hasn't a signed listing for is left as it is
       if (cached != null && (cached.opaque || cached.heldSince != null)) continue;
       // An item whose siblings were merged is written even when the merge changed nothing: the server drops its
       // siblings only for a head written after it listed them
-      if (cached != null && cached.applied && !forced.contains(uuid) && canonical(cached.entry) == canonical(entry.json)) continue;
-      puts.add(
-        _Write(
-          id: uuid,
-          kind: cached?.kind ?? entry.kind,
-          revision: (cached?.revision ?? 0) + 1,
-          expected: cached?.revision,
-          json: entry.json,
-        ),
+      if (cached != null && cached.applied && !forced.contains(uuid) && canonical(_asWritten(cached)) == canonical(entry.json)) continue;
+      // What the server holds of it: nothing of an item it forgot
+      final held = cached == null || cached.forgotten ? null : cached.revision;
+      (clash ? clashing : puts).add(
+        _Write(id: uuid, kind: cached?.kind ?? entry.kind, revision: (held ?? 0) + 1, expected: held, json: entry.json),
       );
     }
     for (final tomb in merged.deleted) {
@@ -896,6 +1216,7 @@ class KmScopeSync {
     final mergedIds = {...merged.ids};
     return (
       writes: [...puts, ...deletes],
+      clashing: clashing,
       removals: {...localIds, ...remoteIds}.difference(mergedIds).length,
       removedHere: localIds.difference(mergedIds).length,
       scope: max(localIds.length, remoteIds.length),
@@ -940,21 +1261,23 @@ class KmScopeSync {
 
   // ─── Step 5: the batches ───────────────────────────────────────────────
 
-  /// Seals and sends [writes] in batches, and puts what the server stored in [work]. Returns whether any
-  /// went.
-  Future<bool> _send(KmCache work, List<_Write> writes, int now) async {
+  /// Seals and sends [writes] in batches, and puts what the server stored in [work]. With [taken], a new entry whose id the
+  /// server holds for another owner is left out and noted there; without it, the refusal is thrown. Returns whether any went.
+  Future<bool> _send(KmCache work, List<_Write> writes, int now, {KmTakenIds? taken}) async {
     if (writes.isEmpty) return false;
     final byId = {for (final write in writes) write.id: write};
     final matching = _matching;
-    for (var start = 0; start < writes.length; start += KmApi.batchSize) {
-      final chunk = writes.sublist(start, min(start + KmApi.batchSize, writes.length));
-      final sealed = [for (final write in chunk) await _seal(write)];
+    final all = [for (final write in writes) await _seal(write)];
+    var wrote = false;
+    Future<void> send(List<KmWrite> sealed) async {
+      final chunk = [for (final write in sealed) byId[write.item.id]!];
       final sentById = {for (final entry in sealed) entry.item.id: entry.item};
       // Only a login's `cred` tags go beside its write, and none while matching is off; a write with none clears the
       // item's tags on the server
       final tags = kmWriteTags(matching?.tags, [for (final write in chunk) (itemId: write.id, kind: write.kind, json: write.json)]);
       await _remember(work, sentById.values);
-      final answer = await connection.call((token) => _api.batchTagged(server, token, sealed, tags: tags));
+      final signed = await kmSignWrites(crypto, sentById.values);
+      final answer = await connection.call((token) => _api.batchTagged(server, token, sealed, tags: tags, signed: signed));
       if (answer.items.length != chunk.length) {
         throw const KmError(KmProblem.server, message: 'batch answer item count mismatch');
       }
@@ -1005,8 +1328,23 @@ class KmScopeSync {
           work.items[sent.id] = work.items[sent.id]!.withTags(matching.version);
         }
       }
+      wrote = true;
     }
-    return true;
+
+    for (final sealed in kmWriteBatches(all, signed: crypto is KmWriteSigning)) {
+      if (taken == null) {
+        await send(sealed);
+      } else {
+        await taken.send(
+          sealed,
+          itemId: (write) => write.item.id,
+          // Only an item new on the server can sit on another owner's id: one this run holds a revision of is this vault's
+          entryOf: (write) => write.expected == null ? (byId[write.item.id]!.json?['id'] as String?) : null,
+          send: send,
+        );
+      }
+    }
+    return wrote;
   }
 
   Future<KmWrite> _seal(_Write write) async {

@@ -43,16 +43,22 @@ String _portOf(String authority) {
 /// [typed] with its scheme and host in lowercase and its host in ASCII form,
 /// the rest as written; null when it holds no host. A user in front of the host
 /// is not kept, and the host keeps its `www.`, which matters to an exact address.
-String? _canonicalAddress(String typed) {
+String? _canonicalAddress(String typed, bool Function(String word)? isSuffix) {
   if (_whitespace.hasMatch(typed)) return null;
   final parts = _split(typed);
-  if (normaliseWebsite(parts.authority) == null) return null;
+  // With its scheme, which is what makes a name of one label an address
+  final addressed = parts.scheme == null ? parts.authority : '${parts.scheme}://${parts.authority}';
+  if (normaliseWebsite(addressed, isSuffix: isSuffix) == null) return null;
   final port = _portOf(parts.authority);
-  var host = parts.authority.substring(0, parts.authority.length - port.length);
+  return '${parts.scheme == null ? '' : '${parts.scheme}://'}${_asciiHost(parts.authority)}$port${parts.rest}';
+}
+
+/// The host of [authority], which holds one, in its ASCII form and without its port or a last dot.
+String _asciiHost(String authority) {
+  var host = authority.substring(0, authority.length - _portOf(authority).length);
+  if (host.startsWith('[') && host.endsWith(']')) return '[${canonicalIPv6(host.substring(1, host.length - 1))}]';
   if (host.endsWith('.')) host = host.substring(0, host.length - 1);
-  final ascii = [for (final label in host.split('.')) label.runes.every((c) => c < 0x80) ? label : 'xn--${punycodeEncode(label)}']
-      .join('.');
-  return '${parts.scheme == null ? '' : '${parts.scheme}://'}$ascii$port${parts.rest}';
+  return [for (final label in host.split('.')) label.runes.every((c) => c < 0x80) ? label : 'xn--${punycodeEncode(label)}'].join('.');
 }
 
 /// What [text], typed for a website on the rule [match] (a [WebsiteMatch]
@@ -60,25 +66,32 @@ String? _canonicalAddress(String typed) {
 ///
 /// - Default, Base domain, Never and a rule this version doesn't know: the host,
 ///   as [normaliseWebsite] gives it;
-/// - Host: the host, with its port if one was typed;
+/// - Host: the host as typed, with its `www.` and its port, since the rule compares both;
 /// - Starts with and Exact: the address, with its scheme and host in lowercase
 ///   and the host in ASCII form;
 /// - Regular expression: the pattern as typed, unless [patternRefusal] refuses it.
 ///
-/// Empty text, or text that isn't what the rule needs, has no [WebsiteInput.uri].
-WebsiteInput websiteInput(int? match, String text) {
+/// A name of one label other than `localhost` is kept with the scheme and port that made it an address (`http://nas`,
+/// `nas:5000`), so that it reads as one again.
+///
+/// Empty text, or text that isn't what the rule needs, has no [WebsiteInput.uri]. [isSuffix] is [normaliseWebsite]'s.
+WebsiteInput websiteInput(int? match, String text, {bool Function(String word)? isSuffix}) {
   if (text.trim().isEmpty) return (uri: null, refusal: null);
   switch (match) {
     case WebsiteMatch.regularExpression:
       final refusal = patternRefusal(text);
       return (uri: refusal == null ? text : null, refusal: refusal);
     case WebsiteMatch.startsWith || WebsiteMatch.exact:
-      return (uri: _canonicalAddress(text.trim()), refusal: null);
+      return (uri: _canonicalAddress(text.trim(), isSuffix), refusal: null);
     case WebsiteMatch.host:
-      final host = normaliseWebsite(text);
-      if (host == null) return (uri: null, refusal: null);
-      return (uri: '$host${_portOf(_split(text.trim()).authority)}', refusal: null);
+      if (normaliseWebsite(text, isSuffix: isSuffix) == null) return (uri: null, refusal: null);
+      final authority = _split(text.trim()).authority;
+      return (uri: '${_asciiHost(authority)}${_portOf(authority)}', refusal: null);
     default:
-      return (uri: normaliseWebsite(text), refusal: null);
+      final host = normaliseWebsite(text, isSuffix: isSuffix);
+      if (host == null || host == 'localhost' || host.startsWith('[') || host.contains('.')) return (uri: host, refusal: null);
+      final parts = _split(text.trim());
+      final scheme = parts.scheme == null ? '' : '${parts.scheme}://';
+      return (uri: '$scheme$host${_portOf(parts.authority)}', refusal: null);
   }
 }

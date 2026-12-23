@@ -6,7 +6,9 @@
 ///
 /// 1. `sync`: [KmMoveSource] reads the old store once, with files, and [applySynced] stores the merge in
 ///    the vault before anything is copied;
-/// 2. `copy`: [KmMoveCopy] writes each entry of the plan as a `kem1` item, creating only what is absent;
+/// 2. `copy`: [KmMoveCopy] writes each entry of the plan as a `kem1` item, creating only what is absent. An
+///    entry whose id another owner holds on the server is given a new one ([kmMovedId]): the host changes the
+///    vault and the step runs again;
 /// 3. `files`: [KmMoveFilesStep] uploads each moved note's `KMA1` file and writes the note again;
 /// 4. `check`: [KmMoveCheck] signs one manifest and reads the vault back;
 /// 5. `oldStore`: [KmMoveOldStore] leaves the Vaultwarden home or the WebDAV file as it is.
@@ -19,11 +21,23 @@
 /// Pure Dart, no Flutter.
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as hash;
+
+import '../../../core/ids.dart';
+import '../../../crypto/account/encoding.dart' show Owner, b64urlEncode, wipe;
+import '../../../crypto/account/keys.dart' show KeyLabel, deriveChildKey, deriveUserKey;
+import '../../../models/vault_entry.dart';
+import '../../../vault/item_links.dart' show entriesOf, renamesMade, withNewIds;
 import '../removal_guard.dart';
 import '../sync.dart';
 import '../sync_merge.dart';
+import 'km_api.dart';
 import 'km_cache.dart';
 import 'km_files.dart';
+import 'km_kinds.dart';
 import 'km_move_check.dart';
 import 'km_move_copy.dart';
 import 'km_move_files.dart';
@@ -55,6 +69,78 @@ class KmMoveOutcome {
   final List<String> skipped;
 }
 
+/// How many times one run gives entries new ids: only a server that refuses whatever it is sent gets this far.
+const _renameRounds = 16;
+
+/// The new id of an entry whose id [entryId] another owner holds: a UUID made from it and [owner], so that a second phone
+/// moving the same vault, and a run after a move cut short, give the entry the same one and make no second item.
+String kmMovedId(String entryId, Owner owner) => kmItemId('taken:$entryId', owner);
+
+/// The key [kmRefusedIds] makes the ids of copies kept apart with, from the account's root key (`KmAccount.rootKey`): each
+/// device of the account derives the same one, and no server can. A new password or Secret
+/// Key only seals the root key again; after a key replacement a device still on the old one chooses another id, and the
+/// entry is then kept twice, with nothing lost.
+Uint8List kmCopyKey(List<int> rootKey) {
+  final userKey = deriveUserKey(rootKey);
+  try {
+    return deriveChildKey(userKey, KeyLabel.copyId);
+  } finally {
+    wipe(userKey);
+  }
+}
+
+/// The second id of the entry [entryId], where [kmMovedId] can't be its new one: made from what its [copies] say too, so
+/// that devices holding the same copy choose alike. A server sees every item id, so what the copies say goes in under
+/// [copyKey]: without it no guess of a body can be tried.
+String _keptApartId(String entryId, Owner owner, Iterable<VaultEntry<Object?>> copies, List<int> copyKey) {
+  final said = {for (final copy in copies) canonical(saidByCopy(copy))}.toList()..sort();
+  final mac = hash.Hmac(hash.sha256, copyKey).convert(utf8.encode('$entryId\n${said.join('\n')}'));
+  return kmItemId('taken:$entryId:${b64urlEncode(mac.bytes)}', owner);
+}
+
+/// The new ids, old to new, of the entries [refused]: those whose ids the server of [owner]'s scope refused as another owner's.
+/// [held] is the whole vault. The new id is [kmMovedId], which every device that sees the refusal makes alike, so none makes
+/// a second copy. Where [held] has that id already, `withNewIds` joins the two if that loses nothing. Where it would (the two
+/// differ and the kind keeps no history, or a file differs), where the id is held in another scope (or as another kind of
+/// entry), or where the server refused it too, the new id is made from what the entry says as well, and both stay: devices
+/// holding the same copy still choose alike. Only what can't be named so either gets a [random] one. `withNewIds` makes every
+/// rename answered here. [copyKey] is [kmCopyKey] of the open account.
+///
+/// For ids a server refused only: a move a person makes takes random ids.
+Map<String, String> kmRefusedIds(
+  Lists held,
+  Iterable<String> refused,
+  Owner owner, {
+  required List<int> copyKey,
+  String Function() random = newUuid,
+}) {
+  final all = entriesOf(held);
+  final ids = {for (final entry in all) entry.id};
+  final derived = {for (final id in refused) id: kmMovedId(id, owner)};
+  final said = {
+    for (final id in derived.keys)
+      if (ids.contains(id)) id: _keptApartId(id, owner, all.where((entry) => entry.id == id), copyKey),
+  };
+  String apart(String id) => said[id] ?? random();
+  final out = {
+    for (final MapEntry(:key, :value) in derived.entries)
+      // Refused itself, or not held here with the made id held (nothing to join it from), it is not taken
+      key: derived.containsKey(value) || (!ids.contains(key) && ids.contains(value)) ? apart(key) : value,
+  };
+  // What `withNewIds` would not make gets the next one; then again, since what an entry names changed with it
+  for (;;) {
+    final made = renamesMade(held, out);
+    final left = [
+      for (final MapEntry(:key, :value) in out.entries)
+        if (made[key] != value && (value == derived[key] || value == said[key])) key,
+    ];
+    if (left.isEmpty) return out;
+    for (final id in left) {
+      out[id] = out[id] == derived[id] ? apart(id) : random();
+    }
+  }
+}
+
 /// Runs a move.
 class KmMoveRunner {
   KmMoveRunner({
@@ -66,6 +152,9 @@ class KmMoveRunner {
     required this.lists,
     required this.oldState,
     required this.applySynced,
+    required this.applyNewIds,
+    required this.copyKey,
+    this.wholeVault,
     this.onOldStore,
     this.onProgress,
     this.clock = DateTime.now,
@@ -87,6 +176,16 @@ class KmMoveRunner {
 
   /// Takes the old store's run into the vault: its merged lists and the old scope's state.
   final Future<void> Function(KmMoveSynced synced) applySynced;
+
+  /// Puts the vault's entries under new ids (`withNewIds` over the entries as they are now, old id to new, and whatever
+  /// the host keeps by entry id), and has stored the vault when it returns.
+  final Future<void> Function(Map<String, String> newIds) applyNewIds;
+
+  /// [kmCopyKey] of the account moved to.
+  final Uint8List copyKey;
+
+  /// Every entry of the vault, spaces' included, for [kmRefusedIds] to see where an id is held already; [lists] when not given.
+  final Lists Function()? wholeVault;
 
   /// Told once the old store was dealt with, before the record says `done`: the wiring drops the old store's
   /// settings and scope here.
@@ -114,6 +213,7 @@ class KmMoveRunner {
     KmCache? cache;
     KmOldStoreResult? finished;
     final skipped = <String>[];
+    var renamed = 0;
     while (!record.isDone) {
       switch (record.step) {
         case KmMoveStep.sync:
@@ -128,7 +228,15 @@ class KmMoveRunner {
             server: server,
           ).run(copyPlan, record, now: _now, save: store.save, onProgress: (done, total) => onProgress?.call(KmMoveStep.copy, done, total));
           skipped.addAll(copied.skipped);
-          record = await _advance(copied.record, KmMoveStep.files);
+          if (copied.taken.isEmpty) {
+            record = await _advance(copied.record, KmMoveStep.files);
+          } else {
+            if (++renamed > _renameRounds) {
+              throw const KmError(KmProblem.server, message: 'the server says every new id is taken');
+            }
+            // The step stays: it runs again, with the new ids
+            record = await _rename(copied.record, copied.taken);
+          }
         case KmMoveStep.files:
           final filesPlan = planKmMove(lists(), server.crypto.owner);
           final uploaded = await KmMoveFilesStep(server: server, store: files).run(
@@ -159,6 +267,32 @@ class KmMoveRunner {
       }
     }
     return KmMoveOutcome(record: record, cache: cache, oldStore: finished, skipped: skipped);
+  }
+
+  /// Gives each entry of [taken] its new id in the vault. The entries that name one of them change with it: what was sent of
+  /// them is forgotten, here and in the stored record, so that the copy decides them again.
+  Future<KmMoveRecord> _rename(KmMoveRecord record, List<String> taken) async {
+    final held = lists();
+    final newIds = kmRefusedIds(wholeVault?.call() ?? held, taken, server.crypto.owner, copyKey: copyKey);
+    final after = {for (final entry in kmEntriesOf(withNewIds(held, newIds, now: _now))) kmEntryId(entry): canonical(entry.json)};
+    final changed = {
+      ...taken,
+      for (final entry in kmEntriesOf(held))
+        if (!newIds.containsKey(kmEntryId(entry)) && after[kmEntryId(entry)] != canonical(entry.json)) kmEntryId(entry),
+    };
+    final next = record.copyWith(
+      sent: {
+        for (final MapEntry(:key, :value) in record.sent.entries)
+          if (!changed.contains(key)) key: value,
+      },
+      redo: [
+        for (final id in record.redo)
+          if (!newIds.containsKey(id)) id,
+      ],
+    );
+    await store.save(next);
+    await applyNewIds(newIds);
+    return next;
   }
 
   Future<KmMoveRecord> _advance(KmMoveRecord record, KmMoveStep step) async {

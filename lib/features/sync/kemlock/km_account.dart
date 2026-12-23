@@ -108,6 +108,15 @@ class KmAccount {
   /// Keys this version doesn't know, kept as they were.
   final Map<String, Object?> extra;
 
+  /// The account's public-key bundle, which its fingerprint is of.
+  KeyBundle get publicBundle => KeyBundle(
+    accountId: uuidBytes(accountId),
+    keyVersion: keyVersion,
+    kx1PublicKey: kx1PublicKey,
+    sig1PublicKey: sig1PublicKey,
+    sigSuite: SigSuite.fromPublicKeyLength(sig1PublicKey.length),
+  );
+
   Map<String, Object?> toJson() => {
     'accountId': accountId,
     'keyVersion': keyVersion,

@@ -218,6 +218,9 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   List<String>? secondStep;
   var totpCode = '123456';
 
+  /// Whether the second step comes too late: each of its routes answers 400 `challenge-expired`.
+  var challengeExpired = false;
+
   /// The code `/auth/two-factor/email` takes once `/auth/two-factor/email/send` mailed one (how many times it did is
   /// [emailsSent]), the account's recovery code, and the credential id its security key answers with.
   var emailCode = '654321';
@@ -233,7 +236,10 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   final signedOut = <String>[];
 
   /// What `POST` and `DELETE /devices/push-token` were given, in order: the kind and token, or null for a delete.
-  final pushTokens = <({String kind, String token})?>[];
+  final pushTokens = <({String kind, String token, ({String p256dh, String auth})? keys})?>[];
+
+  /// A server from before push keys, which refuses them as members it doesn't know.
+  var takesPushKeys = true;
 
   /// The device ids this server knows, which it signs in on a replica with their key and no password.
   final knownDevices = <String>{};
@@ -357,6 +363,7 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
         if (asked.status == 'approved') ...{'sealedKey': b64urlEncode(asked.sealedKey!), 'accountId': userId},
       });
     }
+    if (challengeExpired && route.startsWith('/auth/two-factor')) return problem(400, 'challenge-expired');
     switch (route) {
       case '/auth/opaque/start':
         opaqueStarts++;
@@ -551,16 +558,26 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
       if (request.method == 'POST') {
         final body = jsonDecode(request.body) as Map<String, Object?>;
         final token = body['token'];
-        // As the server's `PushTokenRequest`: only kind and token, fcm or apns, 1 to 512 characters, no whitespace
-        if (!{'kind', 'token'}.containsAll(body.keys) ||
-            !{'fcm', 'apns'}.contains(body['kind']) ||
+        // As the server's `PushTokenRequest`: kind and token (fcm, apns or unifiedpush, 1 to 512 characters, no
+        // whitespace), and p256dh with auth for unifiedpush
+        final p256dh = body['p256dh'];
+        final auth = body['auth'];
+        final keyed = p256dh is String && auth is String;
+        if (!{
+              'kind',
+              'token',
+              if (takesPushKeys) ...['p256dh', 'auth'],
+            }.containsAll(body.keys) ||
+            (p256dh == null) != (auth == null) ||
+            (keyed && body['kind'] != 'unifiedpush') ||
+            !{'fcm', 'apns', 'unifiedpush'}.contains(body['kind']) ||
             token is! String ||
             token.isEmpty ||
             token.length > 512 ||
             token.contains(RegExp(r'\s'))) {
           return problem(400, 'invalid-request');
         }
-        pushTokens.add((kind: body['kind']! as String, token: token));
+        pushTokens.add((kind: body['kind']! as String, token: token, keys: keyed ? (p256dh: p256dh, auth: auth) : null));
         return answer({}, status: 204);
       }
     }

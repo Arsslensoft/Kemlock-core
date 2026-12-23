@@ -43,6 +43,12 @@ abstract final class SignContext {
 
   /// An `opaque2` server static `kx1` public key pinned by the server's `sig2` identity key.
   static const opaque2ServerKey = 'opaque2-server-key';
+
+  /// One write of a `kem1` item, signed by the writing account (item_write.dart).
+  static const itemWrite = 'item-write';
+
+  /// A proof of holding the account's keys, for a first password (first_password.dart).
+  static const firstPassword = 'first-password';
 }
 
 abstract final class Sig1 {
@@ -72,16 +78,29 @@ abstract final class Sig1 {
   /// The 3373-byte signature of [message] under [privateKey] in [context].
   /// [randomness] (32 bytes) is for ML-DSA's hedging, fresh unless given; fix
   /// it only for known-answer tests.
-  static Future<Uint8List> sign(Uint8List privateKey, List<int> message, {required String context, Uint8List? randomness}) async {
+  static Future<Uint8List> sign(Uint8List privateKey, List<int> message, {required String context, Uint8List? randomness}) async =>
+      (await signAll(privateKey, [message], context: context, randomness: randomness)).single;
+
+  /// [sign] for several messages under one key, which the key pair is expanded from once.
+  static Future<List<Uint8List>> signAll(
+    Uint8List privateKey,
+    List<List<int>> messages, {
+    required String context,
+    Uint8List? randomness,
+  }) async {
     requireLength(privateKey, privateKeyLength, 'a sig1 private key');
-    final signed = _signedMessage(context, message);
     final mlDsa = MlDsa65.keygen(Uint8List.fromList(privateKey.sublist(0, 32)));
     try {
-      final mlDsaSignature = MlDsa65.sign(mlDsa.secretKey, signed, randomness: randomness);
       final ed = c.Ed25519();
       final pair = await ed.newKeyPairFromSeed(privateKey.sublist(32, 64));
-      final edSignature = (await ed.sign(signed, keyPair: pair)).bytes;
-      return concatBytes([mlDsaSignature, edSignature]);
+      final signatures = <Uint8List>[];
+      for (final message in messages) {
+        final signed = _signedMessage(context, message);
+        final mlDsaSignature = MlDsa65.sign(mlDsa.secretKey, signed, randomness: randomness);
+        final edSignature = (await ed.sign(signed, keyPair: pair)).bytes;
+        signatures.add(concatBytes([mlDsaSignature, edSignature]));
+      }
+      return signatures;
     } finally {
       wipe(mlDsa.secretKey);
     }

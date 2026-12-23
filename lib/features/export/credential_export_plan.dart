@@ -1,6 +1,7 @@
 // What a Credential Exchange export of the open vault could hold, and what it could not (the pure part of the app's
 // `credential_export.dart`, whose providers, targets and switches belong to the phone's hand-off to another app): the kinds the
 // person picks among, what each would write, and what is left out and why. The writer is `formats/cxf_writer.dart`.
+import '../../crypto/account/encoding.dart' show Owner;
 import '../import/formats/cxf_writer.dart';
 import '../sync/sync_merge.dart' show Lists;
 import 'export_scope.dart';
@@ -29,8 +30,9 @@ enum ExportNotCarried { backupServices, contacts, onKey, files }
 class CredentialExportPlan {
   const CredentialExportPlan._({required this.all, required this.counts, required this.spaceItems, required this.notCarried});
 
-  /// Plans an export of [vault]: the items of shared spaces stay out (see [exportScope]) and are counted.
-  factory CredentialExportPlan.of(Lists vault) {
+  /// Plans an export of [vault]: the items of shared spaces stay out (see [exportScope]) and are counted. [owner] is the
+  /// Kemlock Server account's user owner, by which a code is found for a login with an old id.
+  factory CredentialExportPlan.of(Lists vault, {Owner? owner}) {
     final scope = exportScope(vault);
     final lists = scope.lists;
     final all = CxfExportItems(
@@ -41,6 +43,7 @@ class CredentialExportPlan {
       cards: lists.cards,
       identities: lists.identities,
       keys: lists.keys,
+      owner: owner,
     );
     return CredentialExportPlan._(
       all: all,
@@ -84,6 +87,7 @@ class CredentialExportPlan {
     cards: kinds.contains(ExportKind.cards) ? all.cards : const [],
     identities: kinds.contains(ExportKind.identities) ? all.identities : const [],
     keys: kinds.contains(ExportKind.keys) ? all.keys : const [],
+    owner: all.owner,
   );
 
   /// How many items of [kind] the writer would write: all of them, less the codes, passkeys and keys it leaves out.

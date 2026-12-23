@@ -60,6 +60,9 @@ Future<ForeignImport> readBitwardenJson(Map<String, Object?> json, {required Str
     final fields = _fields(raw['fields']);
     final addedAt = epochMillis(raw['creationDate']);
     final updatedAt = epochMillis(raw['revisionDate']);
+    for (final attachment in _list(raw['attachments'])) {
+      sink.skip(title, SkipReason.file, detail: textOf(_map(attachment)['fileName']));
+    }
     switch (raw['type']) {
       case 1:
         _login(sink, raw, title, tags, pinned, note, fields, addedAt, updatedAt);

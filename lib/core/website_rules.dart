@@ -8,6 +8,7 @@
 // into a small syntax tree and run as a Thompson NFA (a Pike VM), which takes
 // time O(states x address) whatever the pattern.
 import '../models/website_rule.dart';
+import 'websites.dart';
 
 /// The longest pattern accepted.
 const maxPatternLength = 256;
@@ -17,6 +18,10 @@ const maxAddressLength = 2048;
 
 /// The most states a pattern may compile to, since `{m,n}` expands.
 const maxPatternStates = 4096;
+
+/// The most parts the compiler visits for one pattern. A repeat of a part that makes no state (`()`) is never stopped by
+/// [maxPatternStates], and nested counts multiply.
+const _maxCompileWork = 1 << 16;
 
 /// The largest count a `{m,n}` repeat may hold.
 const maxRepeatCount = 100;
@@ -44,7 +49,8 @@ enum PatternRefusal {
   /// A repeat over [maxRepeatCount].
   repeatTooBig,
 
-  /// More than [maxPatternStates] states once repeats are expanded.
+  /// More than [maxPatternStates] states once repeats are expanded, or repeats nested so deep that expanding them takes too
+  /// long.
   tooLarge,
 
   /// Anything else that is not a pattern: an unbalanced bracket, nothing to repeat.
@@ -513,6 +519,7 @@ int _upper(int c) {
 
 class _Compiler {
   final program = <_Inst>[];
+  var _work = 0;
 
   int _emit(_Inst inst) {
     if (program.length >= maxPatternStates) throw const _Refused(PatternRefusal.tooLarge);
@@ -521,6 +528,7 @@ class _Compiler {
   }
 
   void compile(_Node node) {
+    if (++_work > _maxCompileWork) throw const _Refused(PatternRefusal.tooLarge);
     switch (node) {
       case _Empty():
         break;
@@ -745,18 +753,27 @@ class _Address {
     final at = authority.lastIndexOf('@');
     if (at >= 0) authority = authority.substring(at + 1);
     authority = authority.toLowerCase();
-    if (authority.isEmpty || authority.startsWith('[')) return null;
+    if (authority.isEmpty) return null;
     var host = authority;
     int? port;
+    // The colons of an IPv6 address are its own: a port follows its closing bracket
+    final close = authority.startsWith('[') ? authority.indexOf(']') : -1;
+    if (authority.startsWith('[')) {
+      final literal = close < 0 ? null : canonicalIPv6(authority.substring(1, close));
+      if (literal == null || (close + 1 < authority.length && authority[close + 1] != ':')) return null;
+      host = '[$literal]';
+    }
     final colon = authority.lastIndexOf(':');
-    if (colon >= 0) {
+    if (colon > close) {
       final digits = authority.substring(colon + 1);
       if (!RegExp(r'^\d{1,5}$').hasMatch(digits)) return null;
       port = int.parse(digits);
-      host = authority.substring(0, colon);
+      if (close < 0) host = authority.substring(0, colon);
     }
     if (host.endsWith('.')) host = host.substring(0, host.length - 1);
     if (host.isEmpty || host.startsWith('.') || host.endsWith('.') || host.contains('..')) return null;
+    // A browser writes a host in ASCII; a saved address may hold its letters as they were typed
+    host = host.split('.').map((label) => label.runes.every((c) => c < 0x80) ? label : 'xn--${punycodeEncode(label)}').join('.');
     // As a browser shows it: a default port is not written, and an address with no path has `/`. Without a scheme there is no
     // default, so a port a rule is saved with stays
     final defaultPorts = switch (scheme) {
@@ -783,10 +800,14 @@ class _Address {
 /// Whether [host] is on a private network or the device itself, where a site is often served over plain `http`: an IPv4 address
 /// of a private, loopback, link-local or carrier-grade NAT range ([_isPrivateIpv4]), a name with no dot (`localhost` among them),
 /// and the names a home or office network gives (`.localhost`, `.local`, `.lan`, `.home.arpa`, `.internal`, `.home`,
-/// `.localdomain`, `.corp`, and `fritz.box`). A public address or name is not: anyone on the path can serve it.
-///
-/// An IPv6 literal never reaches this: [_Address.parse] doesn't read one, so a rule or an address with one never fills.
+/// `.localdomain`, `.corp`, and `fritz.box`). Of the IPv6 addresses: `::1`, the unique local ones (`fc00::/7`) and the
+/// link-local ones (`fe80::/10`). A public address or name is not: anyone on the path can serve it.
 bool _isLocalNetworkHost(String host) {
+  if (host.startsWith('[')) {
+    final bytes = Uri.parseIPv6Address(host.substring(1, host.length - 1));
+    final loopback = bytes.last == 1 && bytes.take(15).every((byte) => byte == 0);
+    return loopback || (bytes[0] & 0xfe) == 0xfc || (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80);
+  }
   if (_ipv4.hasMatch(host)) return _isPrivateIpv4(host);
   if (!host.contains('.')) return true;
   for (final suffix in const ['.localhost', '.local', '.lan', '.home.arpa', '.internal', '.home', '.localdomain', '.corp', '.fritz.box']) {
@@ -822,17 +843,25 @@ bool _schemeAllowed(_Address saved, _Address seen, {bool allowHttp = false}) {
   return v == s;
 }
 
+/// Whether [a] and [b] are one host, a leading `www.` aside.
+bool _sameButWww(String a, String b) => a == b || a == 'www.$b' || b == 'www.$a';
+
+/// Whether [host] is one address and no name with others around it: an IPv4 address, or a name with no dot, under which a bare
+/// top-level name would have everything.
+bool _isOneAddress(String host) => _ipv4.hasMatch(host) || !host.contains('.');
+
 /// Whether [host] is an address, or under a host anyone can open a site under.
-bool _fillsOnItself(String host, bool Function(String host)? isShared) => _ipv4.hasMatch(host) || (isShared?.call(host) ?? false);
+bool _fillsOnItself(String host, bool Function(String host)? isShared) => _isOneAddress(host) || (isShared?.call(host) ?? false);
 
 /// Whether [rule] fills on [address], a whole address as a browser shows it.
 ///
 /// Default and Base domain fill on the registrable domain of the saved host
 /// and every host under it, [registrable] telling what the Public Suffix List
 /// says (when it returns null for a public suffix, the host matches only itself;
-/// without [registrable], the saved host itself); a host [isShared] holds, and an
-/// IP address, fill on themselves only, whatever the rule. Host compares host
-/// and port, a default port being none. Starts with compares scheme (when saved),
+/// without [registrable], the saved host itself); a host [isShared] holds fills on
+/// itself and its `www.` only, and an IP address on itself, whatever the rule. Host
+/// compares host and port, a default port being none, a saved host without `www.`
+/// filling its `www.` too. A name with no dot fills on itself, as an address does. Starts with compares scheme (when saved),
 /// exact authority, and path/query prefix when saved. Exact compares scheme (when
 /// saved), exact authority, and exact path/query. Regular expression is a search
 /// ignoring case. Never, and a rule of a later version, fill nowhere. An address
@@ -862,16 +891,21 @@ bool fillsOn(
     case null || WebsiteMatch.baseDomain:
       if (!_schemeAllowed(saved, seen, allowHttp: allowHttp)) return false;
       final host = saved.host;
-      if (_fillsOnItself(host, isShared)) return seen.host == host;
+      if (_isOneAddress(host)) return seen.host == host;
+      // A platform's own host, and a site on it, are offered on their `www.` too, which is theirs; another site's never is
+      if (isShared?.call(host) ?? false) return _sameButWww(seen.host, host);
       if (registrable != null) {
         final base = registrable(host);
-        if (base == null) return seen.host == host;
+        // A public suffix fills on itself alone, not on the sites anyone can open under it
+        if (base == null) return _sameButWww(seen.host, host);
         return seen.host == base || seen.host.endsWith('.$base');
       }
       return seen.host == host || seen.host.endsWith('.$host');
     case WebsiteMatch.host:
       if (!_schemeAllowed(saved, seen, allowHttp: allowHttp)) return false;
-      return seen.host == saved.host && seen.effectivePort == saved.effectivePort;
+      // Rules saved before Host kept `www.` lost it, so a rule without one fills there too; one with it fills there alone
+      final sameHost = seen.host == saved.host || (!_isOneAddress(saved.host) && seen.host == 'www.${saved.host}');
+      return sameHost && seen.effectivePort == saved.effectivePort;
     case WebsiteMatch.startsWith:
       final schemeOk = saved.scheme == null ? _schemeAllowed(saved, seen, allowHttp: allowHttp) : seen.scheme == saved.scheme;
       if (!schemeOk || seen.authority != saved.authority) return false;
@@ -881,6 +915,16 @@ bool fillsOn(
       return schemeOk && seen.authority == saved.authority && seen.rest == saved.rest;
   }
   return false;
+}
+
+final _oneLabel = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
+
+/// The host of [uri] when it is one address of its own that `websites` does not list: a name of one label, or an IPv6 address.
+String? _oneHost(String uri) {
+  final host = _Address.parse(uri)?.host;
+  if (host == null || host.startsWith('[')) return host;
+  // `com` is a name of one label too, and no one address. Any other word a rule holds is a host, two letters included
+  return _oneLabel.hasMatch(host) && normaliseWebsite('http://$host', isSuffix: (_) => false) != null ? host : null;
 }
 
 /// What a rule is held on, which decides how a phone fills it.
@@ -904,21 +948,31 @@ List<String> phoneDomains(
 }) {
   final domains = <String>[];
   for (final rule in rules) {
-    final host = rule.host;
+    final host = rule.host ?? (rule.fillsOnHost ? _oneHost(rule.uri) : null);
     if (host == null) continue;
     final exact = _fillsOnItself(host, isShared);
-    final String domain;
+    final List<String> found;
     switch (rule.match) {
-      case null:
-        final base = kind == WebsiteKind.login && registrable != null ? registrable(host) : host;
-        domain = exact || base == null ? '=$host' : base;
-      case WebsiteMatch.baseDomain:
+      case null || WebsiteMatch.baseDomain:
         final base = registrable != null ? registrable(host) : host;
-        domain = exact || base == null ? '=$host' : base;
+        if (exact) {
+          // A platform's own host has its `www.` too; a site on a platform stays as it is
+          final dot = host.indexOf('.');
+          final platform = (isShared?.call(host) ?? false) && dot > 0 && !isShared!(host.substring(dot + 1));
+          found = ['=$host', if (platform) '=www.$host'];
+        } else if (base == null) {
+          // A public suffix: itself alone, with its `www.` and without
+          found = ['=$host', '=www.$host'];
+        } else {
+          found = [rule.match == null && kind == WebsiteKind.account ? host : base];
+        }
       default:
-        domain = '=$host';
+        // The host as the saved address has it: `www.` tells two hosts apart here, which `rule.host` leaves off
+        found = ['=${_Address.parse(rule.uri)?.host ?? host}'];
     }
-    if (!domains.contains(domain)) domains.add(domain);
+    for (final domain in found) {
+      if (!domains.contains(domain)) domains.add(domain);
+    }
   }
   return domains;
 }

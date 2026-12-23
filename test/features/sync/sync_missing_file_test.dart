@@ -71,7 +71,8 @@ void main() {
       local: Lists(accounts: [_acct('a')]),
       state: state,
       now: 1000,
-      server: (lists, kept) async => (doc: listsAsDoc(lists), known: const <String>[], state: kept.extra, skipped: 0),
+      server: (lists, kept) async =>
+          (doc: listsAsDoc(lists), known: const <String>[], state: kept.extra, skipped: 0, takenIds: const <String>[]),
       allowMissingFile: allowMissingFile,
     );
     final first = await run(const ScopeState(known: []));
@@ -85,6 +86,25 @@ void main() {
     final again = await run(kept, allowMissingFile: true);
     expect(again.failure, isNull);
     expect(server.files.containsKey(_path), isTrue);
+  });
+
+  test('a moved space keeps knowing an entry its server refuses as taken while the file holds it', () async {
+    await syncScope(webDav, target, Lists(accounts: [_acct('c')]), const [], now: 1000);
+
+    final run = await runBridged(
+      webDav: webDav,
+      target: target,
+      scope: 'space',
+      local: Lists(accounts: [_acct('a')]),
+      state: const ScopeState(known: []),
+      now: 2000,
+      server: (lists, kept) async =>
+          (doc: listsAsDoc(lists), known: const <String>[], state: kept.extra, skipped: 0, takenIds: const <String>['a']),
+    );
+
+    expect(run.takenIds, ['a']);
+    // Only the file has it: without this, giving it a new id would leave the old one in the file to come back
+    expect(run.known, ['a']);
   });
 
   test('the first sync, with no count seen, creates the file as before', () async {

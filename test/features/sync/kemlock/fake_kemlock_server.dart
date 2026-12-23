@@ -39,6 +39,9 @@ class FakeItem {
   /// When the server deleted it, by its own clock, as the contract's `deletedAt` says; null when it dates none.
   int? deletedAtMs;
 
+  /// The `writer`, `writerKeyVersion` and `writeSignature` of a signed write, served back as they came.
+  Map<String, Object?> signature = const {};
+
   bool get deleted => ciphertext == null;
 
   Map<String, Object?> toJson() => {
@@ -52,6 +55,7 @@ class FakeItem {
     if (itemKey != null) 'itemKey': b64urlEncode(itemKey!),
     'deleted': deleted,
     if (deleted && deletedAtMs != null) 'deletedAt': DateTime.fromMillisecondsSinceEpoch(deletedAtMs!, isUtc: true).toIso8601String(),
+    ...signature,
   };
 }
 
@@ -99,6 +103,12 @@ class FakeKemlockServer {
 
   /// The versions held beside an item's head, by item id: `/sync` lists them as `siblings` and a resolve drops them.
   final siblings = <String, List<FakeItem>>{};
+
+  /// Whether another owner holds an id this server has no item of here (a space's): a write of it is refused.
+  bool Function(String id)? heldElsewhere;
+
+  /// Whether that refusal names the id; an older server's doesn't.
+  var namesTaken = true;
 
   /// The ids of items whose head counts as already sent to another server: resolving them is a 409.
   final headSent = <String>{};
@@ -154,6 +164,9 @@ class FakeKemlockServer {
   var _seq = 0;
   var _tokens = 0;
   var _nonce = 'nonce-1';
+
+  /// How many times a refresh token was taken and new tokens issued.
+  var refreshes = 0;
   var _nonces = 1;
   final _accessTokens = <String, String>{};
   final _refreshTokens = <String, String>{};
@@ -200,20 +213,24 @@ class FakeKemlockServer {
     Uint8List? ciphertext,
     Uint8List? itemKey,
     int keyVersion = 1,
+    Map<String, Object?> signature = const {},
   }) {
     final item = items[id];
     final deletedAt = ciphertext == null ? deletionTime : null;
     if (item == null) {
-      return items[id] = FakeItem(
-        id: id,
-        owner: owner,
-        kind: kind,
-        revision: revision,
-        keyVersion: keyVersion,
-        seq: ++_seq,
-        ciphertext: ciphertext,
-        itemKey: itemKey,
-      )..deletedAtMs = deletedAt;
+      return items[id] =
+          FakeItem(
+              id: id,
+              owner: owner,
+              kind: kind,
+              revision: revision,
+              keyVersion: keyVersion,
+              seq: ++_seq,
+              ciphertext: ciphertext,
+              itemKey: itemKey,
+            )
+            ..deletedAtMs = deletedAt
+            ..signature = signature;
     }
     item
       ..revision = revision
@@ -221,7 +238,8 @@ class FakeKemlockServer {
       ..ciphertext = ciphertext
       ..itemKey = itemKey
       ..seq = ++_seq
-      ..deletedAtMs = deletedAt;
+      ..deletedAtMs = deletedAt
+      ..signature = signature;
     return item;
   }
 
@@ -450,11 +468,12 @@ class FakeKemlockServer {
     if (refresh != null && _used.contains(refresh)) {
       _refreshTokens.clear();
       _accessTokens.clear();
-      return problem(401, 'session-ended', extra: {'reason': 'refresh-reuse'});
+      return problem(401, 'session-ended', extra: {'reason': 'refresh-token-reuse'});
     }
     final bound = _refreshTokens.remove(refresh);
     if (bound == null || (checkTokens && bound != proof)) return problem(401, 'unauthorized');
     _used.add(refresh!);
+    refreshes++;
     return _ok(issueTokens(bound));
   }
 
@@ -502,6 +521,10 @@ class FakeKemlockServer {
     final revision = body['revision'] as int;
     if (body['deleted'] != true && (body['ciphertext'] == null || body['itemKey'] == null)) return problem(400, 'invalid-request');
     if (body['deleted'] == true && (body.containsKey('ciphertext') || body.containsKey('itemKey'))) return problem(400, 'invalid-request');
+    // As the server: the id is one row, and another owner's is taken, a tombstone too
+    if ((stored != null && stored.owner != owner) || (heldElsewhere?.call(id) ?? false)) {
+      return problem(409, 'already-exists', extra: {if (namesTaken) 'itemId': id});
+    }
     if (stored == null) {
       if (expected != null) return problem(409, 'stale-revision', extra: {'itemId': id, 'currentRevision': null});
       if (revision != 1) return problem(422, 'invalid-revision');
@@ -530,6 +553,10 @@ class FakeKemlockServer {
       keyVersion: body['keyVersion']! as int,
       ciphertext: ciphertext == null ? null : b64urlDecode(ciphertext),
       itemKey: itemKey == null ? null : b64urlDecode(itemKey),
+      signature: {
+        for (final name in const ['writer', 'writerKeyVersion', 'writeSignature'])
+          if (body[name] != null) name: body[name],
+      },
     );
   }
 

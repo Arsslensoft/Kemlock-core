@@ -95,8 +95,10 @@ OtpAccount _newAccount({
 /// without Steam support reject instead of showing wrong codes.
 ///
 /// Throws a [FormatException] when the secret isn't base32, the algorithm
-/// is unknown, or the issuer or label holds half a surrogate pair.
+/// or the account's type is unknown, or the issuer or label holds half a
+/// surrogate pair.
 String buildOtpUri(OtpAccount account) {
+  if (account.hasUnknownType) throw const FormatException('Unknown type of code');
   final secret = base32Encode(base32Decode(account.secret));
   final algorithm = canonicalAlgorithm(account.algorithm) ?? (throw FormatException('Unknown hash algorithm', account.algorithm));
   final (scheme, digits, last) = switch (account.kind) {
@@ -134,6 +136,7 @@ OtpAccount? parseBitwardenTotp(String totp, {String name = '', String username =
 /// What a login's `totp` field holds for [account]: an otpauth://totp
 /// link, or steam://SECRET for Steam. Null for HOTP, which the field can't carry.
 String? buildTotpField(OtpAccount account) => switch (account.kind) {
+  _ when account.hasUnknownType => null,
   OtpType.hotp => null,
   OtpType.steam => 'steam://${base32Encode(base32Decode(account.secret))}',
   OtpType.totp => buildOtpUri(account),

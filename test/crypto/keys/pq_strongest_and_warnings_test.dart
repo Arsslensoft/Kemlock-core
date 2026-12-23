@@ -217,17 +217,16 @@ void main() {
       expect(kinds, contains((CryptoWarningKind.weakKdf, 'PBKDF2 (2048 rounds)')));
     });
 
-    test('flags legacy SEIPD v1 (CFB) on decrypted OpenPGP messages', () async {
+    test('does not call SEIPD v1 with AES-256 a weak cipher', () async {
       final a2Secret = readArmor(readPemBlocks(fix.keyFixtureText('rfc9980/a2-secret.asc')).single);
       final decrypted = await pgp.decrypt(
         data: pgp.PgpData.bytes(fix.keyFixture('rfc9980/a2-message-seipd1.asc')),
         keys: [pgp.PgpSecretKey(a2Secret)],
         now: DateTime.utc(2026, 12, 1),
       );
-      expect(
-        warningsForPgpDecrypted(decrypted),
-        contains(const CryptoWarning(CryptoWarningSeverity.weak, CryptoWarningKind.weakCipher, detail: 'SEIPD v1 (CFB)')),
-      );
+      expect(decrypted.form, pgp.EncryptedForm.seipd1);
+      expect(decrypted.cipher, 'AES-256');
+      expect(warningsForPgpDecrypted(decrypted).map((w) => w.kind), isNot(contains(CryptoWarningKind.weakCipher)));
     });
 
     test('keyWarningsOf inspects stored VaultKey', () async {

@@ -5,6 +5,7 @@ import 'package:kemlock_core/crypto/account/kem1.dart';
 import 'package:kemlock_core/crypto/account/keys.dart';
 import 'package:kemlock_core/crypto/account/manifest.dart';
 import 'package:kemlock_core/crypto/account/session.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_crypto.dart';
 
 import 'fake_kemlock_accounts.dart';
@@ -58,6 +59,20 @@ class RealKmCrypto implements FakeKmCrypto {
 
   @override
   Future<Manifest> verifyManifest(Uint8List bytes, Uint8List signature) => _inner.verifyManifest(bytes, signature);
+}
+
+/// [RealKmCrypto] that also signs its item writes and checks them, as the production crypto does.
+class SigningKmCrypto extends RealKmCrypto implements KmWriteSigning {
+  SigningKmCrypto(super.account);
+
+  @override
+  SigningKmCrypto alike() => SigningKmCrypto(account);
+
+  @override
+  Future<List<KmWireItem>> signWrites(List<KmWireItem> items) => _inner.signWrites(items);
+
+  @override
+  Future<List<KmWriteVerdict>> checkWrites(List<KmWireItem> items) => _inner.checkWrites(items);
 }
 
 /// Makes every phone of the kit seal and sign with the real crypto of [account] from now on, until [useFakeCrypto].

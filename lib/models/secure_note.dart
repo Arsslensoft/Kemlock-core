@@ -7,9 +7,13 @@ import 'trash.dart';
 /// enough for preferences.
 const noteTextLimit = 10000;
 
-/// The largest file a note may hold, in bytes: a phone reads a picked file
-/// into memory before it is encrypted.
+/// The largest file a phone or the extension attaches to a note, in bytes: it
+/// reads a picked file into memory before it is encrypted.
 const attachmentSizeLimit = 50 * 1024 * 1024;
+
+/// The largest attached file that is opened and synced: Kemlock Server's limit,
+/// which the web vault attaches up to.
+const attachmentReadLimit = 100 * 1024 * 1024;
 
 /// The most files one note may hold.
 const attachmentsPerNote = 100;
@@ -189,10 +193,10 @@ class SecureNote implements Trashable<SecureNote> {
     final held = json['attachments'];
     return SecureNote(
       id: asString(json['id']),
-      title: asString(json['title']),
+      title: _titleOf(json),
       text: asString(json['text']),
       tags: json['tags'] is List ? (json['tags']! as List<Object?>).whereType<String>().toList() : null,
-      pinned: asBool(json['pinned']),
+      pinned: readPinned(json),
       spaceId: asOptionalString(json['spaceId']),
       addedAt: asInt(json['addedAt']) ?? 0,
       updatedAt: asInt(json['updatedAt']),
@@ -210,6 +214,7 @@ class SecureNote implements Trashable<SecureNote> {
       // A piv this version can't read stays among the keys it doesn't know.
       extra: extraKeysOfBody(json, {
         'id',
+        if (json['favorite'] is bool) 'favorite',
         'title',
         'text',
         'tags',
@@ -222,6 +227,12 @@ class SecureNote implements Trashable<SecureNote> {
         if (piv != null) 'piv',
       }),
     );
+  }
+
+  /// The `title` of [json], else the `name` the web vault wrote before it named a note as the apps do.
+  static String _titleOf(Map<String, Object?> json) {
+    final title = asString(json['title']);
+    return title.isNotEmpty ? title : asString(json['name']);
   }
 
   @override
@@ -329,12 +340,20 @@ class SecureNote implements Trashable<SecureNote> {
     links: links ?? this.links,
     fields: fields ?? this.fields,
     // A piv given here takes the place of one this version could not read.
-    extra: extraSetting(
-      identical(piv, keep) || !extra.containsKey('piv') ? extra : ({...extra}..remove('piv')),
-      links: links != null,
-      fields: fields != null,
-    ),
+    extra: extraSetting(_extraAfter(title, piv), links: links != null, fields: fields != null),
   );
+
+  /// The unknown keys of a copy: a [piv] given takes the place of one this version could not read, and a rename reaches
+  /// the `name` the web vault wrote beside the title.
+  Map<String, Object?> _extraAfter(String? title, Object? piv) {
+    final renamed = title != null && title != this.title && extra.containsKey('name');
+    final replaced = !identical(piv, keep) && extra.containsKey('piv');
+    if (!renamed && !replaced) return extra;
+    return {
+      for (final MapEntry(:key, :value) in extra.entries)
+        if (!(replaced && key == 'piv')) key: renamed && key == 'name' ? title : value,
+    };
+  }
 
   @override
   int get changedAt => updatedAt ?? addedAt;

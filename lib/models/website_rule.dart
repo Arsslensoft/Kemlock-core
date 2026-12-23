@@ -44,12 +44,16 @@ class WebsiteRule {
   bool get fillsOnHost => isKnown && match != WebsiteMatch.regularExpression && match != WebsiteMatch.never;
 
   /// The host this website fills on, as `websites` keeps it; null for a rule
-  /// that fills on none, and for a [uri] that holds no host.
-  String? get host => fillsOnHost ? normaliseWebsite(uri) : null;
+  /// that fills on none, for a [uri] that holds no host, and for a host
+  /// `websites` doesn't list ([listsHost]), which `uris` alone holds.
+  String? get host {
+    final host = fillsOnHost ? normaliseWebsite(uri) : null;
+    return host != null && listsHost(host) ? host : null;
+  }
 
   /// Whether this is a bare host on the default rule, which is all `websites`
   /// alone can say, so nothing more is written for it.
-  bool get isBareDefault => match == null && extra.isEmpty && normaliseWebsite(uri) == uri;
+  bool get isBareDefault => match == null && extra.isEmpty && host == uri;
 
   /// This website with another rule, keeping what it holds beyond the number.
   WebsiteRule withMatch(int? next, {String? uri}) => WebsiteRule(uri ?? this.uri, match: next, extra: extra);
@@ -65,6 +69,11 @@ class WebsiteRule {
   @override
   String toString() => 'WebsiteRule($uri, $match)';
 }
+
+/// Whether `websites` lists [host], as [normaliseWebsite] writes it: a name of at least two labels, or an IPv4 address. Not a
+/// name of one label, `localhost` among them, nor an IPv6 address: builds from before those were websites read no host from them
+/// and left them out of `websites`, and a rule whose host `websites` should hold and doesn't is one that was removed.
+bool listsHost(String host) => host.contains('.') && !host.startsWith('[');
 
 /// The hosts of [rules] for builds that know no rules, in order, each once:
 /// those of the websites whose rule fills on a host.
@@ -82,23 +91,57 @@ bool needsUris(List<WebsiteRule> rules) => rules.any((rule) => !rule.isBareDefau
 ///   removed there, and goes;
 /// - the others, Regular expression, Never, an unknown rule and a [WebsiteRule.uri]
 ///   with no host, stay: [websites] never held them.
+///
+/// Hosts are compared as [normaliseWebsite] writes them, whatever spelling a list has them in (`www.`, letters outside
+/// ASCII): no rule is dropped for how its host is spelled.
 List<WebsiteRule> reconcileRules(List<WebsiteRule> rules, List<String> websites) {
-  final wanted = websites.toSet();
+  final wanted = <String, String>{};
+  for (final website in websites) {
+    wanted.putIfAbsent(_hostKey(website), () {
+      // An IPv6 address listed without its brackets (the web vault once did) fills only with them
+      final ipv6 = canonicalIPv6(website.trim());
+      return ipv6 != null ? '[$ipv6]' : normaliseWebsite(website) ?? website;
+    });
+  }
   final held = <String>{};
   final kept = <WebsiteRule>[];
   for (final rule in rules) {
     final host = rule.host;
     if (host != null) {
-      if (!wanted.contains(host)) continue;
+      if (!wanted.containsKey(host)) continue;
       held.add(host);
+    } else if (rule.fillsOnHost) {
+      // A host of one label (`nas`) has no normal form, but the list may name it all the same
+      held.add(_hostKey(rule.uri));
     }
     kept.add(rule);
   }
   return [
     ...kept,
-    for (final host in wanted)
-      if (!held.contains(host)) WebsiteRule(host),
+    for (final MapEntry(:key, :value) in wanted.entries)
+      if (!held.contains(key)) WebsiteRule(value),
   ];
+}
+
+final _schemePrefix = RegExp(r'^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//');
+final _portSuffix = RegExp(r':\d{1,5}$');
+
+/// What tells the host of [website] apart: its [normaliseWebsite] form, else the host in lowercase without scheme, user,
+/// port, path or `www.` (a host of one label). An IPv6 address is told apart without its brackets, with them or not.
+String _hostKey(String website) {
+  final normal = normaliseWebsite(website);
+  if (normal != null) return normal.startsWith('[') ? normal.substring(1, normal.length - 1) : normal;
+  var text = website.trim().toLowerCase().replaceFirst(_schemePrefix, '');
+  final end = text.indexOf(RegExp(r'[/?#\\]'));
+  if (end >= 0) text = text.substring(0, end);
+  text = text.substring(text.lastIndexOf('@') + 1);
+  if (text.startsWith('[')) {
+    final close = text.indexOf(']');
+    return close > 0 ? text.substring(1, close) : text;
+  }
+  if (':'.allMatches(text).length > 1) return canonicalIPv6(text) ?? text;
+  text = text.replaceFirst(_portSuffix, '');
+  return text.startsWith('www.') ? text.substring(4) : text;
 }
 
 /// The `uris` of [json] as rules, or null when it has none.
@@ -224,28 +267,48 @@ Map<String, Object?> extraWithUrls(Map<String, Object?> extra, Websites before, 
     return out;
   }
   final rules = changed.uris;
-  return {...out, 'urls': rules != null ? urlsOf(rules) : _urlsKept(held, changed.websites ?? const [])};
+  // Rules that are all on the default one say no more than hosts do (`uris` is written then for a host `websites` doesn't
+  // list), so the full addresses held for them stay
+  if (rules != null && rules.any((rule) => rule.match != null || rule.extra.isNotEmpty)) {
+    return {...out, 'urls': urlsOf(rules)};
+  }
+  final addresses = rules != null ? [for (final rule in rules) rule.uri] : changed.websites ?? const <String>[];
+  return {...out, 'urls': _urlsKept(held, addresses, before)};
 }
 
-/// The addresses of [held] whose host is in [hosts] (or that have none, which are not ours to drop), then each host of [hosts] that
-/// no address covers.
-List<Object?> _urlsKept(List<Object?> held, List<String> hosts) {
-  final listed = hosts.toSet();
+/// The addresses of [held] that still stand: those of a host of one of [addresses] (hosts, or the addresses of rules on the
+/// default one), those with no host, and those whose host `websites` doesn't list and the person wasn't shown ([before]), which
+/// are not ours to drop. One that was a rule's address [before] and is none of [addresses] was removed. Then each of
+/// [addresses] that no held one stands for.
+List<Object?> _urlsKept(List<Object?> held, List<String> addresses, Websites before) {
+  final listed = {for (final address in addresses) _hostKey(address)};
+  final shown = {
+    for (final website in before.websites ?? const <String>[]) _hostKey(website),
+    for (final rule in before.uris ?? const <WebsiteRule>[]) _hostKey(rule.uri),
+  };
+  final removed = {for (final rule in before.uris ?? const <WebsiteRule>[]) rule.uri}..removeAll(addresses);
   final covered = <String>{};
   final out = <Object?>[];
   for (final url in held) {
+    if (removed.contains(url)) continue;
     final host = url is String ? normaliseWebsite(url) : null;
-    if (host == null) {
+    if (url is! String || host == null) {
       out.add(url);
-    } else if (listed.contains(host)) {
+      continue;
+    }
+    final key = _hostKey(url);
+    if (listed.contains(key)) {
       out.add(url);
-      covered.add(host);
+      covered.add(key);
+    } else if (!listsHost(host) && !shown.contains(key)) {
+      out.add(url);
     }
   }
   return [
     ...out,
-    for (final host in hosts)
-      if (!covered.contains(host)) host,
+    for (final address in addresses)
+      // A bare host says nothing a held address on it doesn't; a fuller one is kept beside it
+      if (!out.contains(address) && !((normaliseWebsite(address) ?? address) == address && covered.contains(_hostKey(address)))) address,
   ];
 }
 

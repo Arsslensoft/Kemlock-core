@@ -23,6 +23,11 @@ void main() {
     expect(uri(WebsiteMatch.host, '10.0.0.20:8080'), '10.0.0.20:8080');
   });
 
+  test('Host keeps a www. that was typed, which tells two hosts apart', () {
+    expect(uri(WebsiteMatch.host, 'https://WWW.bank.example/login'), 'www.bank.example');
+    expect(uri(WebsiteMatch.host, 'user@www.bank.example:8443'), 'www.bank.example:8443');
+  });
+
   test('Starts with and Exact keep the address, with its scheme and host in lowercase and the rest as written', () {
     for (final match in [WebsiteMatch.startsWith, WebsiteMatch.exact]) {
       expect(uri(match, 'HTTPS://Intranet.Example.co/Login?Next=/Home'), 'https://intranet.example.co/Login?Next=/Home', reason: '$match');
@@ -35,10 +40,15 @@ void main() {
     expect(uri(WebsiteMatch.exact, 'https://user:pw@bücher.example:8080/x'), 'https://xn--bcher-kva.example:8080/x');
   });
 
+  test('localhost is an address, of what a person runs on this device', () {
+    expect(uri(null, 'http://localhost:3000/login'), 'localhost');
+    expect(uri(WebsiteMatch.host, 'http://localhost:3000/login'), 'localhost:3000');
+  });
+
   test('an address that holds no host, or holds a space, has no address', () {
     for (final match in [null, WebsiteMatch.host, WebsiteMatch.startsWith, WebsiteMatch.exact]) {
       expect(uri(match, 'my bank'), isNull, reason: '$match');
-      expect(uri(match, 'localhost'), isNull, reason: '$match');
+      expect(uri(match, 'intranet'), isNull, reason: '$match');
       expect(websiteInput(match, 'my bank').refusal, isNull, reason: '$match');
     }
     expect(uri(WebsiteMatch.exact, 'https:///path'), isNull);

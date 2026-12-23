@@ -17,13 +17,16 @@
 /// asks, shows its own phrase, polls the request every 2 seconds for up to 15
 /// minutes, and opens the answer with its private key. Then it signs in by the
 /// device key: a challenge for the approved request, answered with a proof of
-/// the same key that made the request.
+/// the same key that made the request. Nothing in the box says who sealed it,
+/// so the account is not to be kept until the person has compared its
+/// fingerprint with the approving device's ([KmApprovalCompare]).
 ///
 /// Pure Dart, no Flutter. Time comes in as functions so a fake clock runs a
 /// 15-minute wait in no time.
 library;
 
 import 'dart:async';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import '../../../crypto/account/encoding.dart';
@@ -34,6 +37,7 @@ import 'km_account.dart';
 import 'km_api.dart';
 import 'km_auth_api.dart';
 import 'km_phrase.dart';
+import 'km_session.dart';
 import 'km_signin.dart';
 
 /// How long a request lives, and how long the new phone waits for an answer.
@@ -57,6 +61,10 @@ enum KmApprovalIssue {
 
   /// The request is older than 15 minutes, or the server says it expired.
   expired,
+
+  /// The digits typed aren't the asked groups of the new device's fingerprint: the keys it was given aren't the
+  /// account's, or the person mistyped.
+  fingerprintMismatch,
 }
 
 /// An approval that stopped.
@@ -169,11 +177,119 @@ sealed class KmApprovalOutcome {
   const KmApprovalOutcome();
 }
 
-/// Approved: the phone is signed in and the account is open.
+/// Approved: the account is open, and waits for the person to compare its fingerprint.
 class KmApproved extends KmApprovalOutcome {
-  const KmApproved(this.signedIn);
+  const KmApproved(this.compare);
 
-  final KmSignedIn signedIn;
+  final KmApprovalCompare compare;
+}
+
+/// How many groups of the fingerprint's twelve the new device asks to have typed. Whoever makes up keys can search for
+/// ones whose fingerprint shares some groups with the account's, about 16.6 bits of work a group, and then passes only
+/// when every asked group is among them. With four asked, no attempt passes unless at least four groups match (about
+/// 2^57 tries, and then 1 attempt in 495); five matching take about 2^73 tries for 1 in 99, six about 2^90 for 3 in 99.
+/// Every new sign-in is another attempt. Comparing all twelve leaves no such chance, so screens ask the person to.
+const kmApprovalGroups = 4;
+
+/// An account opened by an approval, before anything of it is kept. The person reads the fingerprint on the approving
+/// device and types the groups [asked] names here; nothing is saved or synced until [confirm] returned.
+class KmApprovalCompare {
+  KmApprovalCompare._(this._signIn, this._session, this._account)
+    : fingerprint = _account.publicBundle.fingerprintDigits,
+      asked = _pick(Random.secure());
+
+  final KmSignIn _signIn;
+  final KmSession _session;
+  final KmAccount _account;
+
+  /// The fingerprint of the keys this device was given: 12 groups of 5 digits, separated by spaces. A screen may show the
+  /// groups that aren't asked, to compare, and never the [asked] ones: those are read from the approving device.
+  final String fingerprint;
+
+  /// The [kmApprovalGroups] groups to type, numbered from 1, distinct and in ascending order. Picked here, after the keys
+  /// arrived: whoever made up keys could not know which to match.
+  final List<int> asked;
+
+  static List<int> _pick(Random random) {
+    final groups = [for (var group = 1; group <= 12; group++) group]..shuffle(random);
+    return List.unmodifiable(groups.take(kmApprovalGroups).toList()..sort());
+  }
+
+  var _done = false;
+
+  /// The signed-in account, when [groups] are the groups of [fingerprint] that [asked] names, in that order. Anything
+  /// else ends the session and throws a [KmApprovalError] of [KmApprovalIssue.fingerprintMismatch]. One answer only.
+  Future<KmSignedIn> confirm(List<String> groups) async {
+    if (_done) throw StateError('the comparison was already answered');
+    final own = fingerprint.split(' ');
+    final matches = groups.length == asked.length && asked.indexed.every((group) => own[group.$2 - 1] == groups[group.$1].trim());
+    if (!matches) {
+      await reject();
+      throw const KmApprovalError(KmApprovalIssue.fingerprintMismatch);
+    }
+    _done = true;
+    return KmSignedIn(session: _session, account: _account);
+  }
+
+  /// Wipes the keys and ends the session. A server that can't be reached is not an error: nothing was kept here.
+  Future<void> reject() async {
+    if (_done) return;
+    _done = true;
+    _account.wipeSecrets();
+    await _endSession(_signIn, _session);
+  }
+}
+
+Future<void> _endSession(KmSignIn signIn, KmSession session) async {
+  try {
+    await signIn.auth.signOutDevice(signIn.server, session.tokens.access, session.deviceId);
+  } catch (_) {
+    // The session is forgotten with this object either way
+  }
+}
+
+/// Opens what an approval answered, up to the comparison: the sealed root key opens with the one-time [privateKey],
+/// the device key signs in for the approved request, and the account opens from the root key. [accountId] is the
+/// account the box is bound to, as the server answered it or as this device knows it; the session must be that
+/// account's. The caller wipes [privateKey].
+Future<KmApprovalCompare> kmOpenApproval(
+  KmSignIn signIn, {
+  required String requestId,
+  required Uint8List privateKey,
+  required Uint8List sealedKey,
+  required String? accountId,
+}) async {
+  if (accountId == null || !isUuidText(accountId)) {
+    throw const KmSignInError(KmSignInIssue.unreadable, detail: 'the approval is bound to an account this device doesn’t know');
+  }
+  final Uint8List root;
+  try {
+    root = await openBox(sealedKey, privateKey, context: SealContext.deviceApproval, aad: approvalAad(accountId, requestId));
+  } on MalformedException catch (e) {
+    throw KmSignInError(KmSignInIssue.unreadable, detail: e.message);
+  } on CorruptedException {
+    throw const KmSignInError(KmSignInIssue.unreadable, detail: 'the approval doesn’t open with this device’s key');
+  }
+  try {
+    if (root.length != rootKeyLength) throw const KmSignInError(KmSignInIssue.unreadable, detail: 'the approved key is the wrong size');
+    // The device key signs in: a challenge for the approved request, sent back with a proof of the key that asked
+    final challenge = await signIn.auth.deviceChallenge(signIn.server, requestId);
+    final grant = await signIn.auth.deviceVerify(signIn.server, challenge);
+    final step = await signIn.continueWith(KmSignInAnswer(grant: grant));
+    final signed = step as KmSignedIn;
+    try {
+      if (signed.session.userId != accountId) {
+        throw const KmSignInError(KmSignInIssue.unreadable, detail: 'the session is another account’s than the approval');
+      }
+      final account = await signIn.openWithRoot(signed.session, root);
+      return KmApprovalCompare._(signIn, signed.session, account);
+    } catch (_) {
+      await _endSession(signIn, signed.session);
+      rethrow;
+    }
+  } finally {
+    wipe(root);
+  }
 }
 
 /// An open device denied the request.
@@ -243,9 +359,8 @@ class KmApprovalFlow {
   /// The person gives up waiting: [wait] ends at its next turn.
   void cancel() => _cancelled = true;
 
-  /// Polls every [interval] until the request is answered or [timeout] passes. An answer opens the account:
-  /// the sealed root key opens with the one-time private key, the device key signs in through the server's
-  /// challenge, and the account opens from the root key.
+  /// Polls every [interval] until the request is answered or [timeout] passes. An answer opens the account
+  /// ([kmOpenApproval]), which is the person's to compare before anything keeps it.
   Future<KmApprovalOutcome> wait() async {
     final ticket = _ticket;
     if (ticket == null) throw StateError('start the request first');
@@ -265,7 +380,19 @@ class KmApprovalFlow {
           case 'approved':
             final sealed = poll.sealedKey;
             if (sealed == null) throw const KmSignInError(KmSignInIssue.unreadable, detail: 'approved with no key');
-            return KmApproved(await _open(ticket, sealed, poll.accountId ?? accountId));
+            final known = accountId;
+            if (known != null && poll.accountId != null && poll.accountId != known) {
+              throw const KmSignInError(KmSignInIssue.unreadable, detail: 'the approval is for another account');
+            }
+            return KmApproved(
+              await kmOpenApproval(
+                signIn,
+                requestId: ticket.id,
+                privateKey: _privateKey!,
+                sealedKey: sealed,
+                accountId: poll.accountId ?? known,
+              ),
+            );
           case 'denied':
             return const KmApprovalDenied();
           case 'expired' || 'used':
@@ -276,33 +403,6 @@ class KmApprovalFlow {
       return const KmApprovalTimedOut();
     } finally {
       close();
-    }
-  }
-
-  Future<KmSignedIn> _open(KmApprovalTicket ticket, Uint8List sealed, String? account) async {
-    final privateKey = _privateKey!;
-    if (account == null || !isUuidText(account)) {
-      throw const KmSignInError(KmSignInIssue.unreadable, detail: 'the approval is bound to an account this phone doesn’t know');
-    }
-    final Uint8List root;
-    try {
-      root = await openBox(sealed, privateKey, context: SealContext.deviceApproval, aad: approvalAad(account, ticket.id));
-    } on MalformedException catch (e) {
-      throw KmSignInError(KmSignInIssue.unreadable, detail: e.message);
-    } on CorruptedException {
-      throw const KmSignInError(KmSignInIssue.unreadable, detail: 'the approval doesn’t open with this phone’s key');
-    }
-    try {
-      if (root.length != rootKeyLength) throw const KmSignInError(KmSignInIssue.unreadable, detail: 'the approved key is the wrong size');
-      // The device key signs in: a challenge for the approved request, sent back with a proof of the key that asked
-      final challenge = await signIn.auth.deviceChallenge(signIn.server, ticket.id);
-      final grant = await signIn.auth.deviceVerify(signIn.server, challenge);
-      final step = await signIn.continueWith(KmSignInAnswer(grant: grant));
-      final signed = step as KmSignedIn;
-      final account = await signIn.openWithRoot(signed.session, root);
-      return KmSignedIn(session: signed.session, account: account);
-    } finally {
-      wipe(root);
     }
   }
 

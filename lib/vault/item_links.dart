@@ -20,13 +20,15 @@ library;
 
 import 'dart:convert' show jsonEncode;
 
-import '../crypto/account/encoding.dart' show MalformedException, Owner;
+import '../crypto/account/encoding.dart' show MalformedException, Owner, isUuidText;
 import '../crypto/account/legacy_ids.dart' show spaceUuid;
+import '../features/sync/kemlock/km_files.dart' show kmNamedFile, kmServerFileId;
 import '../features/sync/kemlock/km_kinds.dart' show kmItemId;
-import '../features/sync/sync_merge.dart' show Lists;
+import '../features/sync/sync_merge.dart' show Lists, joinedCopies;
 import '../models/backup_service.dart';
 import '../models/contact.dart';
 import '../models/custom_field.dart';
+import '../models/health_ignore.dart' show healthIgnoreKey;
 import '../models/identity.dart';
 import '../models/item_link.dart';
 import '../models/json.dart' show jsonEquals, unset;
@@ -141,6 +143,33 @@ bool _legacyLinked(VaultEntry<Object?> a, VaultEntry<Object?> b, _Index index) {
       login is Login &&
       ((code.linkedLoginId != null && index.names(login).contains(code.linkedLoginId!.toLowerCase())) || login.accountId == code.id);
   return tied(a, b) || tied(b, a);
+}
+
+/// The code that goes with [login], among [codes]: the one its `accountId` names; else one whose `linkedLoginId` names the login
+/// (how an import into the web vault ties them); else one linked with it both ways (`links`). This is the one answer to "which
+/// code is this login's", for whatever fills, copies, shows or exports it. A code in the Trash is no login's. [account] is the
+/// Kemlock Server account's user owner, which a legacy entry id needs to be given its item id.
+OtpAccount? codeOfLogin(Login login, Iterable<OtpAccount> codes, {Owner? account}) {
+  final live = [
+    for (final code in codes)
+      if (!code.isTrashed) code,
+  ];
+  if (login.accountId case final named?) {
+    for (final code in live) {
+      if (code.id == named) return code;
+    }
+  }
+  final names = _namesOf(login, account);
+  for (final code in live) {
+    final tied = code.linkedLoginId;
+    if (tied != null && names.contains(tied.toLowerCase())) return code;
+  }
+  final linked = login.links.ids;
+  if (linked.isEmpty) return null;
+  for (final code in live) {
+    if (code.links.ids.any(names.contains) && _namesOf(code, account).any(linked.contains)) return code;
+  }
+  return null;
 }
 
 /// Whether [from] names [to] in its `links`.
@@ -387,6 +416,253 @@ List<VaultEntry<Object?>> relinkedAfterMove(Lists lists, {required String oldLin
   return out;
 }
 
+// ─── A new id for an item that changes owner ───────────────────────────────────────────────────────
+
+/// Whether an entry with [entryId] needs a new id to go to another owner (between the vault and a space, or between two
+/// spaces): a UUID is its item id whoever owns it (`itemUuid`), and the server keeps an item id for the owner that first wrote
+/// it, after the item is deleted too.
+bool needsNewIdToMove(String entryId) => isUuidText(entryId);
+
+/// Whether [a] and [b] can become one entry: of the same list, in the same scope. [withNewIds] joins only such two.
+bool canBeOne(VaultEntry<Object?> a, VaultEntry<Object?> b) => a.runtimeType == b.runtimeType && a.spaceId == b.spaceId;
+
+/// [lists] with each entry whose id is a key of [newIds] under the id it maps to, and everything that names it naming the new
+/// one: `links`, a code's `linkedLoginId`, a login's `accountId` and the entries a dismissed `reused` finding was of. Histories
+/// stay as they are. An entry that names a renamed one and that [mayWrite] refuses (an item of a space this account only reads)
+/// is left naming the old id.
+///
+/// A rename is no edit: an entry that only gets a new id keeps its own time, and one that only names a renamed entry is written
+/// just after its own, so that a change made on another device is still the later one. Nothing here is stamped from the clock;
+/// [now] is not read.
+///
+/// No two entries ever come out with one id. An entry whose new id is held already, by an entry of its list and scope (the
+/// copy made by an earlier rename, beside the old one an offline device brought back), is joined with it where that loses
+/// nothing ([joinedCopies]): the one edited last is kept, of two edited at once the one already under the new id, with the
+/// links of both. Where it would lose something, and where the new id is held by an entry of another list or scope, the rename
+/// is not made: that entry keeps its old id. [renamesMade] says which are.
+///
+/// The host moves what it keeps by entry id besides the entries (`spaceExtraWithNewIds`, its own dismissals), and deletes the
+/// old id where the entry was, which its next run does when the old id is one it knew there.
+Lists withNewIds(Lists lists, Map<String, String> newIds, {int? now, bool Function(VaultEntry<Object?> entry)? mayWrite}) {
+  if (newIds.isEmpty) return lists;
+  final renames = renamesMade(lists, newIds);
+  if (renames.isEmpty) return lists;
+  final links = _renamedLinks(entriesOf(lists), renames);
+
+  T change<T extends VaultEntry<Object?>>(T entry) {
+    if (!renames.containsKey(entry.id) && mayWrite != null && !mayWrite(entry)) return entry;
+    final next = _renamed(entry, renames, links);
+    if (identical(next, entry) || renames.containsKey(entry.id)) return next as T;
+    return _stamped(next, entry.changedAt + 1) as T;
+  }
+
+  final targets = renames.values.toSet();
+  List<T> each<T extends VaultEntry<Object?>>(List<T> items) {
+    final out = <T>[];
+    // For each new id and scope: where its entry is in [out], and the one of [items] it was made from
+    final held = <(String?, String), (int, T)>{};
+    for (final item in items) {
+      final next = change(item);
+      if (!targets.contains(next.id)) {
+        out.add(next);
+        continue;
+      }
+      final key = (next.spaceId, next.id);
+      final there = held[key];
+      if (there == null) {
+        held[key] = (out.length, item);
+        out.add(next);
+        continue;
+      }
+      final (index, other) = there;
+      final (kept, moved) = renames.containsKey(item.id) ? (other, item) : (item, other);
+      // [renamesMade] lets one entry join another, and only where this finds nothing lost
+      out[index] = _joinedUnder(kept, moved, renames, links)! as T;
+    }
+    return out;
+  }
+
+  return Lists(
+    accounts: each(lists.accounts),
+    backupServices: each(lists.backupServices),
+    keys: each(lists.keys),
+    notes: each(lists.notes),
+    passkeys: each(lists.passkeys),
+    keyAccounts: each(lists.keyAccounts),
+    contacts: each(lists.contacts),
+    logins: each(lists.logins),
+    cards: each(lists.cards),
+    identities: each(lists.identities),
+    files: each(lists.files),
+    settings: lists.settings,
+  );
+}
+
+/// The renames of [newIds] that [withNewIds] makes over [lists]: not those that change nothing, nor those that would put an
+/// entry under an id another holds where the two can't be made one without losing something. Such an entry keeps its old id.
+/// What a host keeps by entry id moves for these alone.
+Map<String, String> renamesMade(Lists lists, Map<String, String> newIds) {
+  final all = entriesOf(lists);
+  final renames = {
+    for (final MapEntry(:key, :value) in newIds.entries)
+      if (key != value) key: value,
+  };
+  // An entry that keeps its old id may be in the way of another, and is named differently: again until none is left out
+  for (var left = true; left;) {
+    left = false;
+    final links = _renamedLinks(all, renames);
+    final at = {
+      for (final entry in all)
+        if (!renames.containsKey(entry.id)) entry.id: entry,
+    };
+    final joined = <String>{};
+    for (final entry in all) {
+      final next = renames[entry.id];
+      if (next == null) continue;
+      final there = at.putIfAbsent(next, () => entry);
+      if (identical(there, entry)) continue;
+      if (!joined.add(next) || !canBeOne(there, entry) || _joinedUnder(there, entry, renames, links) == null) {
+        renames.remove(entry.id);
+        left = true;
+        break;
+      }
+    }
+  }
+  return renames;
+}
+
+/// The old ids of [renames], old to new, that an entry of [lists] still names: in a link, as a code's login, a login's code
+/// or in a dismissed finding. A write of renamed lists that stopped halfway is mended ([withNewIds] with the same renames)
+/// only once none does, so a host keeps the others written down: what it might not edit yet, an item of a space not checked
+/// since the start, is mended once it may. With [mayWrite], the entries it refuses are not counted.
+///
+/// An entry still under an old id is not one that names it.
+Set<String> renamesStillNamed(Lists lists, Map<String, String> renames, {bool Function(VaultEntry<Object?> entry)? mayWrite}) {
+  final all = entriesOf(lists);
+  final named = <String>{};
+  for (final MapEntry(key: old, value: next) in renames.entries) {
+    final one = {old: next};
+    final links = _renamedLinks(all, one);
+    bool names(VaultEntry<Object?> entry) =>
+        entry.id != old && (mayWrite == null || mayWrite(entry)) && !identical(_renamed(entry, one, links), entry);
+    if (all.any(names)) named.add(old);
+  }
+  return named;
+}
+
+/// What a link may hold of a renamed entry, old to new: its own id, which is its item id for a UUID, else the one made for
+/// its space.
+Map<String, String> _renamedLinks(List<VaultEntry<Object?>> all, Map<String, String> renames) => {
+  for (final MapEntry(:key, :value) in renames.entries) key.toLowerCase(): value.toLowerCase(),
+  for (final entry in all)
+    if (renames[entry.id] case final next?) linkIdOf(entry).toLowerCase(): next.toLowerCase(),
+};
+
+/// [entry] under its new id and naming the new ids of what it names, stamped as it was; [entry] itself when neither changes.
+VaultEntry<Object?> _renamed(VaultEntry<Object?> entry, Map<String, String> renames, Map<String, String> links) {
+  final own = renames[entry.id];
+  final json = {...entry.toJson()};
+  var changed = own != null;
+  if (own != null) json['id'] = own;
+  // A link to the id the entry is given (the copy it is joined with) would be one to itself
+  if (entry.links.readable.any((link) => links.containsKey(link.key) || link.key == own?.toLowerCase())) {
+    json['links'] = writeLinks(
+      normaliseLinks(
+        [
+          for (final link in entry.links)
+            if (link.isReadable && links[link.key] != null) ItemLink(links[link.key]!, extra: link.extra) else link,
+        ],
+        ownIds: [own ?? entry.id],
+      ),
+    );
+    changed = true;
+  }
+  if (entry is OtpAccount) {
+    if (links[entry.linkedLoginId?.toLowerCase()] case final next?) {
+      json['linkedLoginId'] = next;
+      changed = true;
+    }
+  }
+  if (entry is Login) {
+    if (renames[entry.accountId] case final next?) {
+      json['accountId'] = next;
+      changed = true;
+    }
+  }
+  if (json[healthIgnoreKey] case final Map<String, Object?> ignores) {
+    if (ignores['reused'] case final Map<String, Object?> reused) {
+      if (reused['context'] case final String context) {
+        // The ids of the group, sorted, each once, as the report engine writes them
+        final next = ({for (final id in context.split(',')) renames[id] ?? id}.toList()..sort()).join(',');
+        if (next != context) {
+          json[healthIgnoreKey] = {
+            ...ignores,
+            'reused': {...reused, 'context': next},
+          };
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed ? _entryFrom(entry, json) : entry;
+}
+
+/// [kept], and [renamed] given its id, made one ([joinedCopies]); null where that would lose something. The one changed last is
+/// kept, [kept] where they were changed at once. The one made is stamped as the winner was, or just after it where it holds
+/// more than the winner did, so that a merge sends it and a later change or deletion still wins.
+VaultEntry<Object?>? _joinedUnder(
+  VaultEntry<Object?> kept,
+  VaultEntry<Object?> renamed,
+  Map<String, String> renames,
+  Map<String, String> links,
+) {
+  final later = renamed.changedAt > kept.changedAt;
+  final (winner, loser) = later ? (renamed, kept) : (kept, renamed);
+  final first = _renamed(winner, renames, links);
+  var joined = joinedCopies(first, _renamed(loser, renames, links));
+  if (joined == null) return null;
+  // A file the two hold is on the server under the id already: the winner's copy of it names that one
+  if (later) joined = _namingAs(joined, kept);
+  return jsonEquals(joined.toJson(), (later ? first : winner).toJson()) ? joined : _stamped(joined, winner.changedAt + 1);
+}
+
+/// [entry] naming, for each of its files that [held] holds too, the server file [held] names.
+VaultEntry<Object?> _namingAs(VaultEntry<Object?> entry, VaultEntry<Object?> held) {
+  NoteAttachment named(NoteAttachment file, List<NoteAttachment> theirs) {
+    for (final other in theirs) {
+      if (other.id != file.id) continue;
+      if (kmServerFileId(other) case final name? when name != kmServerFileId(file)) {
+        return kmNamedFile(file, name, sha256: other.sha256);
+      }
+    }
+    return file;
+  }
+
+  return switch ((entry, held)) {
+    (final SecureNote note, final SecureNote other) when note.files.isNotEmpty => note.copyWith(
+      attachments: [for (final file in note.files) named(file, other.files)],
+    ),
+    (final VaultFile item, final VaultFile other) => item.copyWith(file: named(item.file, [other.file])),
+    _ => entry,
+  };
+}
+
+/// The entry of the kind of [like] that [json] holds.
+VaultEntry<Object?> _entryFrom(VaultEntry<Object?> like, Map<String, Object?> json) => switch (like) {
+  OtpAccount() => OtpAccount.fromJson(json),
+  BackupService() => BackupService.fromJson(json),
+  VaultKey() => VaultKey.fromJson(json),
+  SecureNote() => SecureNote.fromJson(json),
+  Passkey() => Passkey.fromJson(json),
+  KeyAccount() => KeyAccount.fromJson(json),
+  Contact() => Contact.fromJson(json),
+  Login() => Login.fromJson(json),
+  PaymentCard() => PaymentCard.fromJson(json),
+  Identity() => Identity.fromJson(json),
+  VaultFile() => VaultFile.fromJson(json),
+  _ => throw ArgumentError.value(like, 'entry', 'not an entry of a kind this version knows'),
+};
+
 // ─── Merging duplicates, and deleting ──────────────────────────────────────────────────────────────
 
 /// The members of an entry's body that a merge may rewrite on an entry that isn't merged.
@@ -467,7 +743,8 @@ class MergeRelink {
 ///   never to itself or to one of the removed; nothing is written to [kept]'s links when [keptWritable] is false (a space the person
 ///   can only read), and then the entries that named a removed item still come to name [kept], from their end alone;
 /// - [kept] carries over each custom field it lacks from the removed items, in order: a field of an admin's definition once (the
-///   kept item's own wins), any other by its name, kind and value, so two values of one field both stay.
+///   kept item's own wins), any other by its name, kind and value, so two values of one field both stay. A shared item takes none
+///   from the person's own vault or another space: every member would read it.
 ///
 /// [kept] is the item as the merge made it (`MergeChoices.merged`); the removed ones are as the vault holds them. [now] (epoch ms)
 /// stamps what changes; [account] is the Kemlock Server account's user owner, which an entry with a legacy id needs to be given
@@ -512,7 +789,7 @@ MergeRelink relinkForMerge(
       keptOut = _withLinks(keptOut, keptLinks, members);
     }
     final held = _fieldsOf(kept);
-    final fields = _unionOfFields(held, [for (final entry in removed) ..._fieldsOf(entry)]);
+    final fields = _unionOfFields(held, [for (final entry in _givingFields(kept, removed)) ..._fieldsOf(entry)]);
     if (fields.length != held.length) {
       keptOut = _withFields(keptOut, fields);
     }
@@ -556,6 +833,22 @@ MergeRelink relinkForMerge(
     undo.add(step);
   }
   return MergeRelink(kept: keptOut, others: rewritten, undo: undo);
+}
+
+/// The [removed] entries whose custom fields [kept] takes: all for one of the person's own vault, else those of its space.
+Iterable<VaultEntry<Object?>> _givingFields(VaultEntry<Object?> kept, List<VaultEntry<Object?>> removed) =>
+    removed.where((entry) => (kept.spaceId ?? '').isEmpty || entry.spaceId == kept.spaceId);
+
+/// How many custom fields of the [removed] entries a merge into [kept] leaves on them (see [relinkForMerge]).
+int customFieldsLeftBehind(VaultEntry<Object?> kept, List<VaultEntry<Object?>> removed, {bool keptWritable = true}) {
+  final held = _fieldsOf(kept);
+  final carried = keptWritable ? _unionOfFields(held, [for (final entry in _givingFields(kept, removed)) ..._fieldsOf(entry)]) : held;
+  final there = {for (final field in carried) _fieldKey(field)};
+  return {
+    for (final entry in removed)
+      for (final field in _fieldsOf(entry))
+        if (!field.isBlank && !there.contains(_fieldKey(field))) _fieldKey(field),
+  }.length;
 }
 
 /// The entries of [lists] to save to put back what a merge wrote, from the [undo] steps it returned: each member goes back to what the

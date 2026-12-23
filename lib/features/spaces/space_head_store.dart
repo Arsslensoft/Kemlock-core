@@ -14,6 +14,12 @@
 // `(seq, hash)` of the last record, which holds no links to compare against a fork, so it can't be upgraded: a
 // version-1 value is read as no anchors, and each space goes through first contact again.
 //
+// A server restored from a backup serves a chain that ends before the anchor. Where the person accepts that
+// (`space_restore.dart`), the top-level member `"restored": {"v": 1, "spaces": {<uuid>: [<restore>...]}}` names the first
+// record each restore gave up: an anchor that holds that record is from before and is dropped wherever it turns up, in a
+// merge with another device's copy or in one an older build wrote back, until a chain holding the record is accepted
+// again. The anchor stored in its place is uncompared, so the space's fingerprint is compared again.
+//
 // The confirmed Owners of the state an anchor was accepted at, each with the hash of their bundle, are what lets a device
 // take a `fence` that parts the chain from its anchor (`ChainAnchor.owners`, the space chain section of docs/crypto.md,
 // "Epochs"): an anchor without them vouches for no fence. They are kept in the top-level member
@@ -63,6 +69,7 @@ import '../../crypto/account/encoding.dart';
 import '../../crypto/bytes.dart' show constantTimeEquals;
 import '../../models/json.dart';
 import '../../vault/vault_store.dart';
+import 'space_restore.dart';
 import 'space_verify.dart';
 
 /// The storage key of the anchors, under the vault's own suffix.
@@ -78,6 +85,9 @@ const spaceAnchorsFormat = 2;
 
 /// The version of the `forgotten` tombstones member.
 const spaceAnchorsForgottenFormat = 1;
+
+/// The version of the `restored` member.
+const spaceAnchorsRestoredFormat = 1;
 
 /// What the last verified chain of a space said of exporting its items, as this account read it: [disableExport], from the
 /// chain's record [seq] of its [epoch], read at [at] (milliseconds since the epoch).
@@ -113,6 +123,9 @@ final class RememberedExportPolicy {
   /// Whether this was read from a chain at least as far on as [other]'s.
   bool supersedes(RememberedExportPolicy other) => epoch != other.epoch ? epoch > other.epoch : seq >= other.seq;
 
+  /// Whether this says what [other] says, read from the same record of the chain, whenever each was read.
+  bool sameAs(RememberedExportPolicy other) => epoch == other.epoch && seq == other.seq && disableExport == other.disableExport;
+
   /// Of two records two devices made, the one from the chain further on; a tie goes to the one that forbids export, then to
   /// the later read.
   static RememberedExportPolicy newer(RememberedExportPolicy a, RememberedExportPolicy b) {
@@ -147,9 +160,14 @@ final class SpaceAnchors {
     Map<String, RememberedExportPolicy> exportPolicies = const {},
     Map<String, int> forgotten = const {},
     Map<String, int> rememberedAt = const {},
+    Map<String, List<ChainRestore>> restores = const {},
   ]) : _anchors = Map.unmodifiable(anchors),
-       // A record of a comparison means nothing without the anchor it was made for, nor does a remembered export policy
-       _compared = Set.unmodifiable(compared.where(anchors.containsKey)),
+       _restores = Map.unmodifiable(restores),
+       // A record of a comparison means nothing without the anchor it was made for, nor does a remembered export policy.
+       // One made before a restore doesn't count either, until a comparison is made knowing of it
+       _compared = Set.unmodifiable(
+         compared.where((space) => anchors.containsKey(space) && !(restores[space]?.any((r) => !r.lifted && !r.compared) ?? false)),
+       ),
        _exportPolicies = Map.unmodifiable({
          for (final entry in exportPolicies.entries)
            if (anchors.containsKey(entry.key)) entry.key: entry.value,
@@ -209,9 +227,43 @@ final class SpaceAnchors {
         withOwners.remove(space);
       }
     }
-    final extra = extraKeys(json, const {'v', 'anchors', _exportPoliciesKey, _anchorOwnersKey, _forgottenKey, _rememberedAtKey});
-    return SpaceAnchors(withOwners, extra, compared, _readPolicies(json[_exportPoliciesKey]), forgotten, rememberedAt);
+    final restores = _readRestores(json[_restoredKey]);
+    // An older build keeps `restored` as it was beside an anchor it may have written back
+    withOwners.removeWhere((space, anchor) => _dropped(restores[space], anchor));
+    final extra = extraKeys(json, const {
+      'v',
+      'anchors',
+      _exportPoliciesKey,
+      _anchorOwnersKey,
+      _forgottenKey,
+      _rememberedAtKey,
+      _restoredKey,
+    });
+    return SpaceAnchors(withOwners, extra, compared, _readPolicies(json[_exportPoliciesKey]), forgotten, rememberedAt, restores);
   }
+
+  /// Reads the versioned `restored` member. One that can't be read, or of a later version, throws: read as none, an anchor
+  /// from before a restore would come back.
+  static Map<String, List<ChainRestore>> _readRestores(Object? json) {
+    if (json == null) {
+      return const {};
+    }
+    if (json is! Map<String, Object?> || json['v'] != spaceAnchorsRestoredFormat) {
+      throw const MalformedException('the restored spaces cannot be read');
+    }
+    final spaces = json['spaces'];
+    if (spaces is! Map<String, Object?>) {
+      throw const MalformedException('the restored spaces are an object');
+    }
+    return {
+      for (final MapEntry(:key, :value) in spaces.entries)
+        key: isUuidText(key) && value is List<Object?>
+            ? [for (final restore in value) ChainRestore.fromJson(restore)]
+            : throw MalformedException('not the restores of a space: $key'),
+    };
+  }
+
+  static bool _dropped(List<ChainRestore>? restores, ChainAnchor anchor) => restores?.any((restore) => restore.drops(anchor)) ?? false;
 
   /// [anchors] with the Owners of the `anchorOwners` member, each only for an anchor still at the record they were taken at.
   /// What can't be read, or was taken at another record, is none: that anchor vouches for no fence, and nothing is refused.
@@ -336,11 +388,15 @@ final class SpaceAnchors {
   /// The top-level member that records when each live anchor was remembered, so re-joining a space overrides an older tombstone.
   static const _rememberedAtKey = 'rememberedAt';
 
+  /// The versioned top-level member that carries the accepted restores.
+  static const _restoredKey = 'restored';
+
   final Map<String, ChainAnchor> _anchors;
   final Set<String> _compared;
   final Map<String, RememberedExportPolicy> _exportPolicies;
   final Map<String, int> _forgotten;
   final Map<String, int> _rememberedAt;
+  final Map<String, List<ChainRestore>> _restores;
 
   /// Keys this version doesn't know, kept as they were.
   final Map<String, Object?> extra;
@@ -356,7 +412,40 @@ final class SpaceAnchors {
   int get length => _anchors.length;
 
   /// Whether there are no anchors, no forgotten-space tombstones, and no unknown keys to carry.
-  bool get isEmpty => _anchors.isEmpty && _forgotten.isEmpty && extra.isEmpty;
+  bool get isEmpty => _anchors.isEmpty && _forgotten.isEmpty && _restores.isEmpty && extra.isEmpty;
+
+  /// The shorter chains accepted for [space], oldest first.
+  List<ChainRestore> restoresOf(String space) => _restores[space] ?? const [];
+
+  /// These anchors with [restore] recorded for [space], or added to the copy of it held. An anchor from before it goes,
+  /// with its comparison.
+  SpaceAnchors restoring(String space, ChainRestore restore) {
+    final restores = {
+      ..._restores,
+      space: ChainRestore.merge(restoresOf(space), [restore]),
+    };
+    return _withRestores(restores);
+  }
+
+  /// These anchors with the restores of [other] as well.
+  SpaceAnchors withRestoresOf(SpaceAnchors other) => _withRestores(_restoresWith(other));
+
+  Map<String, List<ChainRestore>> _restoresWith(SpaceAnchors other) => {
+    for (final space in {..._restores.keys, ...other._restores.keys}) space: ChainRestore.merge(restoresOf(space), other.restoresOf(space)),
+  };
+
+  SpaceAnchors _withRestores(Map<String, List<ChainRestore>> restores) => SpaceAnchors(
+    {
+      for (final MapEntry(:key, :value) in _anchors.entries)
+        if (!_dropped(restores[key], value)) key: value,
+    },
+    extra,
+    _compared,
+    _exportPolicies,
+    _forgotten,
+    _rememberedAt,
+    restores,
+  );
 
   /// The anchor accepted for [space], or null.
   ChainAnchor? of(String space) => _anchors[space];
@@ -373,11 +462,27 @@ final class SpaceAnchors {
   SpaceAnchors remembering(String space, ChainAnchor anchor, {bool afterFence = false, bool compared = false, int? at}) {
     final held = _anchors[space];
     final wasCompared = _compared.contains(space);
+    // A comparison made now was made knowing of every restore held
+    Map<String, List<ChainRestore>> seen(Map<String, List<ChainRestore>> restores) => !compared || !restores.containsKey(space)
+        ? restores
+        : {
+            ...restores,
+            space: [for (final restore in restores[space]!) restore.copyWith(compared: true)],
+          };
     if (held != null && !afterFence && held.seq > anchor.seq) {
       return compared && !wasCompared
-          ? SpaceAnchors(_anchors, extra, {..._compared, space}, _exportPolicies, _forgotten, _rememberedAt)
+          ? SpaceAnchors(_anchors, extra, {..._compared, space}, _exportPolicies, _forgotten, _rememberedAt, seen(_restores))
           : this;
     }
+    // A verified chain that holds a record a restore gave up: the server has it after all, and that restore drops no more
+    final restores = seen(
+      !_restores.containsKey(space)
+          ? _restores
+          : {
+              ..._restores,
+              space: [for (final restore in restoresOf(space)) restore.holdsRecord(anchor) ? restore.copyWith(lifted: true) : restore],
+            },
+    );
     if (held != null) {
       // Routine head advancement for an already-live space: keep `_rememberedAt` unchanged so a lagging device
       // syncing the space cannot stamp a newer timestamp and resurrect a space another device already forgot.
@@ -388,6 +493,7 @@ final class SpaceAnchors {
         _exportPolicies,
         _forgotten,
         _rememberedAt,
+        restores,
       );
     }
     final prevForgotten = _forgotten[space];
@@ -404,7 +510,7 @@ final class SpaceAnchors {
     return SpaceAnchors({..._anchors, space: anchor}, extra, {..._compared, if (compared) space}, _exportPolicies, nextForgotten, {
       ..._rememberedAt,
       space: stamped,
-    });
+    }, restores);
   }
 
   /// The export policy remembered for [space], or null.
@@ -414,19 +520,21 @@ final class SpaceAnchors {
   Map<String, RememberedExportPolicy> get exportPolicies => _exportPolicies;
 
   /// These anchors with [policy] remembered for [space], which a chain compared for it just gave. A record from a chain
-  /// further on than [policy]'s stays, and a space with no anchor takes none.
+  /// further on than [policy]'s stays, and a space with no anchor takes none. One read again from the same chain stays as it
+  /// was, with the time of its first read: every sync reads the chain, and a new time alone would be a change to sync, which
+  /// wakes the account's devices, this one too, to sync again without end.
   SpaceAnchors rememberingExport(String space, RememberedExportPolicy policy) {
     final held = _exportPolicies[space];
-    if (held != null && !policy.supersedes(held)) {
+    if (held != null && (!policy.supersedes(held) || policy.sameAs(held))) {
       return this;
     }
-    return SpaceAnchors(_anchors, extra, _compared, {..._exportPolicies, space: policy}, _forgotten, _rememberedAt);
+    return SpaceAnchors(_anchors, extra, _compared, {..._exportPolicies, space: policy}, _forgotten, _rememberedAt, _restores);
   }
 
   /// These anchors with the export policies of [other] as well, the one from the chain further on where both have one
   /// ([RememberedExportPolicy.newer]). The anchors themselves are these.
   SpaceAnchors withPoliciesOf(SpaceAnchors other) =>
-      SpaceAnchors(_anchors, extra, _compared, _policiesWith(other), _forgotten, _rememberedAt);
+      SpaceAnchors(_anchors, extra, _compared, _policiesWith(other), _forgotten, _rememberedAt, _restores);
 
   Map<String, RememberedExportPolicy> _policiesWith(SpaceAnchors other) {
     final merged = {..._exportPolicies};
@@ -467,10 +575,13 @@ final class SpaceAnchors {
     final forked = <String>{};
     final forgotten = <String, int>{};
     final rememberedAt = <String, int>{};
+    final restores = _restoresWith(other);
     final allSpaces = {..._anchors.keys, ...other._anchors.keys, ..._forgotten.keys, ...other._forgotten.keys};
     for (final space in allSpaces) {
-      final mine = _anchors[space];
-      final theirs = other._anchors[space];
+      // An anchor from before a restore either side knows of takes no part
+      ChainAnchor? standing(ChainAnchor? anchor) => anchor == null || _dropped(restores[space], anchor) ? null : anchor;
+      final mine = standing(_anchors[space]);
+      final theirs = standing(other._anchors[space]);
       final myForgotten = _forgotten[space];
       final theirForgotten = other._forgotten[space];
       final latestForgotten = myForgotten == null
@@ -495,6 +606,9 @@ final class SpaceAnchors {
       // Only anchors strictly newer than any tombstone participate (explicit re-join clears the tombstone).
       final activeMine = mine != null && (latestForgotten == null || (myRemembered ?? 0) > latestForgotten) ? mine : null;
       final activeTheirs = theirs != null && (latestForgotten == null || (theirRemembered ?? 0) > latestForgotten) ? theirs : null;
+      if (activeMine == null && activeTheirs == null) {
+        continue;
+      }
       final minesCompared = activeMine != null && _compared.contains(space);
       final theirsCompared = activeTheirs != null && other._compared.contains(space);
 
@@ -546,7 +660,7 @@ final class SpaceAnchors {
       }
     }
     return (
-      anchors: SpaceAnchors(merged, {...other.extra, ...extra}, compared, _policiesWith(other), forgotten, rememberedAt),
+      anchors: SpaceAnchors(merged, {...other.extra, ...extra}, compared, _policiesWith(other), forgotten, rememberedAt, restores),
       forked: forked,
     );
   }
@@ -579,6 +693,7 @@ final class SpaceAnchors {
       _exportPolicies,
       {..._forgotten, space: stamped},
       _rememberedAt,
+      _restores,
     );
   }
 
@@ -592,6 +707,13 @@ final class SpaceAnchors {
     if (_exportPolicies.isNotEmpty) _exportPoliciesKey: {for (final MapEntry(:key, :value) in _exportPolicies.entries) key: value.toJson()},
     if (_forgotten.isNotEmpty) _forgottenKey: {'v': spaceAnchorsForgottenFormat, 'spaces': _forgotten},
     if (_rememberedAt.isNotEmpty) _rememberedAtKey: _rememberedAt,
+    if (_restores.isNotEmpty)
+      _restoredKey: {
+        'v': spaceAnchorsRestoredFormat,
+        'spaces': {
+          for (final MapEntry(:key, :value) in _restores.entries) key: [for (final restore in value) restore.toJson()],
+        },
+      },
   };
 }
 
@@ -611,6 +733,9 @@ abstract interface class SpaceAnchorStorage {
   /// Remembers [policy] as the export policy of [space]'s last chain a fingerprint was compared for, and saves it
   /// (see [SpaceAnchors.rememberingExport]).
   Future<SpaceAnchors> rememberExport(String space, RememberedExportPolicy policy, VaultSession session);
+
+  /// Records [restore] for [space] and saves it (see [SpaceAnchors.restoring]).
+  Future<SpaceAnchors> restore(String space, ChainRestore restore, VaultSession session);
 }
 
 /// Runs one load-modify-save of a vault's anchors at a time. Two of them interleaving, such as a run's anchor save and the
@@ -648,9 +773,12 @@ class SpaceAnchorStore implements SpaceAnchorStorage {
   /// remembered doesn't know. A value that can't be read is saved over as it always was. Returns what was saved. Takes no lock:
   /// the caller holds it.
   Future<SpaceAnchors> _write(SpaceAnchors anchors, VaultSession session) async {
+    // A run that ends after a lock holds a key of zeros: it reads nothing, and what it seals nobody could
+    if (session.wiped) return anchors;
     var kept = anchors;
     try {
-      kept = anchors.withPoliciesOf(await load(session));
+      final held = await load(session);
+      kept = anchors.withPoliciesOf(held).withRestoresOf(held);
     } catch (_) {
       // Nothing held can be read: these anchors are saved as they are
     }
@@ -669,6 +797,13 @@ class SpaceAnchorStore implements SpaceAnchorStorage {
   @override
   Future<SpaceAnchors> rememberExport(String space, RememberedExportPolicy policy, VaultSession session) => _lockOf(_store).run(() async {
     final anchors = (await load(session)).rememberingExport(space, policy);
+    await _write(anchors, session);
+    return anchors;
+  });
+
+  @override
+  Future<SpaceAnchors> restore(String space, ChainRestore restore, VaultSession session) => _lockOf(_store).run(() async {
+    final anchors = (await load(session)).restoring(space, restore);
     await _write(anchors, session);
     return anchors;
   });
@@ -710,7 +845,7 @@ class SyncedSpaceAnchorStore implements SpaceAnchorStorage {
   /// holds it.
   Future<void> _write(SpaceAnchors anchors, VaultSession session) async {
     final kept = await _device._write(anchors, session);
-    if (_syncs()) {
+    if (_syncs() && !session.wiped) {
       final merged = kept.mergedWith(await _carried(session)).anchors;
       await _store.saveEncryptedValue(keySpaceAnchorsSynced, merged.toJson(), session);
     }
@@ -727,6 +862,13 @@ class SyncedSpaceAnchorStore implements SpaceAnchorStorage {
   @override
   Future<SpaceAnchors> rememberExport(String space, RememberedExportPolicy policy, VaultSession session) => _lockOf(_store).run(() async {
     final anchors = (await load(session)).rememberingExport(space, policy);
+    await _write(anchors, session);
+    return anchors;
+  });
+
+  @override
+  Future<SpaceAnchors> restore(String space, ChainRestore restore, VaultSession session) => _lockOf(_store).run(() async {
+    final anchors = (await load(session)).restoring(space, restore);
     await _write(anchors, session);
     return anchors;
   });
