@@ -23,7 +23,7 @@ import 'dart:convert' show jsonEncode;
 import '../crypto/account/encoding.dart' show MalformedException, Owner, isUuidText;
 import '../crypto/account/legacy_ids.dart' show spaceUuid;
 import '../features/sync/kemlock/km_kinds.dart' show kmItemId;
-import '../features/sync/sync_merge.dart' show Lists;
+import '../features/sync/sync_merge.dart' show Lists, joinedCopies;
 import '../models/backup_service.dart';
 import '../models/contact.dart';
 import '../models/custom_field.dart';
@@ -422,29 +422,40 @@ List<VaultEntry<Object?>> relinkedAfterMove(Lists lists, {required String oldLin
 /// it, after the item is deleted too.
 bool needsNewIdToMove(String entryId) => isUuidText(entryId);
 
+/// Whether [a] and [b] can become one entry: of the same list, in the same scope. [withNewIds] joins only such two.
+bool canBeOne(VaultEntry<Object?> a, VaultEntry<Object?> b) => a.runtimeType == b.runtimeType && a.spaceId == b.spaceId;
+
 /// [lists] with each entry whose id is a key of [newIds] under the id it maps to, and everything that names it naming the new
 /// one: `links`, a code's `linkedLoginId`, a login's `accountId` and the entries a dismissed `reused` finding was of. Histories
 /// stay as they are. Entries this changes are stamped [now]; every other one is returned as it was. An entry that names a
 /// renamed one and that [mayWrite] refuses (an item of a space this account only reads) is left naming the old id.
 ///
+/// No two entries ever come out with one id. An entry whose new id is held already, by an entry of its list and scope (the
+/// copy made by an earlier rename, beside the old one an offline device brought back), is joined with it: the one edited last
+/// is kept, of two edited at once the one already under the new id, holding what a sync's merge would hold of the other
+/// ([joinedCopies]). A new id held by an entry of another list or scope is not taken: that entry keeps its old id.
+///
 /// The host moves what it keeps by entry id besides the entries (`spaceExtraWithNewIds`, its own dismissals), and deletes the
 /// old id where the entry was, which its next run does when the old id is one it knew there.
 Lists withNewIds(Lists lists, Map<String, String> newIds, {int? now, bool Function(VaultEntry<Object?> entry)? mayWrite}) {
   if (newIds.isEmpty) return lists;
+  final renames = _renames(entriesOf(lists), newIds);
+  if (renames.isEmpty) return lists;
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   // What a link may hold of a renamed entry: its own id, which is its item id for a UUID, else the one made for its space
-  final links = {for (final MapEntry(:key, :value) in newIds.entries) key.toLowerCase(): value.toLowerCase()};
+  final links = {for (final MapEntry(:key, :value) in renames.entries) key.toLowerCase(): value.toLowerCase()};
   for (final entry in entriesOf(lists)) {
-    if (newIds[entry.id] case final next?) links[linkIdOf(entry).toLowerCase()] = next.toLowerCase();
+    if (renames[entry.id] case final next?) links[linkIdOf(entry).toLowerCase()] = next.toLowerCase();
   }
 
   T change<T extends VaultEntry<Object?>>(T entry) {
-    final own = newIds[entry.id];
+    final own = renames[entry.id];
     if (own == null && mayWrite != null && !mayWrite(entry)) return entry;
     final json = {...entry.toJson()};
     var changed = own != null;
     if (own != null) json['id'] = own;
-    if (entry.links.readable.any((link) => links.containsKey(link.key))) {
+    // A link to the id the entry is given (the copy it is joined with) would be one to itself
+    if (entry.links.readable.any((link) => links.containsKey(link.key) || link.key == own?.toLowerCase())) {
       json['links'] = writeLinks(
         normaliseLinks(
           [
@@ -463,7 +474,7 @@ Lists withNewIds(Lists lists, Map<String, String> newIds, {int? now, bool Functi
       }
     }
     if (entry is Login) {
-      if (newIds[entry.accountId] case final next?) {
+      if (renames[entry.accountId] case final next?) {
         json['accountId'] = next;
         changed = true;
       }
@@ -471,8 +482,8 @@ Lists withNewIds(Lists lists, Map<String, String> newIds, {int? now, bool Functi
     if (json[healthIgnoreKey] case final Map<String, Object?> ignores) {
       if (ignores['reused'] case final Map<String, Object?> reused) {
         if (reused['context'] case final String context) {
-          // The ids of the group, sorted, as the report engine writes them
-          final next = ([for (final id in context.split(',')) newIds[id] ?? id]..sort()).join(',');
+          // The ids of the group, sorted, each once, as the report engine writes them
+          final next = ({for (final id in context.split(',')) renames[id] ?? id}.toList()..sort()).join(',');
           if (next != context) {
             json[healthIgnoreKey] = {
               ...ignores,
@@ -486,7 +497,34 @@ Lists withNewIds(Lists lists, Map<String, String> newIds, {int? now, bool Functi
     return changed ? _stamped(_entryFrom(entry, json), at) as T : entry;
   }
 
-  List<T> each<T extends VaultEntry<Object?>>(List<T> items) => [for (final item in items) change(item)];
+  final targets = renames.values.toSet();
+  List<T> each<T extends VaultEntry<Object?>>(List<T> items) {
+    final out = <T>[];
+    // For each new id and scope: where its entry is in [out], and the one of [items] it was made from
+    final held = <(String?, String), (int, T)>{};
+    for (final item in items) {
+      final next = change(item);
+      if (!targets.contains(next.id)) {
+        out.add(next);
+        continue;
+      }
+      final key = (next.spaceId, next.id);
+      final there = held[key];
+      if (there == null) {
+        held[key] = (out.length, item);
+        out.add(next);
+        continue;
+      }
+      final (index, other) = there;
+      final wins = item.changedAt > other.changedAt || (item.changedAt == other.changedAt && !renames.containsKey(item.id));
+      final (winner, loser) = wins ? (next, out[index]) : (out[index], next);
+      final joined = joinedCopies(winner, loser);
+      out[index] = identical(joined, winner) ? winner : _stamped(joined, at) as T;
+      if (wins) held[key] = (index, item);
+    }
+    return out;
+  }
+
   return Lists(
     accounts: each(lists.accounts),
     backupServices: each(lists.backupServices),
@@ -501,6 +539,32 @@ Lists withNewIds(Lists lists, Map<String, String> newIds, {int? now, bool Functi
     files: each(lists.files),
     settings: lists.settings,
   );
+}
+
+/// [newIds] without the renames that change nothing, and without those that would put two entries under one id that can't be
+/// one ([canBeOne]).
+Map<String, String> _renames(List<VaultEntry<Object?>> all, Map<String, String> newIds) {
+  final renames = {
+    for (final MapEntry(:key, :value) in newIds.entries)
+      if (key != value) key: value,
+  };
+  // An entry that keeps its old id may be in the way of another: again until none is left out
+  for (var left = true; left;) {
+    left = false;
+    final at = {
+      for (final entry in all)
+        if (!renames.containsKey(entry.id)) entry.id: entry,
+    };
+    for (final entry in all) {
+      final next = renames[entry.id];
+      if (next == null) continue;
+      if (!canBeOne(at.putIfAbsent(next, () => entry), entry)) {
+        renames.remove(entry.id);
+        left = true;
+      }
+    }
+  }
+  return renames;
 }
 
 /// The entry of the kind of [like] that [json] holds.

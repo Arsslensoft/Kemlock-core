@@ -21,8 +21,9 @@
 /// Pure Dart, no Flutter.
 library;
 
+import '../../../core/ids.dart';
 import '../../../crypto/account/encoding.dart' show Owner;
-import '../../../vault/item_links.dart' show withNewIds;
+import '../../../vault/item_links.dart' show canBeOne, entriesOf, withNewIds;
 import '../removal_guard.dart';
 import '../sync.dart';
 import '../sync_merge.dart';
@@ -68,6 +69,25 @@ const _renameRounds = 16;
 /// moving the same vault, and a run after a move cut short, give the entry the same one and make no second item.
 String kmMovedId(String entryId, Owner owner) => kmItemId('taken:$entryId', owner);
 
+/// The new ids, old to new, of the entries [refused]: those whose ids the server of [owner]'s scope refused as another owner's.
+/// [held] is the whole vault. The new id is [kmMovedId], which every device that sees the refusal makes alike, so none makes
+/// a second copy. Where [held] has that id already in the refused entry's scope, `withNewIds` joins the two. Where it has it
+/// in another scope (or as another kind of entry), or it is the entry's id already, the new id is a [random] one.
+///
+/// For ids a server refused only: a move a person makes takes random ids.
+Map<String, String> kmRefusedIds(Lists held, Iterable<String> refused, Owner owner, {String Function() random = newUuid}) {
+  final byId = {for (final entry in entriesOf(held)) entry.id: entry};
+  String next(String id) {
+    final moved = kmMovedId(id, owner);
+    final there = byId[moved];
+    final entry = byId[id];
+    final free = there == null || (entry != null && canBeOne(there, entry));
+    return moved != id && free ? moved : random();
+  }
+
+  return {for (final id in refused) id: next(id)};
+}
+
 /// Runs a move.
 class KmMoveRunner {
   KmMoveRunner({
@@ -80,6 +100,7 @@ class KmMoveRunner {
     required this.oldState,
     required this.applySynced,
     required this.applyNewIds,
+    this.wholeVault,
     this.onOldStore,
     this.onProgress,
     this.clock = DateTime.now,
@@ -105,6 +126,9 @@ class KmMoveRunner {
   /// Puts the vault's entries under new ids (`withNewIds` over the entries as they are now, old id to new, and whatever
   /// the host keeps by entry id), and has stored the vault when it returns.
   final Future<void> Function(Map<String, String> newIds) applyNewIds;
+
+  /// Every entry of the vault, spaces' included, for [kmRefusedIds] to see where an id is held already; [lists] when not given.
+  final Lists Function()? wholeVault;
 
   /// Told once the old store was dealt with, before the record says `done`: the wiring drops the old store's
   /// settings and scope here.
@@ -191,8 +215,8 @@ class KmMoveRunner {
   /// Gives each entry of [taken] its new id in the vault. The entries that name one of them change with it: what was sent of
   /// them is forgotten, here and in the stored record, so that the copy decides them again.
   Future<KmMoveRecord> _rename(KmMoveRecord record, List<String> taken) async {
-    final newIds = {for (final id in taken) id: kmMovedId(id, server.crypto.owner)};
     final held = lists();
+    final newIds = kmRefusedIds(wholeVault?.call() ?? held, taken, server.crypto.owner);
     final after = {for (final entry in kmEntriesOf(withNewIds(held, newIds, now: _now))) kmEntryId(entry): canonical(entry.json)};
     final changed = {
       ...taken,

@@ -70,9 +70,20 @@ Map<String, Object?> withSpaceCollections(Map<String, Object?> extra, Map<String
 };
 
 /// [extra], a space scope's state, with what it says of each entry in [newIds] said of the id it maps to, so that an entry
-/// given a new id (`withNewIds`) stays in its collection instead of going to the space's first one.
+/// given a new id (`withNewIds`) stays in its collection instead of going to the space's first one. Where the new id is held
+/// already (the two are joined), what is said of the new id stays.
 Map<String, Object?> spaceExtraWithNewIds(Map<String, Object?> extra, Map<String, String> newIds) {
-  Map<String, String> renamed(Map<String, String> at) => {for (final MapEntry(:key, :value) in at.entries) newIds[key] ?? key: value};
+  Map<String, String> renamed(Map<String, String> at) {
+    final out = {
+      for (final MapEntry(:key, :value) in at.entries)
+        if (!newIds.containsKey(key)) key: value,
+    };
+    for (final MapEntry(:key, :value) in at.entries) {
+      if (newIds[key] case final next?) out.putIfAbsent(next, () => value);
+    }
+    return out;
+  }
+
   final seen = spaceSeenCollectionsOf(extra);
   return withSpaceCollections(extra, renamed(spaceCollectionsOf(extra)), seen: seen == null ? null : renamed(seen));
 }

@@ -742,6 +742,24 @@ Login _keepLosingPassword(Login winner, Login other) {
   return lost == null ? merged : merged.keepingPrevious(lost, other.changedAt);
 }
 
+/// [winner] and [loser], two copies of one entry made one outside a merge run (`withNewIds`): [winner], holding what a merge
+/// never drops of the other. That is a login's password, the higher HOTP or passkey counter, a contact's keys, and, for a
+/// kind with a history, the loser's earlier versions and its content as a conflict version. [winner] itself when that adds
+/// nothing. Both are of one kind.
+VaultEntry<Object?> joinedCopies(VaultEntry<Object?> winner, VaultEntry<Object?> loser) => switch ((winner, loser)) {
+  (final Login a, final Login b) => _withVersionsOf(_keepLosingPassword(a, b), b),
+  (final SecureNote a, final SecureNote b) => _withVersionsOf(a, b),
+  (final PaymentCard a, final PaymentCard b) => _withVersionsOf(a, b),
+  (final Identity a, final Identity b) => _withVersionsOf(a, b),
+  (final Contact a, final Contact b) => _withVersionsOf(_withBothKeys(a, b), b),
+  (final VaultFile a, final VaultFile b) => _withVersionsOf(a, b),
+  (final OtpAccount a, final OtpAccount b) => _keepCounter(a, b),
+  (final Passkey a, final Passkey b) => _keepSignCount(a, b),
+  _ => winner,
+};
+
+T _withVersionsOf<T extends VaultEntry<T>>(T winner, T loser) => keepingConflict(unitingHistory(winner, loser), loser);
+
 /// The two copies of the account's settings, field by field: a setting changed on one phone isn't lost to another setting changed on
 /// another ([ReportSettings.merge]).
 ReportSettings _mergeSettings(ReportSettings winner, ReportSettings other) => winner.merge(other);
