@@ -123,6 +123,9 @@ final class RememberedExportPolicy {
   /// Whether this was read from a chain at least as far on as [other]'s.
   bool supersedes(RememberedExportPolicy other) => epoch != other.epoch ? epoch > other.epoch : seq >= other.seq;
 
+  /// Whether this says what [other] says, read from the same record of the chain, whenever each was read.
+  bool sameAs(RememberedExportPolicy other) => epoch == other.epoch && seq == other.seq && disableExport == other.disableExport;
+
   /// Of two records two devices made, the one from the chain further on; a tie goes to the one that forbids export, then to
   /// the later read.
   static RememberedExportPolicy newer(RememberedExportPolicy a, RememberedExportPolicy b) {
@@ -517,10 +520,12 @@ final class SpaceAnchors {
   Map<String, RememberedExportPolicy> get exportPolicies => _exportPolicies;
 
   /// These anchors with [policy] remembered for [space], which a chain compared for it just gave. A record from a chain
-  /// further on than [policy]'s stays, and a space with no anchor takes none.
+  /// further on than [policy]'s stays, and a space with no anchor takes none. One read again from the same chain stays as it
+  /// was, with the time of its first read: every sync reads the chain, and a new time alone would be a change to sync, which
+  /// wakes the account's devices, this one too, to sync again without end.
   SpaceAnchors rememberingExport(String space, RememberedExportPolicy policy) {
     final held = _exportPolicies[space];
-    if (held != null && !policy.supersedes(held)) {
+    if (held != null && (!policy.supersedes(held) || policy.sameAs(held))) {
       return this;
     }
     return SpaceAnchors(_anchors, extra, _compared, {..._exportPolicies, space: policy}, _forgotten, _rememberedAt, _restores);

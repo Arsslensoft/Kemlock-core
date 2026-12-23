@@ -42,6 +42,23 @@ void main() {
     });
   });
 
+  group('the remembered export policy', () {
+    test('read again from the same chain leaves the anchors as they were', () {
+      final space = uuid(1);
+      final held = SpaceAnchors({space: _anchor(2, 1)})
+          .rememberingExport(space, const RememberedExportPolicy(disableExport: false, epoch: 1, seq: 2, at: 500));
+
+      // Each sync reads the chain: a new time alone would be uploaded, wake this phone and sync again without end
+      final again = held.rememberingExport(space, const RememberedExportPolicy(disableExport: false, epoch: 1, seq: 2, at: 900));
+      expect(jsonEncode(again.toJson()), jsonEncode(held.toJson()));
+
+      final forbids = held.rememberingExport(space, const RememberedExportPolicy(disableExport: true, epoch: 1, seq: 2, at: 900));
+      expect(forbids.exportPolicyOf(space)!.disableExport, isTrue);
+      final further = held.rememberingExport(space, const RememberedExportPolicy(disableExport: false, epoch: 1, seq: 3, at: 900));
+      expect(further.exportPolicyOf(space)!.seq, 3);
+    });
+  });
+
   group('forgotten space tombstones (C-12)', () {
     test('forgetting removes the anchor and writes a versioned tombstone', () {
       final spaceA = uuid(1);
