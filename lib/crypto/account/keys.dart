@@ -21,6 +21,9 @@ abstract final class KeyLabel {
   /// The user key's, from the root.
   static const user = 'kemlock/v1/user';
 
+  /// Makes the ids of the copies kept apart where an id is refused (`kmCopyKey`), from the user key.
+  static const copyId = 'kemlock/v1/copy-id';
+
   /// Wraps the item keys of the owner.
   static const itemWrap = 'kemlock/v1/item-wrap';
 

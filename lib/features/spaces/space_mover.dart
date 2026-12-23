@@ -17,7 +17,7 @@ import '../../crypto/account/sig2.dart' show SigSuite;
 import '../sync/kemlock/km_account.dart';
 import '../sync/kemlock/km_api.dart';
 import '../sync/kemlock/km_kinds.dart';
-import '../sync/kemlock/km_move.dart' show kmRefusedIds;
+import '../sync/kemlock/km_move.dart' show kmCopyKey, kmRefusedIds;
 import '../sync/kemlock/km_move_plan.dart' show kmEntryHash;
 import '../sync/sync.dart' show ScopeState;
 import '../sync/sync_merge.dart';
@@ -123,7 +123,7 @@ class KmSpaceMover implements SpaceMover {
     required String appSpaceId,
     required String name,
     required Lists local,
-    required Future<Lists> Function(Map<String, String> newIds) applyNewIds,
+    required Future<Lists> Function(Map<String, String> newIds, Uint8List copyKey) applyNewIds,
     void Function(SpaceMoveStep step, int done, int total)? onProgress,
   }) => run((connection, account) async {
     // Every member's app computes the same UUID from the WebDAV id, so a member who holds the file finds the space
@@ -184,7 +184,12 @@ class KmSpaceMover implements SpaceMover {
         throw const KmError(KmProblem.server, message: 'the server says every new id is taken');
       }
       // Another owner holds these ids, and the run left their entries out: they get new ones, and the run is made again
-      held = await applyNewIds(kmRefusedIds(held, merged.takenIds, Owner.space(uuid)));
+      final copyKey = kmCopyKey(account.rootKey);
+      try {
+        held = await applyNewIds(kmRefusedIds(held, merged.takenIds, Owner.space(uuid), copyKey: copyKey), copyKey);
+      } finally {
+        copyKey.fillRange(0, copyKey.length, 0);
+      }
     }
     onProgress?.call(SpaceMoveStep.upload, sentIds.length, sentIds.length);
 

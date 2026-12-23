@@ -2,6 +2,8 @@
 library;
 
 // A move over an id another owner holds (a space's): the entry gets a new one, the same on every run, links following.
+import 'dart:typed_data';
+
 import 'package:kemlock_core/features/sync/kemlock/km_move.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_move_old_store.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_move_record.dart';
@@ -58,6 +60,7 @@ class _Host {
     files: FakeFileStore(),
     oldStore: const WebDavOldStore(),
     lists: () => lists,
+    copyKey: Uint8List(32),
     oldState: () async => const ScopeState(known: []),
     applySynced: (_) async {},
     applyNewIds: (newIds) async {
