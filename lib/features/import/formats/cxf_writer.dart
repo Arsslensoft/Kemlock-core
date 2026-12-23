@@ -36,6 +36,7 @@ import '../../../models/passkey.dart';
 import '../../../models/payment_card.dart';
 import '../../../models/secure_note.dart';
 import '../../../models/vault_key.dart';
+import '../../../vault/item_links.dart' show codeOfLogin;
 import 'cxf_ssh_key.dart' show cxfKeyExpiryLabel;
 
 /// The relying party id Kemlock names itself with in an export's header.
@@ -232,9 +233,8 @@ class _Writer {
   /// The payload as a map, which [write] encodes; [cxfPlan] stops here.
   Map<String, Object?> build() {
     final linked = <String>{};
-    final codesById = {for (final code in source.codes) code.id: code};
     for (final login in source.logins) {
-      final code = login.accountId == null ? null : codesById[login.accountId];
+      final code = codeOfLogin(login, source.codes);
       if (code != null && code.kind == OtpType.totp) {
         linked.add(code.id);
       }
