@@ -609,7 +609,11 @@ void main() {
     for (final deleted in [true, false]) {
       test('another owner’s ${deleted ? 'deletion' : 'item'} under an entry’s id neither removes it nor stops the run', () async {
         final w = _world();
-        final phone = KmPhone(w.server, clock: w.clock, lists: Lists(accounts: [acct(_a), acct(_b)]));
+        final phone = KmPhone(
+          w.server,
+          clock: w.clock,
+          lists: Lists(accounts: [acct(_a), acct(_b)]),
+        );
         final itemId = kmItemId(_a, phone.crypto.owner);
         w.server.items[itemId] = FakeItem(
           id: itemId,

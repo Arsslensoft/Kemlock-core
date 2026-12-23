@@ -229,10 +229,13 @@ void main() {
     final gone = acct('6f9619ff-8b86-4d01-b42d-00c04fc964aa');
     final added = acct('6f9619ff-8b86-4d01-b42d-00c04fc964bb');
     final now = DateTime.utc(2026, 11, 22).millisecondsSinceEpoch;
-    final first = await rig.host.sync(kmTarget, Lists(accounts: [kept, gone]), const ScopeState(known: []), now: now);
-    final backup = {
-      for (final item in rig.server.items.values) item.id: (item.revision, item.ciphertext, item.itemKey),
-    };
+    final first = await rig.host.sync(
+      kmTarget,
+      Lists(accounts: [kept, gone]),
+      const ScopeState(known: []),
+      now: now,
+    );
+    final backup = {for (final item in rig.server.items.values) item.id: (item.revision, item.ciphertext, item.itemKey)};
     final second = await rig.host.sync(
       kmTarget,
       Lists(accounts: [kept, added]),

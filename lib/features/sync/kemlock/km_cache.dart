@@ -362,7 +362,9 @@ class KmCache {
     old.forEach(items.remove);
     if (own.isEmpty) return;
     deleted = deleted.without(own.map(uuidBytes));
-    extra[kmGoneKey] = b64urlEncode([for (final id in {...gone, ...own}) ...uuidBytes(id)]);
+    extra[kmGoneKey] = b64urlEncode([
+      for (final id in {...gone, ...own}) ...uuidBytes(id),
+    ]);
   }
 
   /// What is left of this cache when a restored server's copy is taken as the base: the deletions of the vault's own
@@ -373,10 +375,7 @@ class KmCache {
       for (final MapEntry(:key, :value) in items.entries)
         if (value.deleted && !value.foreign && value.heldSince == null) key: value.deletedAt ?? now,
     };
-    final kept = {
-      if (deletions.isNotEmpty) kmRestoredDeletionsKey: deletions,
-      if (extra[kmGoneKey] case final String ids) kmGoneKey: ids,
-    };
+    final kept = {if (deletions.isNotEmpty) kmRestoredDeletionsKey: deletions, if (extra[kmGoneKey] case final String ids) kmGoneKey: ids};
     return kept.isEmpty ? null : KmCache(extra: kept);
   }
 
