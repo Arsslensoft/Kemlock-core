@@ -293,6 +293,18 @@ void main() {
       expect(login.copyWith(websites: ['bank.example']).toJson()['urls'], ['https://bank.example/login']);
     });
 
+    test('an IPv6 address listed without brackets is the same host', () {
+      final login = read(
+        ['fd00::1'],
+        [
+          {'uri': 'http://[fd00::1]'},
+        ],
+      );
+
+      expect(_uris(login), ['http://[fd00::1]:null']);
+      expect(_uris(read(['FD00:0:0:0:0:0:0:2'], [])), ['[fd00::2]:null']);
+    });
+
     test('localhost that websites lists too is held once', () {
       final login = read(
         ['localhost'],

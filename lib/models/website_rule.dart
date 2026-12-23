@@ -97,7 +97,11 @@ bool needsUris(List<WebsiteRule> rules) => rules.any((rule) => !rule.isBareDefau
 List<WebsiteRule> reconcileRules(List<WebsiteRule> rules, List<String> websites) {
   final wanted = <String, String>{};
   for (final website in websites) {
-    wanted.putIfAbsent(_hostKey(website), () => normaliseWebsite(website) ?? website);
+    wanted.putIfAbsent(_hostKey(website), () {
+      // An IPv6 address listed without its brackets (the web vault once did) fills only with them
+      final ipv6 = canonicalIPv6(website.trim());
+      return ipv6 != null ? '[$ipv6]' : normaliseWebsite(website) ?? website;
+    });
   }
   final held = <String>{};
   final kept = <WebsiteRule>[];
@@ -123,10 +127,10 @@ final _schemePrefix = RegExp(r'^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//');
 final _portSuffix = RegExp(r':\d{1,5}$');
 
 /// What tells the host of [website] apart: its [normaliseWebsite] form, else the host in lowercase without scheme, user,
-/// port, path or `www.` (a host of one label, an IPv6 address).
+/// port, path or `www.` (a host of one label). An IPv6 address is told apart without its brackets, with them or not.
 String _hostKey(String website) {
   final normal = normaliseWebsite(website);
-  if (normal != null) return normal;
+  if (normal != null) return normal.startsWith('[') ? normal.substring(1, normal.length - 1) : normal;
   var text = website.trim().toLowerCase().replaceFirst(_schemePrefix, '');
   final end = text.indexOf(RegExp(r'[/?#\\]'));
   if (end >= 0) text = text.substring(0, end);
@@ -135,7 +139,7 @@ String _hostKey(String website) {
     final close = text.indexOf(']');
     return close > 0 ? text.substring(1, close) : text;
   }
-  if (':'.allMatches(text).length > 1) return text;
+  if (':'.allMatches(text).length > 1) return canonicalIPv6(text) ?? text;
   text = text.replaceFirst(_portSuffix, '');
   return text.startsWith('www.') ? text.substring(4) : text;
 }
