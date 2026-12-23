@@ -652,14 +652,15 @@ class KmScopeSync {
     }
   }
 
-  /// After a read of the whole vault: a live item the answer lacks was deleted so long ago that the server dropped the
-  /// deletion (a device away for more than 180 days). It becomes a deletion here, dated as one first seen now; when a
-  /// manifest still lists it as live, the manifest check reports it missing.
+  /// After a read of the whole vault: a live item the answer lacks. On a device away as long as the server keeps a
+  /// deletion, it was deleted and the deletion dropped: it becomes a deletion here, dated as one first seen now. On any
+  /// other it was never deleted (a server restored from a backup): its cached copy goes, so what this device holds is
+  /// sent again. Either way a manifest that still lists it reports it missing.
   void _forget(KmCache work, Map<String, KmWireItem> pulled, int seenAt, int now) {
     for (final id in [...work.items.keys]) {
       final item = work.items[id]!;
       if (item.deleted || item.foreign || pulled.containsKey(id)) continue;
-      if (item.entryId == null || item.heldSince != null) {
+      if (item.entryId == null || item.heldSince != null || now - seenAt < tombstoneTtlMs) {
         work.items.remove(id);
         continue;
       }
