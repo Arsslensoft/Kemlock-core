@@ -28,10 +28,11 @@
 // manifest after the last batch and reads the space back. What is still under an old key version is the progress, so a
 // run that stopped is run again.
 //
-// `heldItems`, `keepHeld` and `deleteHeld` are the held items' (task 5.1's list). The server keeps the live items a
-// key replacement didn't accept, serves them to every confirmed member with their old key version, and releases one only
-// by a new write of its id under the collection's current key version (keep) or by a tombstone (delete), which only a member with edit may make. Keep writes
-// again the copy this phone accepted before, never the held revision, which is under a key this phone doesn't open.
+// `heldItems`, `keepHeld` and `deleteHeld` are the held items' (task 5.1's list). The server keeps the live items a key
+// replacement didn't accept, serves them to every confirmed member with their old key version, and releases one only by
+// a new write of its id under the collection's current key version (keep) or by a tombstone (delete), which only a
+// member with edit may make. Keep writes again the copy this phone accepted before; with none, the held revision, and
+// only after a person read it (`heldContent`).
 //
 // An entry may move between scopes only when it is unchanged but for its space and time: that is
 // `applyScope`'s, unchanged, and the scheduler's `heldElsewhere` keeps an item written under the id of this
@@ -142,6 +143,11 @@ class SpaceSyncError implements Exception {
 /// An item the server holds back from a space: [canKeep] when this phone has a copy of it that it accepted before, which
 /// a keep writes again under the collection's current key. [name] is that copy's name, when it has one.
 typedef HeldSpaceItem = ({String id, String kind, int revision, int keyVersion, String? collection, String? name, bool canKeep});
+
+/// What a held item with no accepted copy holds, for a person to read before they keep it: its [entry], the member whose
+/// write signature it carries ([writer], null when none of a member's keys verifies it) and [seen], which
+/// [KmSpaceSync.keepHeld] takes, so that what is kept is what was read.
+typedef HeldSpaceContent = ({String id, String kind, Map<String, Object?> entry, String? writer, String seen});
 
 /// Why a held item can't be kept or deleted now.
 enum HeldItemProblem {
@@ -1371,6 +1377,59 @@ class KmSpaceSync {
     }
   }
 
+  /// What the held item [id] holds, when this device has no accepted copy of it (its `canKeep` is false): nothing checked
+  /// it, so the host shows it, and who wrote it, before [keepHeld] with its `seen`. A device that signed in after its
+  /// writer was demoted or removed has no other way to it. Null when it has an accepted copy, is not held, is a deletion
+  /// or doesn't open as an entry. Stores nothing.
+  Future<HeldSpaceContent?> heldContent(String id, {required int now}) async {
+    final chain = await _verifiedChain();
+    final me = chain.member(account.accountId);
+    if (me == null || !me.isConfirmed) {
+      return null;
+    }
+    final keyring = await _openKeyring(chain, me.id);
+    try {
+      final stored = await _cacheSinceRestore();
+      final work = stored.copy()..cursor = null;
+      final served = <String, KmWireItem>{};
+      final crypto = SpaceItemCrypto(space: space, keyring: keyring);
+      await _pull(work, crypto, chain, now, served: served);
+      await _checkPulled(work, stored, crypto, chain, now, now, served: served);
+      final wire = served[id];
+      final collection = wire?.collectionId ?? work.items[id]?.extra[_collectionKey];
+      final held = work.items[id];
+      if (wire == null || wire.deleted || !_isHeld(wire, held, now) || _acceptedItem(held) != null || collection is! String) {
+        return null;
+      }
+      final sum = b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
+      final read = await _openToReseal(crypto, wire, sum, collection);
+      final entry = read?.entry;
+      if (read == null || entry == null || !kmReadable(read.kind, entry, id, owner)) {
+        return null;
+      }
+      return (id: id, kind: read.kind, entry: entry, writer: await _writtenBy(chain, wire, collection), seen: sum);
+    } finally {
+      keyring.dispose();
+    }
+  }
+
+  /// The member whose key, the one they have or the one they last wrote with, verifies [wire]'s write signature.
+  Future<String?> _writtenBy(SpaceState chain, KmWireItem wire, String collection) async {
+    final writer = wire.writer;
+    if (writer == null) {
+      return null;
+    }
+    final member = chain.member(writer);
+    for (final bundle in [member?.bundle, member?.formerBundle]) {
+      if (bundle != null &&
+          bundle.keyVersion == wire.writerKeyVersion &&
+          await kmVerifyItemWrite(wire, publicKey: bundle.sig1PublicKey, owner: owner.toWire(), collectionId: collection)) {
+        return writer;
+      }
+    }
+    return null;
+  }
+
   /// Whether [wire], of which this device holds [item], is a held item: the server holds it back, or no signed manifest has
   /// listed it for [_heldLimit].
   bool _isHeld(KmWireItem wire, KmCachedItem? item, int now) {
@@ -1392,14 +1451,15 @@ class KmSpaceSync {
 
   /// Keeps the held item [id]: writes its last accepted copy again under its collection's current key version, with a
   /// fresh item key, which releases it. The copy must be one this phone accepted and that is of this space's owner
-  /// (`kmReadable`); the content of the held revision itself, under the old key, is never taken. Throws a
-  /// [HeldItemError] when the item can't be kept, and a [KmError] when the server refuses.
-  Future<void> keepHeld(String id, {required int now}) => _release(id, keep: true, now: now);
+  /// (`kmReadable`). The content of the held revision itself is taken only for an item with no accepted copy, and only
+  /// when [seen] says a person read it ([heldContent]). Throws a [HeldItemError] when the item can't be kept, and a
+  /// [KmError] when the server refuses.
+  Future<void> keepHeld(String id, {required int now, String? seen}) => _release(id, keep: true, now: now, seen: seen);
 
   /// Deletes the held item [id] with a tombstone, which releases it.
   Future<void> deleteHeld(String id, {required int now}) => _release(id, keep: false, now: now);
 
-  Future<void> _release(String id, {required bool keep, required int now}) async {
+  Future<void> _release(String id, {required bool keep, required int now, String? seen}) async {
     final chain = await _verifiedChain();
     final me = chain.member(account.accountId);
     if (me == null || !me.isConfirmed) {
@@ -1430,13 +1490,19 @@ class KmSpaceSync {
           keyring.currentVersion(collection) != current) {
         throw const HeldItemError(HeldItemProblem.keysPending);
       }
-      final entry = accepted?.entry;
-      if (keep && (accepted == null || entry == null || !kmReadable(accepted.kind, entry, id, owner))) {
+      var from = accepted;
+      // With nothing accepted, only the copy a person was shown: a server that serves another by now is refused
+      final ciphertext = serverHeld.ciphertext;
+      if (keep && from == null && seen != null && ciphertext != null && b64urlEncode(hash.sha256.convert(ciphertext).bytes) == seen) {
+        from = await _openToReseal(crypto, serverHeld, seen, collection);
+      }
+      final entry = from?.entry;
+      if (keep && (from == null || entry == null || !kmReadable(from.kind, entry, id, owner))) {
         throw const HeldItemError(HeldItemProblem.cantKeep);
       }
       final write = _Write(
         id: id,
-        kind: keep ? accepted!.kind : serverHeld.kind,
+        kind: keep ? from!.kind : serverHeld.kind,
         collection: collection,
         revision: serverHeld.revision + 1,
         expected: serverHeld.revision,

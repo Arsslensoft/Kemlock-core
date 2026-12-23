@@ -1851,4 +1851,28 @@ void main() {
 
     expect(result.doc.logins, hasLength(1));
   });
+
+  test('a held item no device had accepted is read, with its writer, before it is kept', () async {
+    final (rig, _, theirs) = await bobSigned();
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.view);
+    await rig.runSync();
+    final later = rig.nowMs + const Duration(hours: 25).inMilliseconds;
+    final listed = (await rig.sync.heldItems(now: later)).single;
+    expect((listed.id, listed.canKeep), (theirs, false));
+
+    final content = (await rig.sync.heldContent(theirs, now: later))!;
+
+    expect((content.entry['password'], content.writer), ('pw-bob', bob.id));
+    for (final seen in [null, 'other']) {
+      await expectLater(
+        rig.sync.keepHeld(theirs, now: later, seen: seen),
+        throwsA(isA<HeldItemError>().having((e) => e.problem, 'problem', HeldItemProblem.cantKeep)),
+      );
+    }
+    await rig.sync.keepHeld(theirs, now: later, seen: content.seen);
+
+    final result = await rig.runSync(at: later + 1000);
+    expect(result.doc.logins.map((login) => login.password).toSet(), {'pw-1', 'pw-bob'});
+    expect(await rig.sync.heldContent(theirs, now: later + 2000), isNull);
+  });
 }
