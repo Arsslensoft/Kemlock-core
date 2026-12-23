@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:kemlock_core/features/import/formats/dashlane_csv.dart';
+import 'package:kemlock_core/features/import/formats/foreign_items.dart' show isoDate;
 import 'package:kemlock_core/features/import/formats/generic_csv.dart';
 import 'package:kemlock_core/features/import/formats/import_extras.dart';
 import 'package:kemlock_core/features/import/import_file.dart';
@@ -66,6 +67,11 @@ void main() {
 
     expect((me.birthDate, me.phone), ('1965-01-01', '+1 555 0100'));
     expect(me.fields.map((f) => f.value), contains('+1 555 0199'));
+  });
+
+  test('a date no calendar holds reads as none', () {
+    expect(isoDate(99999999999999, seconds: true), isNull);
+    expect(isoDate(double.nan), isNull);
   });
 
   group('Bitwarden JSON', () {
