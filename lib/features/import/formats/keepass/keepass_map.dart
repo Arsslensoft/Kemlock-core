@@ -4,6 +4,8 @@
 //   URLs (`KP2A_URL`, `KP2A_URL_1`, ...) are websites too; a URL that is a `cmd://` command or holds a `{REF:...}` placeholder is
 //   kept as a custom field.
 // - Every other string is a custom field, hidden when KeePass protects it.
+// - A field reference (`{REF:P@I:<id>}`) is replaced by what it names, as KeePass shows it. One that names nothing here, or that
+//   finds its entry another way than by id, stays as written and is listed.
 // - A code held in the `otp` string (an otpauth:// link, a bare secret or KeeOtp's `key=...&step=...`), in KeePassXC's older `TOTP
 //   Seed` and `TOTP Settings`, or in KeePass's own `TimeOtp-*` strings becomes a code linked to the login, and those strings are
 //   not kept as fields (the secret is in the code). A code that can't be read stays as fields and is listed as skipped.
@@ -96,6 +98,7 @@ class KeePassImport {
 /// [now] (epoch ms) as its time added. With [attachments] false none is imported.
 KeePassImport mapKeePass(KeePassDatabase database, {String Function()? newId, int? now, bool attachments = true}) {
   final mapper = _Mapper(newId ?? newUuid, now ?? DateTime.now().millisecondsSinceEpoch, attachments, database.recycleBin);
+  mapper.references.add(database.root);
   mapper.walk(database.root, const []);
   return mapper.result();
 }
@@ -107,6 +110,7 @@ class _Mapper {
   final int now;
   final bool attachments;
   final String? recycleBin;
+  final references = _References();
 
   final logins = <Login>[];
   final accounts = <OtpAccount>[];
@@ -148,7 +152,9 @@ class _Mapper {
     }
   }
 
-  void read(KeePassEntry entry, List<String> path) {
+  void read(KeePassEntry written, List<String> path) {
+    final unresolved = <String>{};
+    final entry = references.filled(written, unresolved);
     final title = entry.value('Title').trim();
     final username = entry.value('UserName').trim();
     final password = entry.value('Password');
@@ -204,6 +210,9 @@ class _Mapper {
       return;
     }
     entries++;
+    for (final field in unresolved) {
+      skips.add(ImportSkip(name, SkipReason.itemReference, detail: field));
+    }
 
     final itemId = newId();
     final links = <ItemLink>[];
@@ -280,6 +289,108 @@ class _Mapper {
       fileBytes[stored.id] = bytes;
       links.add(ItemLink(fileItem.toLowerCase()));
     }
+  }
+}
+
+/// The most characters a value with field references may come to, and the most references followed one inside another: a
+/// database could otherwise make a value that grows without end.
+const _maxReferredLength = 32 * 1024;
+const _maxReferenceDepth = 10;
+
+/// A field reference by id, the only kind resolved, and any field reference.
+final _referenceById = RegExp(r'\{REF:([TUPAN])@I:([0-9A-F]{32})\}', caseSensitive: false);
+final _anyReference = RegExp(r'\{REF:[TUPAN]@[TUPANIO]:[^{}]*\}', caseSensitive: false);
+
+const _referenceFields = {'T': 'Title', 'U': 'UserName', 'P': 'Password', 'A': 'URL', 'N': 'Notes'};
+
+/// The entries of a database by the id a reference names them with, and what each reference comes to.
+class _References {
+  final _entries = <String, KeePassEntry>{};
+
+  /// By entry id and field; null while it is being worked out, and when it can't be.
+  final _values = <(String, String), String?>{};
+
+  void add(KeePassGroup group) {
+    for (final entry in group.entries) {
+      final id = _hexId(entry.uuid);
+      if (id != null) _entries.putIfAbsent(id, () => entry);
+    }
+    group.groups.forEach(add);
+  }
+
+  static String? _hexId(String uuid) {
+    if (uuid.isEmpty) return null;
+    try {
+      final bytes = base64.decode(base64.normalize(uuid));
+      return bytes.length != 16 ? null : [for (final byte in bytes) byte.toRadixString(16).padLeft(2, '0')].join().toUpperCase();
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// [entry] with every reference in it and in its history replaced by what it names; the name of each field of [entry] that
+  /// still holds one is added to [unresolved]. A field that refers to a password is protected like one.
+  KeePassEntry filled(KeePassEntry entry, Set<String> unresolved) {
+    bool refers(KeePassEntry one) => one.strings.any((string) => _anyReference.hasMatch(string.value));
+    if (!refers(entry) && !entry.history.any(refers)) return entry;
+    KeePassString fill(KeePassString string, Set<String> left) {
+      if (!_anyReference.hasMatch(string.value)) return string;
+      final value = _resolve(string.value, 0) ?? string.value;
+      if (_anyReference.hasMatch(value)) left.add(string.key);
+      final password = _referenceById.allMatches(string.value).any((match) => match.group(1)!.toUpperCase() == 'P');
+      return KeePassString(string.key, value, protected: string.protected || password);
+    }
+
+    KeePassEntry copy(KeePassEntry one, List<KeePassString> strings, List<KeePassEntry> history) => KeePassEntry(
+      strings: strings,
+      uuid: one.uuid,
+      tags: one.tags,
+      created: one.created,
+      modified: one.modified,
+      expires: one.expires,
+      expiry: one.expiry,
+      attachments: one.attachments,
+      history: history,
+    );
+    return copy(
+      entry,
+      [for (final string in entry.strings) fill(string, unresolved)],
+      [
+        // An older value that can't be worked out is left out: it must not pass for a previous password
+        for (final old in entry.history)
+          copy(old, [
+            for (final string in old.strings)
+              if (fill(string, {}) case final filled when !_anyReference.hasMatch(filled.value)) filled,
+          ], const []),
+      ],
+    );
+  }
+
+  String? _resolve(String text, int depth) {
+    final out = StringBuffer();
+    var end = 0;
+    for (final match in _referenceById.allMatches(text)) {
+      final value = _referred(match.group(2)!.toUpperCase(), _referenceFields[match.group(1)!.toUpperCase()]!, depth);
+      if (value == null) return null;
+      out
+        ..write(text.substring(end, match.start))
+        ..write(value);
+      end = match.end;
+      if (out.length > _maxReferredLength) return null;
+    }
+    out.write(text.substring(end));
+    return out.length > _maxReferredLength ? null : out.toString();
+  }
+
+  String? _referred(String id, String field, int depth) {
+    final key = (id, field);
+    // Already worked out, or being worked out: a reference that comes round to itself names nothing
+    if (_values.containsKey(key)) return _values[key];
+    final entry = _entries[id];
+    if (entry == null || depth >= _maxReferenceDepth) return null;
+    _values[key] = null;
+    final value = entry.value(field);
+    return _values[key] = _referenceById.hasMatch(value) ? _resolve(value, depth + 1) : value;
   }
 }
 
