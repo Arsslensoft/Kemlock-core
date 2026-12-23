@@ -3,6 +3,8 @@ library;
 
 // A move's new space, when the answer to its `create` record is lost: the space is this account's when its chain
 // begins with the record it signed.
+import 'dart:typed_data';
+
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:kemlock_core/features/spaces/server_spaces.dart';
@@ -29,11 +31,11 @@ class _Account implements KmAccount {
   @override
   int get keyVersion => keys.keyVersion;
   @override
-  get kx1PublicKey => keys.kx1.publicKey;
+  Uint8List get kx1PublicKey => keys.kx1.publicKey;
   @override
-  get sig1PublicKey => keys.sig1.publicKey;
+  Uint8List get sig1PublicKey => keys.sig1.publicKey;
   @override
-  get sig1PrivateKey => keys.sig1.privateKey;
+  Uint8List get sig1PrivateKey => keys.sig1.privateKey;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
