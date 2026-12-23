@@ -8,6 +8,7 @@
 // into a small syntax tree and run as a Thompson NFA (a Pike VM), which takes
 // time O(states x address) whatever the pattern.
 import '../models/website_rule.dart';
+import 'websites.dart';
 
 /// The longest pattern accepted.
 const maxPatternLength = 256;
@@ -757,6 +758,8 @@ class _Address {
     }
     if (host.endsWith('.')) host = host.substring(0, host.length - 1);
     if (host.isEmpty || host.startsWith('.') || host.endsWith('.') || host.contains('..')) return null;
+    // A browser writes a host in ASCII; a saved address may hold its letters as they were typed
+    host = host.split('.').map((label) => label.runes.every((c) => c < 0x80) ? label : 'xn--${punycodeEncode(label)}').join('.');
     // As a browser shows it: a default port is not written, and an address with no path has `/`. Without a scheme there is no
     // default, so a port a rule is saved with stays
     final defaultPorts = switch (scheme) {

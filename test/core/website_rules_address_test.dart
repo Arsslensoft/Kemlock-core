@@ -46,4 +46,11 @@ void main() {
     expect(fillsOn(start, 'https://example.com:8443/app'), isTrue);
     expect(fillsOn(start, 'https://example.com/app'), isFalse);
   });
+
+  test('a saved address with letters outside ASCII fills on the Punycode address a browser shows', () {
+    const exact = WebsiteRule('https://bücher.example/a', match: WebsiteMatch.exact);
+    expect(fillsOn(exact, 'https://xn--bcher-kva.example/a'), isTrue);
+    expect(fillsOn(exact, 'https://bucher.example/a'), isFalse);
+    expect(fillsOn(const WebsiteRule('bücher.example', match: WebsiteMatch.host), 'https://xn--bcher-kva.example'), isTrue);
+  });
 }
