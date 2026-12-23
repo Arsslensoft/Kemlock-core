@@ -38,7 +38,9 @@ void main() {
 
       expect(openImportFile(Uint8List.fromList(ansi)).text, 'Café£2024€');
       expect(openImportFile(Uint8List.fromList(wide)).text, 'Café£2024€');
-      expect(openImportFile(Uint8List.fromList([...utf8.encode('é'), 0xFF])).text, 'é\u{FFFD}');
+      expect(openImportFile(Uint8List.fromList([...utf8.encode('éé'), 0xFF])).text, 'éé\u{FFFD}');
+      // "Ã©" typed in a Windows-1252 file reads as one UTF-8 letter; the two that don't read say what the file is
+      expect(openImportFile(Uint8List.fromList([0xC3, 0xA9, 0x20, 0xE9, 0x20, 0xA3])).text, 'Ã© é £');
     });
 
     test('reads the bytes as text, without a byte order mark', () {

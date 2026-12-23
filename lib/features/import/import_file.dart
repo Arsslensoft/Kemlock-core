@@ -103,8 +103,9 @@ const _windows1252 = [
 
 /// The text of a file that isn't an archive. UTF-8; else UTF-16 when it starts with that byte order mark (Excel's "Unicode
 /// text"); else Windows-1252, what Excel writes as plain CSV, so that a password with `é` or `£` in it doesn't arrive with
-/// replacement characters. A file that is UTF-8 but for some damaged bytes stays UTF-8: read as Windows-1252, every letter
-/// outside ASCII would be lost instead of the damaged ones.
+/// replacement characters. A file that reads mostly as UTF-8, with some damaged bytes, stays UTF-8: read as Windows-1252, every
+/// letter outside ASCII would be lost instead of the damaged ones. One pair of Windows-1252 letters can read as UTF-8 by chance,
+/// so it takes more letters that read than bytes that don't.
 String _decodeText(Uint8List bytes) {
   try {
     return utf8.decode(bytes);
@@ -118,7 +119,18 @@ String _decodeText(Uint8List bytes) {
     ]);
   }
   final lenient = utf8.decode(bytes, allowMalformed: true);
-  if (lenient.runes.any((rune) => rune > 0x7F && rune != 0xFFFD && rune != 0xFEFF)) return lenient;
+  var read = 0;
+  var damaged = 0;
+  for (final rune in lenient.runes) {
+    if (rune == 0xFFFD) {
+      damaged++;
+    } else if (rune > 0x7F && rune != 0xFEFF) {
+      read++;
+    }
+  }
+  // A byte order mark says the file is UTF-8, however damaged
+  final marked = bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+  if (marked || read > damaged) return lenient;
   return String.fromCharCodes([for (final byte in bytes) byte >= 0x80 && byte < 0xA0 ? _windows1252[byte - 0x80] : byte]);
 }
 
