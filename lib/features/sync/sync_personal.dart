@@ -2,13 +2,15 @@
 /// the vault's own file and for each space, and the move off WebDAV sync runs it once for the vault's
 /// own file before it copies the vault, so both run the same code.
 ///
-/// The files go before the document, so it never names one the folder lacks (`attachment_sync.dart`).
+/// The files go before the document, so it never names one the folder lacks (`attachment_sync.dart`); a file that doesn't
+/// go up leaves its item out of the document, is named in the state ([kmUnsentFilesKey]) and is tried again next run.
 /// The files the merged notes name that this phone lacks go to [fetchFiles], outside the run, and are
 /// returned as `missing` for a caller that fetches them itself.
 library;
 
 import '../../models/secure_note.dart';
 import 'attachment_sync.dart';
+import 'kemlock/km_files.dart' show kmUnsentFilesKey, kmWithUnsentFiles;
 import 'sync.dart';
 import 'sync_merge.dart';
 import 'webdav.dart';
@@ -52,7 +54,8 @@ Future<PersonalRun> runWebDavScope({
   final scopedFiles = scope == null ? files : files.forScope(scope);
   final removed = removedFiles(state.extra, local);
   // Before the document, so it never names a file the folder lacks
-  await scopedFiles.upload(target.dav, local);
+  final unsent = <String>{};
+  await scopedFiles.upload(target.dav, local, failed: unsent);
   final result = await syncScope(
     webDav,
     target,
@@ -63,6 +66,7 @@ Future<PersonalRun> runWebDavScope({
     anchors: anchors,
     deletedAt: state.deletedAt,
     allowMissingFile: allowMissingFile,
+    unsentFiles: unsent,
   );
   final failed = removed.isEmpty ? const <String>[] : await scopedFiles.deleteRemoved(target.dav, removed, result.doc);
   final wanted = await scopedFiles.missing(result.doc);
@@ -73,5 +77,5 @@ Future<PersonalRun> runWebDavScope({
     ..remove(removedFilesKey);
   if (named.isNotEmpty) next[fileIdsKey] = named;
   if (failed.isNotEmpty) next[removedFilesKey] = failed;
-  return (doc: result.doc, known: result.known, state: withSeenSeq(next, result.seq), missing: wanted);
+  return (doc: result.doc, known: result.known, state: withSeenSeq(kmWithUnsentFiles(next, unsent), result.seq), missing: wanted);
 }
