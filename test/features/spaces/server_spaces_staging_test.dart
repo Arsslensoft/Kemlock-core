@@ -1476,7 +1476,7 @@ void main() {
     );
     rig.server.putSealed(id: good, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
     rig.server.putSealed(id: garbage, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: b);
-    rig.server.setManifest(bob, 1, [
+    rig.server.setManifest(alice, 1, [
       ServerItemState.live(itemId: uuidBytes(good), revision: 1, ciphertext: a.ciphertext),
       ServerItemState.live(itemId: uuidBytes(garbage), revision: 1, ciphertext: b.ciphertext),
     ]);
