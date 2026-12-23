@@ -9,8 +9,28 @@ import 'dart:typed_data';
 import '../bytes.dart';
 import 'encoding.dart';
 
-/// The signed message, under `SignContext.firstPassword`: the registration's ticket, then the password's records, each with
-/// its length in front as `u32be`, so no two sets of fields make the same bytes. All three are the decoded bytes of the
-/// request.
-Uint8List firstPasswordMessage({required List<int> ticket, required List<int> upload, required List<int> wrappedRootKey}) =>
-    concatBytes([lp(ticket), lp(upload), lp(wrappedRootKey)]);
+/// The signed message, under `SignContext.firstPassword`: the registration's ticket, the password's records and salt, each with
+/// its length in front as `u32be`, so no two sets of fields make the same bytes; then the KDF settings and the two versions,
+/// each a `u32be`. The bytes are the decoded ones of the request, the numbers those it sends. A version the request leaves out
+/// is signed as what the server takes it for: [secretKeyVersion] 0, [authProtocolVersion] 1.
+Uint8List firstPasswordMessage({
+  required List<int> ticket,
+  required List<int> upload,
+  required List<int> wrappedRootKey,
+  required List<int> salt,
+  required int memoryKib,
+  required int iterations,
+  required int parallelism,
+  required int secretKeyVersion,
+  required int authProtocolVersion,
+}) => concatBytes([
+  lp(ticket),
+  lp(upload),
+  lp(wrappedRootKey),
+  lp(salt),
+  u32be(memoryKib),
+  u32be(iterations),
+  u32be(parallelism),
+  u32be(secretKeyVersion),
+  u32be(authProtocolVersion),
+]);

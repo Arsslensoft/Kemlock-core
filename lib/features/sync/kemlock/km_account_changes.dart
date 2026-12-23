@@ -671,12 +671,20 @@ class KmAccountChanges {
 
   /// The signature of [account]'s signing key over what [credential] carries, as `keyProof`.
   Future<String> _keyProof(KmAccount account, Map<String, Object?> credential) async {
+    final kdf = credential['kdf']! as Map<String, Object?>;
     final Uint8List message;
     try {
       message = firstPasswordMessage(
         ticket: b64urlDecode(credential['ticket']! as String),
         upload: b64urlDecode(credential['upload']! as String),
         wrappedRootKey: b64urlDecode(credential['wrappedRootKey']! as String),
+        salt: b64urlDecode(kdf['salt']! as String),
+        memoryKib: kdf['memoryKib']! as int,
+        iterations: kdf['iterations']! as int,
+        parallelism: kdf['parallelism']! as int,
+        // Left out of the request where they are these
+        secretKeyVersion: credential['secretKeyVersion'] as int? ?? 0,
+        authProtocolVersion: credential['authProtocolVersion'] as int? ?? 1,
       );
     } on MalformedException catch (e) {
       throw KmError(KmProblem.server, message: e.message);

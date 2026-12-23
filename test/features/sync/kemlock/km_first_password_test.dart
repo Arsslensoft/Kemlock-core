@@ -11,6 +11,7 @@ import 'package:kemlock_core/crypto/account/argon2id.dart';
 import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/first_password.dart';
 import 'package:kemlock_core/crypto/account/password_wrap.dart';
+import 'package:kemlock_core/crypto/account/secret_key.dart';
 import 'package:kemlock_core/crypto/account/sig1.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_account.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_account_changes.dart';
@@ -56,10 +57,40 @@ void main() {
 
   Map<String, Object?> sent() => seen.singleWhere((s) => s.path == '/account/password/first').body! as Map<String, Object?>;
 
-  test('the signed message has each field’s length in front', () {
-    expect(firstPasswordMessage(ticket: utf8.encode('t'), upload: utf8.encode('up'), wrappedRootKey: const []), [
-      0, 0, 0, 1, 0x74, 0, 0, 0, 2, 0x75, 0x70, 0, 0, 0, 0, //
-    ]);
+  /// What [body], a request that was sent, has to be signed over.
+  Uint8List messageOf(Map<String, Object?> body) {
+    final kdf = body['kdf']! as Map<String, Object?>;
+    return firstPasswordMessage(
+      ticket: b64urlDecode(body['ticket']! as String),
+      upload: b64urlDecode(body['upload']! as String),
+      wrappedRootKey: b64urlDecode(body['wrappedRootKey']! as String),
+      salt: b64urlDecode(kdf['salt']! as String),
+      memoryKib: kdf['memoryKib']! as int,
+      iterations: kdf['iterations']! as int,
+      parallelism: kdf['parallelism']! as int,
+      secretKeyVersion: body['secretKeyVersion'] as int? ?? 0,
+      authProtocolVersion: body['authProtocolVersion'] as int? ?? 1,
+    );
+  }
+
+  test('the signed message is the known answer', () {
+    final message = firstPasswordMessage(
+      ticket: utf8.encode('ticket'),
+      upload: utf8.encode('upload'),
+      wrappedRootKey: utf8.encode('wrapped'),
+      salt: List.generate(16, (i) => i),
+      memoryKib: 65536,
+      iterations: 3,
+      parallelism: 4,
+      secretKeyVersion: 0,
+      authProtocolVersion: 1,
+    );
+
+    expect(
+      message.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join(),
+      '000000067469636b65740000000675706c6f6164000000077772617070656400000010000102030405060708090a0b0c0d0e0f'
+      '0001000000000003000000040000000000000001',
+    );
   });
 
   test('the profile says when the account may be given its first password', () {
@@ -70,17 +101,13 @@ void main() {
     expect(KmProfile.fromJson(const {'userId': 'u', 'email': 'e'}).canSetFirstPassword, isFalse);
   });
 
-  test('with no passkey, the account’s signing key signs the ticket and the new records', () async {
+  test('with no passkey, the account’s signing key signs the ticket, the new records and their settings', () async {
     await changes.setFirstPassword(profile: _profile, account: account, password: 'first password 12');
 
     expect(seen.map((s) => s.path), ['/account/password/first/start', '/account/password/first']);
     final body = sent();
     expect(body.containsKey('proof'), isFalse);
-    final message = firstPasswordMessage(
-      ticket: b64urlDecode(body['ticket']! as String),
-      upload: b64urlDecode(body['upload']! as String),
-      wrappedRootKey: b64urlDecode(body['wrappedRootKey']! as String),
-    );
+    final message = messageOf(body);
     final signature = b64urlDecode(body['keyProof']! as String);
     expect(await Sig1.verify(account.sig1PublicKey, message, signature, context: SignContext.firstPassword), isTrue);
     expect(await Sig1.verify(account.sig1PublicKey, message, signature, context: SignContext.itemWrite), isFalse);
@@ -95,6 +122,20 @@ void main() {
       wrapped: b64urlDecode(body['wrappedRootKey']! as String),
     );
     expect(root, account.rootKey);
+  });
+
+  test('the Secret Key version that is sent is the one signed', () async {
+    await changes.setFirstPassword(
+      profile: const KmProfile(userId: kmTestUser, email: 'me@example.com', hasPassword: false, canSetFirstPassword: true, secretKeyVersion: 1),
+      account: account,
+      password: 'first password 12',
+      secretKey: KmHeldSecretKey(v1: KmSecretKey.generate()),
+    );
+
+    final body = sent();
+    expect(body['secretKeyVersion'], 1);
+    final signature = b64urlDecode(body['keyProof']! as String);
+    expect(await Sig1.verify(account.sig1PublicKey, messageOf(body), signature, context: SignContext.firstPassword), isTrue);
   });
 
   test('a passkey’s answer goes alone, with no key proof', () async {
