@@ -23,6 +23,7 @@ import '../../../crypto/account/password_wrap.dart';
 import '../../../crypto/account/private_keys.dart';
 import '../../../crypto/account/sig1.dart';
 import '../../../crypto/bytes.dart';
+import '../../../models/json.dart';
 import 'km_api.dart';
 import 'km_signin.dart' show KmOpaque, OpaqueKmOpaque;
 
@@ -128,6 +129,8 @@ Future<KmRegistered> registerKmAccount({
     );
     final response = started?['response'];
     if (response is! String) throw const KmError(KmProblem.server, message: 'a registration answer');
+    // The server key this answer was made under, sent back so a finish under another one is refused
+    final epoch = asInt(started?['opaqueEpoch']);
     final second = protocol.registerFinish(first.state, b64urlDecode(response));
     exportKey = second.exportKey;
     root = newRootKey();
@@ -157,6 +160,8 @@ Future<KmRegistered> registerKmAccount({
           ...await newKmAccountKeys(userId, root!, 1),
           'wrappedRootKey': b64urlEncode(wrapped),
           'inviteToken': ?inviteToken,
+          // Only when the server named it: an older one refuses a field it doesn't know
+          'opaqueEpoch': ?epoch,
         },
         proof: false,
       ),
