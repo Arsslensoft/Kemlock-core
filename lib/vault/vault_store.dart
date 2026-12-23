@@ -1016,10 +1016,15 @@ class VaultStore {
   /// password or security key has it, a vault from before authenticated
   /// values then moves over.
   Future<void> _afterUnlock(String vault, VaultSession session, {Uint8List? wrapKey, bool byBiometrics = false}) async {
-    await _resumeReplacement(vault, session);
-    await _classifyKey(vault, session);
-    if (!byBiometrics) await _dropOldEntry(vault, session);
-    if (wrapKey != null) await _moveOver(vault, session, wrapKey);
+    try {
+      await _resumeReplacement(vault, session);
+      await _classifyKey(vault, session);
+      if (!byBiometrics) await _dropOldEntry(vault, session);
+      if (wrapKey != null) await _moveOver(vault, session, wrapKey);
+    } on StorageWriteError {
+      // A storage that takes nothing doesn't keep the vault shut: its items can still be read, exported and removed,
+      // and what stopped here is done again at a later unlock
+    }
   }
 
   // ─── Moving a vault over to authenticated values ───────────────────────────
