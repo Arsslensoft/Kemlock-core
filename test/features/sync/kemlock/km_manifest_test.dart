@@ -282,6 +282,30 @@ void main() {
     expect(w.server.items[_a]!.revision, 1);
   });
 
+  test('an id created again after the server purged its tombstone is taken in, not read as older', () async {
+    final w = _world();
+    final phone = KmPhone(
+      w.server,
+      clock: w.clock,
+      lists: Lists(accounts: [acct(_a), acct(_b)]),
+    );
+    await phone.run();
+    w.server.write(id: _b, kind: 'otp', revision: 2);
+    await _publish(w.server, phone.crypto);
+    await phone.run();
+    expect(phone.ids, [_a]);
+
+    w.clock.ms += const Duration(days: 200).inMilliseconds;
+    w.server.items.remove(_b);
+    final (ciphertext, itemKey) = await _sealed(phone.crypto, _b, 1, 'otp', jsonEncode(acct(_b).toJson()));
+    w.server.write(id: _b, kind: 'otp', revision: 1, ciphertext: ciphertext, itemKey: itemKey);
+    await _publish(w.server, phone.crypto);
+
+    await phone.run();
+
+    expect(phone.ids, [_a, _b]);
+  });
+
   group('a phone away until the server dropped a deletion', () {
     Future<http.Response> Function(http.Request) expired(FakeKemlockServer server) =>
         (request) async => request.url.path.endsWith('/sync') && request.url.queryParameters['since'] != null

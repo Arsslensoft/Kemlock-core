@@ -344,8 +344,8 @@ class KmCache {
     }
   }
 
-  /// Drops the tombstones older than the server keeps them at [now], and remembers their ids in [gone]. For a cache
-  /// [copy] made.
+  /// Drops the tombstones older than the server keeps them at [now], and what [deleted] records of them: a server that
+  /// purged one takes its id again from revision 1. Their ids are remembered in [gone]. For a cache [copy] made.
   void dropDeletions(int now) {
     final old = [
       for (final MapEntry(:key, :value) in items.entries)

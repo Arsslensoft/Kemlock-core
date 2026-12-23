@@ -150,6 +150,15 @@ final class DeletedItems {
     return out;
   }
 
+  /// A copy without [itemIds].
+  DeletedItems without(Iterable<List<int>> itemIds) {
+    final gone = {for (final id in itemIds) _hex(id)};
+    return DeletedItems({
+      for (final entry in _items.entries)
+        if (!gone.contains(entry.key)) entry.key: entry.value,
+    });
+  }
+
   /// A copy without the ids seen more than [deletedItemRetention] before [now].
   DeletedItems pruned(DateTime now) {
     final cutoff = now.subtract(deletedItemRetention).millisecondsSinceEpoch;

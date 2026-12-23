@@ -626,6 +626,8 @@ class KmScopeSync {
   /// [_pull] and [_checkManifest]. Another device's batch and manifest can both be stored between the two, and the
   /// newer manifest then lists what the pages lacked, so what looks like an older copy is read and judged once more.
   Future<({List<KmSiblingSet> siblings, bool healed})> _readAndCheck(KmCache work, KmCache stored, int seenAt, int now) async {
+    // A tombstone the server keeps no longer says nothing of what it serves under that id now
+    work.dropDeletions(now);
     final pulled = <String, KmWireItem>{};
     var siblings = await _pull(work, seenAt, now, pulled);
     try {
@@ -979,7 +981,7 @@ class KmScopeSync {
             deleted: value.deleted,
           ),
     ];
-    final findings = compareItems(manifest: current, deleted: stored.deleted, answer: answer);
+    final findings = compareItems(manifest: current, deleted: work.deleted, answer: answer);
     for (final finding in findings) {
       if (finding.verdict case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected) {
         throw KmSyncError(KmSyncIssue.older, detail: '${finding.verdict.name} item ${uuidText(finding.itemId)}');
