@@ -246,6 +246,11 @@ const _heldLimit = Duration(hours: 24);
 /// The key of a cached item's collection, among the keys a [KmCachedItem] holds apart.
 const _collectionKey = 'collection';
 
+/// The key of the cache's extra that keeps, by its version, a space key a `keys` record replaces until the report settings
+/// are sealed under a newer one: a run whose connection drops after the record would otherwise leave them under a key
+/// nobody holds
+const _reportKeysKey = 'reportKeys';
+
 /// The key of a cached item's mark that the server holds it (`KmWireItem.held`), beside its collection.
 const _heldKey = 'serverHeld';
 
@@ -553,6 +558,7 @@ class KmSpaceSync {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
       final stored = await _cacheSinceRestore();
       final work = stored.copy();
+      await _resealKept(work, chain, keyring);
       final seenAt = min(now, state.lastSyncAt ?? now);
       final served = <String, KmWireItem>{};
       await _pull(work, crypto, chain, seenAt, served: served);
@@ -798,9 +804,12 @@ class KmSpaceSync {
     // The old and the new space key, when this run replaced the space key: the report settings are sealed again from one to the other
     ({Uint8List oldKey, int oldVersion, Uint8List newKey, int newVersion})? resealReport;
     var resealed = false;
+    // Set while a record that may have been taken was sent and this run hasn't learnt what became of it
+    var recordSent = false;
     try {
       final stored = await _cacheSinceRestore();
       final work = stored.copy();
+      await _resealKept(work, chain, old);
       // What a key replacement seals again is opened from what the server serves, and it serves an item once per cursor
       if (chain.keysNeedReplacing) {
         work.cursor = null;
@@ -844,14 +853,24 @@ class KmSpaceSync {
           } on ChainRefusal catch (e) {
             throw KeyReplacementError(KeyReplacementProblem.notAllowed, e.detail);
           }
+          // The report settings are under the space key this record replaces, and only an Owner or Admin may seal them again
+          final role = chain.member(me.id)?.role;
+          if (old.spaceKey case final replacedKey?
+              when marked.contains(const KeyRef.space()) && (role == SpaceRole.owner || role == SpaceRole.admin)) {
+            final kept = work.extra[_reportKeysKey];
+            work.extra[_reportKeysKey] = {if (kept is Map<String, Object?>) ...kept, '${old.spaceKeyVersion}': b64urlEncode(replacedKey)};
+          }
           // What was opened is kept before the old keys can't be had again: a run cut short seals it again from here
           await saveCache(work);
           try {
+            recordSent = true;
             await _appendAtHome(built.request(signed, held: held));
             plan = built;
             named = held.toSet();
             break;
           } on ChainAppendError catch (e) {
+            // The server answered that it didn't take the record
+            recordSent = false;
             if (e.failure == ChainAppendFailure.refused) {
               throw KeyReplacementError(KeyReplacementProblem.notAllowed, e.reason);
             }
@@ -1005,6 +1024,9 @@ class KmSpaceSync {
         resealed = _resealedOutcome(await _resealReport(resealReport));
       }
       await _readBack(work, crypto, chain);
+      if (resealed) {
+        work.extra.remove(_reportKeysKey);
+      }
       // A replacement the app didn't live to see the end of leaves the report settings under a key nobody holds
       final reportClosed = resealReport == null && await _reportClosed(chain, keyring);
       work.extra[_chainStateKey] = chain.toJson();
@@ -1023,6 +1045,9 @@ class KmSpaceSync {
       // The new space key is in the chain and the old one is gone with this run: the report's last chance
       if (resealReport != null && !resealed) {
         await _resealReport(resealReport);
+      } else if (resealReport == null && recordSent) {
+        // The record may have been taken though its answer, or the read after it, was lost
+        await _resealAfterLostRecord();
       }
       rethrow;
     } finally {
@@ -1211,6 +1236,70 @@ class KmSpaceSync {
       );
     } on Exception {
       return null;
+    }
+  }
+
+  /// Seals the report settings again from a space key a replacement kept in [cache] before it sent its record, once
+  /// [chain] gives a newer one. The kept keys are forgotten once the settings are done with, or none of them opens them, or
+  /// this account may not write them; anything else leaves them for a later run. Best effort.
+  Future<void> _resealKept(KmCache cache, SpaceState chain, SpaceKeyring keyring) async {
+    final kept = cache.extra[_reportKeysKey];
+    final newKey = keyring.spaceKey;
+    if (kept is! Map<String, Object?> || newKey == null) {
+      return;
+    }
+    // Newest first: the settings are under the one of them that opens them
+    final versions = [
+      for (final name in kept.keys)
+        if (int.tryParse(name) case final version? when version < chain.spaceKeyVersion) version,
+    ]..sort((a, b) => b.compareTo(a));
+    // None: the record wasn't taken, so the space key hasn't moved
+    if (versions.isEmpty) {
+      return;
+    }
+    for (final version in versions) {
+      try {
+        final outcome = await resealSpaceReportMeta(
+          connection: connection,
+          space: space,
+          oldKey: b64urlDecode(kept['$version']! as String),
+          oldVersion: version,
+          newKey: newKey,
+          newVersion: chain.spaceKeyVersion,
+        );
+        if (!_resealedOutcome(outcome)) {
+          return;
+        }
+        break;
+      } on SpaceReportKeyMissing {
+        continue;
+      } on KmError catch (e) {
+        if (e.status != 403) {
+          return;
+        }
+        break;
+      } on Exception {
+        return;
+      }
+    }
+    cache.extra.remove(_reportKeysKey);
+  }
+
+  /// After a `keys` record was sent and the run failed before it learnt what became of it: reads the chain again and, where
+  /// the space key moved, seals the report settings again at once. Best effort: the key stays in the cache for a later run.
+  Future<void> _resealAfterLostRecord() async {
+    try {
+      final chain = await _verifiedChain();
+      final keyring = await _openKeyring(chain, account.accountId);
+      try {
+        final cache = await loadCache();
+        await _resealKept(cache, chain, keyring);
+        await saveCache(cache);
+      } finally {
+        keyring.dispose();
+      }
+    } catch (_) {
+      // The connection may still be down: the failure that brought the run here is the one to report
     }
   }
 

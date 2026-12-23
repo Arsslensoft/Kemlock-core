@@ -24,6 +24,7 @@ import 'package:kemlock_core/features/spaces/space_manifest.dart';
 import 'package:kemlock_core/features/spaces/space_move.dart';
 import 'package:kemlock_core/features/spaces/space_mover.dart';
 import 'package:kemlock_core/features/spaces/space_replace.dart';
+import 'package:kemlock_core/features/spaces/space_report_seal.dart';
 import 'package:kemlock_core/features/spaces/space_restore.dart';
 import 'package:kemlock_core/features/spaces/space_scope.dart';
 import 'package:kemlock_core/features/spaces/space_seals.dart';
@@ -44,6 +45,7 @@ import 'package:kemlock_core/models/item_history.dart';
 import 'package:kemlock_core/models/item_link.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/secure_note.dart';
+import 'package:kemlock_core/models/space_report_meta.dart';
 import 'package:kemlock_core/vault/item_links.dart';
 import 'package:test/test.dart';
 
@@ -171,6 +173,16 @@ class _FakeSpaceServer {
   /// The report data's answer, or null while the server fails to give it.
   Map<String, Object?>? reportMeta;
 
+  /// Set to store the next record appended and lose its answer.
+  bool loseAppendAnswer = false;
+
+  /// Set to answer nothing from that lost answer on, until [down] is cleared.
+  bool downAfterAppend = false;
+  bool down = false;
+
+  /// The boxes appended records sealed to the caller, by the key's wire name: served in place of the registry's.
+  final appendedBoxes = <String, String>{};
+
   /// The `from` of each read of the chain.
   final chainReads = <String?>[];
 
@@ -215,6 +227,9 @@ class _FakeSpaceServer {
   MockClient get client => MockClient(_handle);
 
   Future<http.Response> _handle(http.Request request) async {
+    if (down) {
+      throw http.ClientException('the connection dropped');
+    }
     final path = request.url.path;
     final spacePrefix = '/kem/v1/spaces/$space';
     final file = RegExp(r'^/kem/v1/items/([^/]+)/files(?:/([^/]+))?$').firstMatch(path);
@@ -250,6 +265,16 @@ class _FakeSpaceServer {
       appended.add(body);
       final signed = SignedChainEntry.fromJson((body['records']! as List<Object?>).single);
       chain.append(signed);
+      for (final seal in (body['seals'] as List<Object?>? ?? const []).cast<Map<String, Object?>>()) {
+        if (seal['member'] == caller.id) {
+          appendedBoxes[seal['key']! as String] = seal['box']! as String;
+        }
+      }
+      if (loseAppendAnswer) {
+        loseAppendAnswer = false;
+        down = downAfterAppend;
+        throw http.ClientException('the connection dropped');
+      }
       return _json({'link': b64urlEncode(signed.entry.hashed), 'seq': signed.entry.seq});
     }
     if (request.method == 'GET' && path.startsWith('$spacePrefix/chain/') && path.endsWith('/seals')) {
@@ -270,13 +295,18 @@ class _FakeSpaceServer {
     if (request.method == 'GET' && path == spacePrefix) {
       final state = chain.state;
       return _json({
-        'me': {'sealedSpaceKey': b64urlEncode(seals.box(const KeyRef.space(), state.spaceKeyVersion, caller.id))},
+        'me': {
+          'sealedSpaceKey':
+              appendedBoxes[const KeyRef.space().wire] ?? b64urlEncode(seals.box(const KeyRef.space(), state.spaceKeyVersion, caller.id)),
+        },
         'collectionKeys': [
           for (final collection in withholdCollectionKeys ? const <CollectionInfo>[] : state.collections.values)
             {
               'collection': collection.id,
               'keyVersion': collection.keyVersion,
-              'sealed': b64urlEncode(seals.box(KeyRef.collection(collection.id), collection.keyVersion, caller.id)),
+              'sealed':
+                  appendedBoxes[KeyRef.collection(collection.id).wire] ??
+                  b64urlEncode(seals.box(KeyRef.collection(collection.id), collection.keyVersion, caller.id)),
             },
         ],
       });
@@ -285,6 +315,12 @@ class _FakeSpaceServer {
       reportReads++;
       final meta = reportMeta;
       return meta == null ? http.Response('{}', 500) : _json(meta);
+    }
+    if (request.method == 'PUT' && path == '$spacePrefix/report-meta') {
+      final body = jsonDecode(request.body) as Map<String, Object?>;
+      final revision = (reportMeta!['revision']! as int) + 1;
+      final meta = reportMeta = {'revision': revision, 'sealed': body['sealed'], 'keyVersion': body['keyVersion']};
+      return _json(meta);
     }
     if (request.method == 'GET' && path == '/kem/v1/sync') {
       final since = int.tryParse(request.url.queryParameters['since'] ?? '');
@@ -1648,6 +1684,45 @@ void main() {
 
     expect(result.doc.logins, isEmpty);
     expect(rig.server.items[itemId]!.ciphertext, isNull);
+  });
+
+  /// A space with a critical site kept in its report settings, and a member removed, so its keys need replacing.
+  Future<_SpaceRig> reportRig() async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x163));
+    await rig.runSync();
+    final sealed = await sealSpaceReportMeta(
+      spaceKey: Uint8List.fromList(spaceKey),
+      space: space,
+      keyVersion: 1,
+      meta: SpaceReportMeta(criticalSites: const ['example.com']),
+    );
+    rig.server.reportMeta = {'revision': 1, 'sealed': b64urlEncode(sealed), 'keyVersion': 1};
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    rig.server.loseAppendAnswer = true;
+    return rig;
+  }
+
+  test('the report settings are sealed again when the answer to the new keys is lost', () async {
+    final rig = await reportRig();
+
+    await expectLater(rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys), throwsA(isA<KmError>()));
+
+    expect(rig.server.reportMeta!['keyVersion'], 2);
+  });
+
+  test('the report settings are sealed again by a later run when the connection drops after the new keys', () async {
+    final rig = await reportRig();
+    rig.server.downAfterAppend = true;
+
+    await expectLater(rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys), throwsA(isA<KmError>()));
+    expect(rig.server.reportMeta!['keyVersion'], 1);
+
+    rig.server.down = false;
+    await rig.runSync();
+
+    expect(rig.server.reportMeta!['keyVersion'], 2);
+    expect(rig.cache.extra.containsKey('reportKeys'), isFalse);
   });
 
   /// Puts a tombstone of [itemId] at [revision] on the server, in [everyone].
