@@ -183,6 +183,41 @@ void main() {
     expect(KmScopeSync.heldIn(w.phone.cache).single.id, _b);
   });
 
+  test('an old copy of a deleted item that a new device listed is held by name, and kept is taken everywhere', () async {
+    final w = _world([_a, _b]);
+    await w.phone.run();
+    final other = w.phone.another();
+    await other.run();
+    final old = w.server.items[_b]!;
+    final (ciphertext, itemKey, signature) = (old.ciphertext, old.itemKey, old.signature);
+    w.phone.lists = Lists(accounts: [acct(_a)]);
+    await w.phone.run();
+    await other.run();
+    w.clock.ms += const Duration(days: 200).inMilliseconds;
+    w.server.items.remove(_b);
+    w.phone.lists = Lists(accounts: [acct(_a), acct(_c)]);
+    await w.phone.run();
+    await other.run();
+    // A server hands the old copy to a new device, which never saw the deletion: it takes it and lists it
+    w.server.write(id: _b, kind: 'otp', revision: 1, ciphertext: ciphertext, itemKey: itemKey, signature: signature);
+    final fresh = w.phone.another();
+    await fresh.run();
+    expect(_published(w.server).entryFor(uuidBytes(_b))!.deleted, isFalse);
+
+    await w.phone.run();
+
+    expect(w.phone.ids, [_a, _c]);
+    final held = KmScopeSync.heldIn(w.phone.cache).single;
+    expect((held.id, held.name, held.canKeep), (_b, _b, true));
+
+    await w.phone.scope.releaseHeld(_b, keep: true, now: w.clock.tick());
+    await w.phone.run();
+    await other.run();
+
+    expect(w.phone.ids, [_a, _b, _c]);
+    expect(other.ids, [_a, _b, _c]);
+  });
+
   test('a held item is released though another device’s manifest was stored first', () async {
     final w = _world([_a]);
     await w.phone.run();

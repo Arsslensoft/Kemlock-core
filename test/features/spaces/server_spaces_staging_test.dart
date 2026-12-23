@@ -1608,6 +1608,38 @@ void main() {
     expect(rig.cache.items[itemId]!.heldSince, isNotNull);
   });
 
+  test('an old signed copy that a new device listed is held, and is taken once the person keeps it', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x14d);
+    final itemId = await listedLogin(rig, entryId);
+    await signStored(rig, itemId, alice, aliceSig1Priv);
+    final old = rig.server.items[itemId]!;
+    await rig.runSync();
+    tombstone(rig, itemId, 2);
+    rig.server.setManifest(alice, 2, [ServerItemState.tombstone(itemId: uuidBytes(itemId), revision: 2)]);
+    await rig.runSync();
+    rig.server.items.remove(itemId);
+    rig.server.setManifest(alice, 3, []);
+    await rig.runSync(at: rig.nowMs + afterTombstones.inMilliseconds);
+
+    // A server hands the old copy to a new device, which never saw the deletion and lists it
+    rig.server.items[itemId] = old..seq = rig.server.nextSeq();
+    rig.server.setManifest(alice, 4, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: old.ciphertext!)]);
+    final result = await rig.runSync();
+
+    expect(result.doc.logins, isEmpty);
+    expect(rig.cache.items[itemId]!.heldSince, isNotNull);
+    final later = rig.nowMs + const Duration(days: 2).inMilliseconds;
+    final held = (await rig.sync.heldItems(now: later)).single;
+    expect((held.id, held.name != null, held.canKeep), (itemId, true, true));
+
+    await rig.sync.keepHeld(itemId, now: later);
+    final kept = await rig.runSync(at: later + 60000);
+
+    expect(kept.doc.logins, hasLength(1));
+    expect(rig.cache.items[itemId]!.heldSince, isNull);
+  });
+
   test('an id made again after the server dropped its deletion is taken once a manifest lists it', () async {
     final rig = await newRig();
     final entryId = uuid(0x148);

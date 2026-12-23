@@ -3,7 +3,7 @@
 /// changed since its cursor instead of downloading the whole vault every five
 /// minutes. It holds, per item id, the revision, the kind, the hash of the
 /// ciphertext and the decrypted entry JSON; the cursor; the highest manifest
-/// this phone verified; the ids it saw deleted; and the entries recent runs
+/// this phone verified; the ids it saw deleted, for good; and the entries recent runs
 /// took off this phone, for the removal guard.
 ///
 /// The cursor is stored only at the end of a run, with the merge: a run that
@@ -18,6 +18,7 @@ import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/manifest.dart';
 import '../../../crypto/account/manifest_compare.dart';
 import '../../../models/json.dart';
+import '../../../models/vault_entry.dart' show changeStamp, maxClockSkewMs;
 import '../removal_guard.dart' show LostRun;
 import '../sync_merge.dart' show tombstoneTtlMs;
 
@@ -41,8 +42,22 @@ const kmRestoredDeletionsKey = 'restoredDeletions';
 /// are from a version that checked none.
 const kmJudgedKey = 'judged';
 
-/// The key of the cache's extra that holds [KmCache.gone].
-const kmGoneKey = 'gone';
+/// Whether the content of [item] says it was written after [seenAt], when this device saw its id deleted, by more than
+/// two clocks may differ. Once the server keeps no tombstone, an item made again under the id starts at revision 1, which
+/// an old copy served once more may have too: both are signed and can be listed, and only what is inside tells them
+/// apart. An item this phone can't read says nothing.
+bool kmWrittenSince(KmCachedItem item, int seenAt) {
+  final entry = item.entry;
+  if (entry == null) return false;
+  return max(asInt(entry['updatedAt']) ?? 0, asInt(entry['addedAt']) ?? 0) > seenAt + maxClockSkewMs;
+}
+
+/// [entry] stamped as changed at [now], for a person who keeps an item that was deleted before: the devices that remember
+/// the deletion then take it as written since ([kmWrittenSince]).
+Map<String, Object?> kmKeptSince(Map<String, Object?> entry, int now) => {
+  ...entry,
+  'updatedAt': changeStamp(now, asInt(entry['updatedAt']) ?? 0),
+};
 
 /// One item as this phone holds it.
 class KmCachedItem {
@@ -335,48 +350,45 @@ class KmCache {
       for (final MapEntry(:key, :value) in kept.entries) key: ?asInt(value),
   };
 
-  /// The ids of the items this phone saw deleted and keeps no tombstone of any more. Kept for good, so that a server
-  /// can't bring one back with a write this account signed before it was deleted. Stored as one string of 16 bytes each.
-  Set<String> get gone {
-    final kept = extra[kmGoneKey];
-    if (kept is! String) return {};
-    try {
-      final bytes = b64urlDecode(kept);
-      return {for (var at = 0; at + 16 <= bytes.length; at += 16) uuidText(bytes.sublist(at, at + 16))};
-    } on MalformedException {
-      return {};
-    }
-  }
-
-  /// Drops the tombstones older than the server keeps them at [now], and what [deleted] records of them: a server that
-  /// purged one takes its id again from revision 1. Their ids are remembered in [gone]. For a cache [copy] made.
+  /// Drops the tombstones older than the server keeps them at [now]. [deleted] goes on saying so, for good: dated when
+  /// the item was deleted where this cache had not recorded it. For a cache [copy] made.
   void dropDeletions(int now) {
     final old = [
       for (final MapEntry(:key, :value) in items.entries)
         if (value.deleted && (value.deletedAt ?? now) < now - tombstoneTtlMs) key,
     ];
-    final own = [
-      for (final id in old)
-        if (!items[id]!.foreign) id,
+    for (final id in old) {
+      final item = items.remove(id)!;
+      if (!item.foreign && item.heldSince == null) {
+        deleted = deleted.recording(uuidBytes(id), item.revision, DateTime.fromMillisecondsSinceEpoch(item.deletedAt!));
+      }
+    }
+  }
+
+  /// Forgets the deletion of each id this cache holds live: the run that took the item had it written since
+  /// ([kmWrittenSince]) or wrote it itself.
+  void forgetDeletionsOfLive() {
+    final live = [
+      for (final MapEntry(:key, :value) in items.entries)
+        if (!value.deleted && !value.foreign && value.heldSince == null && (deleted.revisionOf(uuidBytes(key)) ?? 0) >= value.revision)
+          uuidBytes(key),
     ];
-    old.forEach(items.remove);
-    if (own.isEmpty) return;
-    deleted = deleted.without(own.map(uuidBytes));
-    extra[kmGoneKey] = b64urlEncode([
-      for (final id in {...gone, ...own}) ...uuidBytes(id),
-    ]);
+    if (live.isNotEmpty) deleted = deleted.without(live);
   }
 
   /// What is left of this cache when a restored server's copy is taken as the base: the deletions of the vault's own
-  /// items, dated as this phone holds them, or [now], and [gone]. Null when there is neither.
+  /// items, dated as this phone holds them, or [now], and the record of those deleted longer ago than tombstones are
+  /// kept, whose ids the server may serve again. Null when there is neither.
   KmCache? forRestored(int now) {
+    final work = copy()..dropDeletions(now);
     final deletions = {
       ...restoredDeletions,
-      for (final MapEntry(:key, :value) in items.entries)
+      for (final MapEntry(:key, :value) in work.items.entries)
         if (value.deleted && !value.foreign && value.heldSince == null) key: value.deletedAt ?? now,
     };
-    final kept = {if (deletions.isNotEmpty) kmRestoredDeletionsKey: deletions, if (extra[kmGoneKey] case final String ids) kmGoneKey: ids};
-    return kept.isEmpty ? null : KmCache(extra: kept);
+    final older = work.deleted.expired(DateTime.fromMillisecondsSinceEpoch(now));
+    if (deletions.isEmpty && older.length == 0) return null;
+    return KmCache(deleted: older, extra: {if (deletions.isNotEmpty) kmRestoredDeletionsKey: deletions});
   }
 
   /// The ids of the live items this version reads ([knows]) that the cache holds as opaque because the version that stored it
