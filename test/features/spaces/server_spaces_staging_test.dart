@@ -173,6 +173,9 @@ class _FakeSpaceServer {
   /// The report data's answer, or null while the server fails to give it.
   Map<String, Object?>? reportMeta;
 
+  /// The status the server refuses a record with, or null while it takes them.
+  int? appendRefusal;
+
   /// Set to store the next record appended and lose its answer.
   bool loseAppendAnswer = false;
 
@@ -263,6 +266,9 @@ class _FakeSpaceServer {
     if (request.method == 'POST' && path == '$spacePrefix/chain') {
       final body = jsonDecode(request.body) as Map<String, Object?>;
       appended.add(body);
+      if (appendRefusal case final status?) {
+        return http.Response('{}', status);
+      }
       final signed = SignedChainEntry.fromJson((body['records']! as List<Object?>).single);
       chain.append(signed);
       for (final seal in (body['seals'] as List<Object?>? ?? const []).cast<Map<String, Object?>>()) {
@@ -1723,6 +1729,37 @@ void main() {
 
     expect(rig.server.reportMeta!['keyVersion'], 2);
     expect(rig.cache.extra.containsKey('reportKeys'), isFalse);
+  });
+
+  test('the space key is not kept once the server refused the record that would replace it', () async {
+    final rig = await reportRig();
+    rig.server
+      ..loseAppendAnswer = false
+      ..appendRefusal = 422;
+
+    await expectLater(rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys), throwsA(isA<KeyReplacementError>()));
+
+    expect(rig.cache.extra.containsKey('reportKeys'), isFalse);
+  });
+
+  test('a kept space key has an end: after a month, or when the report settings no longer read', () async {
+    for (final unreadable in [false, true]) {
+      final rig = await reportRig();
+      rig.server.downAfterAppend = true;
+      await expectLater(rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys), throwsA(isA<KmError>()));
+      expect(rig.cache.extra.containsKey('reportKeys'), isTrue);
+
+      rig.server.down = false;
+      if (unreadable) {
+        rig.server.reportMeta = {'revision': 1, 'sealed': b64urlEncode(Uint8List(48)), 'keyVersion': 1};
+      } else {
+        rig.nowMs += const Duration(days: 31).inMilliseconds;
+      }
+      await rig.runSync();
+
+      expect(rig.cache.extra.containsKey('reportKeys'), isFalse);
+      expect(rig.server.reportMeta!['keyVersion'], 1);
+    }
   });
 
   /// Puts a tombstone of [itemId] at [revision] on the server, in [everyone].

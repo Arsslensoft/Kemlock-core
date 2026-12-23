@@ -251,6 +251,9 @@ const _collectionKey = 'collection';
 /// nobody holds
 const _reportKeysKey = 'reportKeys';
 
+/// How long a kept space key stays at most: a run reaches the server well within it, or the report settings are given up
+const _reportKeyLife = Duration(days: 30);
+
 /// The key of a cached item's mark that the server holds it (`KmWireItem.held`), beside its collection.
 const _heldKey = 'serverHeld';
 
@@ -828,6 +831,22 @@ class KmSpaceSync {
         // A 409 means another record took the place while this one was made: read the chain again and rebuild
         KeysReplacement? plan;
         Set<KeyRef> marked = const {};
+        // What was kept of replaced space keys before this run, which is what stays kept when the server takes no record of it
+        final keptBefore = work.extra[_reportKeysKey];
+        Future<void> notTaken() async {
+          recordSent = false;
+          // Where the space key moved meanwhile, the one this run holds may be what the report settings are under
+          if (chain.spaceKeyVersion != old.spaceKeyVersion) {
+            return;
+          }
+          if (keptBefore == null) {
+            work.extra.remove(_reportKeysKey);
+          } else {
+            work.extra[_reportKeysKey] = keptBefore;
+          }
+          await saveCache(work);
+        }
+
         for (var attempt = 1; ; attempt++) {
           marked = _replaceable(chain, old, me.id);
           if (marked.isEmpty) {
@@ -857,8 +876,10 @@ class KmSpaceSync {
           final role = chain.member(me.id)?.role;
           if (old.spaceKey case final replacedKey?
               when marked.contains(const KeyRef.space()) && (role == SpaceRole.owner || role == SpaceRole.admin)) {
-            final kept = work.extra[_reportKeysKey];
-            work.extra[_reportKeysKey] = {if (kept is Map<String, Object?>) ...kept, '${old.spaceKeyVersion}': b64urlEncode(replacedKey)};
+            work.extra[_reportKeysKey] = {
+              if (keptBefore is Map<String, Object?>) ...keptBefore,
+              '${old.spaceKeyVersion}': {'key': b64urlEncode(replacedKey), 'at': now},
+            };
           }
           // What was opened is kept before the old keys can't be had again: a run cut short seals it again from here
           await saveCache(work);
@@ -872,15 +893,22 @@ class KmSpaceSync {
             // The server answered that it didn't take the record
             recordSent = false;
             if (e.failure == ChainAppendFailure.refused) {
+              await notTaken();
               throw KeyReplacementError(KeyReplacementProblem.notAllowed, e.reason);
             }
             if (attempt >= _attempts) {
+              await notTaken();
               throw const KeyReplacementError(KeyReplacementProblem.busy, 'the chain kept moving');
             }
             chain = await _verifiedChain();
             if (!chain.keysNeedReplacing) {
               break;
             }
+          } on KmError catch (e) {
+            if (kmWriteRefused(e)) {
+              await notTaken();
+            }
+            rethrow;
           }
         }
         if (plan != null) {
@@ -1240,12 +1268,28 @@ class KmSpaceSync {
   }
 
   /// Seals the report settings again from a space key a replacement kept in [cache] before it sent its record, once
-  /// [chain] gives a newer one. The kept keys are forgotten once the settings are done with, or none of them opens them, or
-  /// this account may not write them; anything else leaves them for a later run. Best effort.
+  /// [chain] gives a newer one. The kept keys are forgotten once the settings are done with; once no later run would do
+  /// better (none of them opens the settings, the settings don't read, the server refuses for good, as with a 403 or a 404);
+  /// and at the latest after [_reportKeyLife]. Anything else leaves them for a later run. Best effort.
   Future<void> _resealKept(KmCache cache, SpaceState chain, SpaceKeyring keyring) async {
-    final kept = cache.extra[_reportKeysKey];
+    final held = cache.extra[_reportKeysKey];
+    if (held is! Map<String, Object?>) {
+      return;
+    }
+    final oldest = clock().millisecondsSinceEpoch - _reportKeyLife.inMilliseconds;
+    final kept = {
+      for (final MapEntry(:key, :value) in held.entries)
+        if (value case {'key': final String _, 'at': final int at} when at > oldest) key: value,
+    };
+    if (kept.isEmpty) {
+      cache.extra.remove(_reportKeysKey);
+      return;
+    }
+    if (kept.length != held.length) {
+      cache.extra[_reportKeysKey] = kept;
+    }
     final newKey = keyring.spaceKey;
-    if (kept is! Map<String, Object?> || newKey == null) {
+    if (newKey == null) {
       return;
     }
     // Newest first: the settings are under the one of them that opens them
@@ -1262,7 +1306,7 @@ class KmSpaceSync {
         final outcome = await resealSpaceReportMeta(
           connection: connection,
           space: space,
-          oldKey: b64urlDecode(kept['$version']! as String),
+          oldKey: b64urlDecode((kept['$version']! as Map<String, Object?>)['key']! as String),
           oldVersion: version,
           newKey: newKey,
           newVersion: chain.spaceKeyVersion,
@@ -1274,12 +1318,14 @@ class KmSpaceSync {
       } on SpaceReportKeyMissing {
         continue;
       } on KmError catch (e) {
-        if (e.status != 403) {
+        // A refusal the server would repeat ends it; a lost connection, a busy or locked space or a replica may pass
+        if (!kmWriteRefused(e) || const {401, 408, 409, 423, 425, 429}.contains(e.status)) {
           return;
         }
         break;
       } on Exception {
-        return;
+        // The settings don't open or don't read: no later run would do better
+        break;
       }
     }
     cache.extra.remove(_reportKeysKey);
