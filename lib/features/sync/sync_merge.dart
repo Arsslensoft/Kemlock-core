@@ -717,7 +717,30 @@ Set<String> heldElsewhere(Lists all, String? scope, Lists doc) => {
 };
 
 /// True when two sets of lists hold the same data in the same order.
-bool sameLists(Lists a, Lists b) => canonical(a.toJson()) == canonical(b.toJson());
+bool sameLists(Lists a, Lists b) =>
+    identical(a, b) ||
+    _sameEntries(a.accounts, b.accounts) &&
+        _sameEntries(a.backupServices, b.backupServices) &&
+        _sameEntries(a.keys, b.keys) &&
+        _sameEntries(a.notes, b.notes) &&
+        _sameEntries(a.passkeys, b.passkeys) &&
+        _sameEntries(a.keyAccounts, b.keyAccounts) &&
+        _sameEntries(a.contacts, b.contacts) &&
+        _sameEntries(a.logins, b.logins) &&
+        _sameEntries(a.cards, b.cards) &&
+        _sameEntries(a.identities, b.identities) &&
+        _sameEntries(a.files, b.files) &&
+        _sameEntries(a.settings, b.settings);
+
+// Entry by entry, and no text made of either: both sides of a large vault as text stall the screen
+bool _sameEntries(List<VaultEntry<Object?>> a, List<VaultEntry<Object?>> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (!identical(a[i], b[i]) && !jsonEquals(a[i].toJson(), b[i].toJson())) return false;
+  }
+  return true;
+}
 
 /// A sync never loses a password (openspec: add-passwords, the logins spec):
 /// when two phones changed one login, the losing copy's password goes among
