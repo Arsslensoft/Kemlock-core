@@ -2229,6 +2229,29 @@ void main() {
       expect(rig.server.items.keys, isNot(contains(old)));
     });
 
+    test('deletes from the space an entry deleted here between two rounds', () async {
+      final rig = await newRig();
+      rig.server.heldElsewhere = (id) => id == old;
+      var vault = held();
+
+      await move(
+        rig,
+        lists: () => vault,
+        rename: (ids) async {
+          final renamed = withNewIds(vault, ids);
+          vault = Lists(
+            logins: [
+              for (final login in renamed.logins)
+                if (login.id != other) login,
+            ],
+          );
+        },
+      );
+
+      expect(rig.server.items[other]!.ciphertext, isNull);
+      expect(rig.server.items[kmMovedId(old, rig.owner)]!.ciphertext, isNotNull);
+    });
+
     test('stops as moving when the vault cannot be stored, and gives the same id the next time', () async {
       final rig = await newRig();
       rig.server.heldElsewhere = (id) => id == old;

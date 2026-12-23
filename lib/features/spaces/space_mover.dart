@@ -142,6 +142,8 @@ class KmSpaceMover implements SpaceMover {
     // The space's entries as the host holds them now: they change when an id turns out to be another owner's
     var held = local;
     var sentIds = <String>{};
+    // What the space has of this move already: an entry deleted here between two rounds was sent by the first, and goes too
+    var state = const ScopeState(known: []);
     late SpaceSyncResult merged;
     for (var round = 0; ; round++) {
       // The entries go as the server's members know the space, by its UUID; each keeps its own id inside
@@ -152,11 +154,12 @@ class KmSpaceMover implements SpaceMover {
       };
       onProgress?.call(SpaceMoveStep.upload, 0, sentIds.length);
       // The space's own run: seals each entry into "Everyone", sends them in batches and signs the manifest once. Nothing is known of
-      // the space yet, so nothing counts as deleted. It merges what it sends with what the server already holds (a move run again
+      // the space before the first round, so nothing counts as deleted then. It merges what it sends with what the server already holds (a move run again
       // after a stop, or another member's edit), so what the server holds after it is the run's merged document, not the entries that
       // went in
-      merged = await sync.sync(entries, const ScopeState(known: []), now: _millis);
+      merged = await sync.sync(entries, state, now: _millis);
       if (merged.takenIds.isEmpty) break;
+      state = ScopeState(known: merged.known);
       if (round == _renameRounds) {
         throw const KmError(KmProblem.server, message: 'the server says every new id is taken');
       }
