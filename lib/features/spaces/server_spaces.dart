@@ -73,6 +73,7 @@ import '../sync/kemlock/km_item_signer.dart';
 import '../sync/kemlock/km_kinds.dart';
 import '../sync/kemlock/km_move_plan.dart' show kmEntryHash;
 import '../sync/removal_guard.dart';
+import '../sync/space_bridge_run.dart' show listsAsDoc;
 import '../sync/sync.dart';
 import '../sync/sync_merge.dart';
 import 'space_actions.dart';
@@ -467,6 +468,11 @@ class KmSpaceSync {
   /// last run kept. Throws a [SpaceSyncError] when it stops before changing anything and a [KmError] when the server
   /// can't be reached or refuses. A run for a moved space ([carriesClosure]) whose verified chain already closed the WebDAV copy
   /// carries that closure in what it throws, a [ClosedRunError], so a failure after the chain was read can't hide it.
+  ///
+  /// A host may apply what comes back without reading any signal. A run that stops (no fingerprint compared, this account
+  /// not a confirmed member, a joining phone whose move isn't whole) gives back [local] and `state.known` as they were,
+  /// stores no cache and sends no item. A run that throws changes neither. The one empty document is a space to take off
+  /// the device: the chain records this account as removed, and no restore is waiting for its first run here.
   Future<SpaceSyncResult> sync(Lists local, ScopeState state, {required int now, RemovalChoice? choice}) async {
     for (var attempt = 1; ; attempt++) {
       _closure = null;
@@ -505,27 +511,33 @@ class KmSpaceSync {
     // A space no fingerprint was compared for holds nothing here, as an invitation doesn't: a server could have made it up,
     // and it opens no key and merges no item until the person has compared (first contact). Whether this account is in it is
     // the server's word until then, so it is no "left": the run says so apart, and the caller leaves the space as it is
+    // A run that stops gives back what it was given, so a host that applies it, whatever signal it reads, changes nothing
+    SpaceSyncResult stopped(BridgeSignal signal, {bool confirmed = false}) => (
+      doc: listsAsDoc(local),
+      known: state.known,
+      state: withBridgeSignal(base, signal),
+      skipped: 0,
+      chain: chain,
+      confirmed: confirmed,
+    );
     if (!compared) {
-      return (
-        doc: const SyncDoc(),
-        known: const <String>[],
-        state: withBridgeSignal(base, BridgeSignal.uncompared),
-        skipped: 0,
-        chain: chain,
-        confirmed: false,
-      );
+      return stopped(BridgeSignal.uncompared);
     }
     if (me == null || !me.isConfirmed) {
-      // Invited and not yet confirmed, or removed: nothing of the space is held here, and no phone may carry what this run
-      // returned into a WebDAV file
-      return (
-        doc: const SyncDoc(),
-        known: const <String>[],
-        state: withBridgeSignal(base, BridgeSignal.gone),
-        skipped: 0,
-        chain: chain,
-        confirmed: false,
-      );
+      // Only a removal the chain records takes the space off this device, and not one read from a restored server before a
+      // run here went through as a member: its chain may be from before this account joined, or joined again
+      if (me?.status == MemberStatus.removed && await _ranSinceRestores()) {
+        return (
+          doc: const SyncDoc(),
+          known: const <String>[],
+          state: withBridgeSignal(base, BridgeSignal.gone),
+          skipped: 0,
+          chain: chain,
+          confirmed: false,
+        );
+      }
+      // Invited, not confirmed yet, or unknown to a restored chain: no phone may carry this into a WebDAV file either
+      return stopped(BridgeSignal.gone);
     }
 
     await _refuseReturned(chain);
@@ -543,14 +555,7 @@ class KmSpaceSync {
       final bridge = bridgeSignalOf(chain, work.items, owner);
       if (joining && bridge == null) {
         // A phone that agreed to join found the move unfinished (no marker): nothing of it is merged, and nothing is uploaded
-        return (
-          doc: const SyncDoc(),
-          known: const <String>[],
-          state: withBridgeSignal(base, BridgeSignal.pending),
-          skipped: 0,
-          chain: chain,
-          confirmed: true,
-        );
+        return stopped(BridgeSignal.pending, confirmed: true);
       }
 
       final localEntries = kmEntriesOf(local);
@@ -1772,19 +1777,27 @@ class KmSpaceSync {
     }
   }
 
+  /// Each restore of the space, as [_restoresSeenKey] records it.
+  Future<List<String>> _restoreKeys() async => [
+    for (final restore in await loadRestores(space)) '${restore.seq}:${restore.generation}:${b64urlEncode(restore.link)}',
+  ];
+
+  /// Whether every restore of the space was followed by a run here as a member, which is what stores a cache that names it.
+  Future<bool> _ranSinceRestores() async {
+    final restores = await _restoreKeys();
+    final seen = (await loadCache()).extra[_restoresSeenKey];
+    return restores.isEmpty || (seen is List<Object?> && restores.every(seen.contains));
+  }
+
   /// The cache as stored, or only its deletions ([spaceCacheForRestored]) once after each restore, accepted here or on
   /// another device: its manifest and copies are ahead of the server's, and the run takes what the server serves as it
   /// takes a first one.
   Future<KmCache> _cacheSinceRestore() async {
     final cache = await loadCache();
-    final restores = [
-      for (final restore in await loadRestores(space)) '${restore.seq}:${restore.generation}:${b64urlEncode(restore.link)}',
-    ];
-    final seen = cache.extra[_restoresSeenKey];
-    if (restores.isEmpty || (seen is List<Object?> && restores.every(seen.contains))) {
+    if (await _ranSinceRestores()) {
       return cache;
     }
-    return spaceCacheForRestored(cache, now: clock().millisecondsSinceEpoch)..extra[_restoresSeenKey] = restores;
+    return spaceCacheForRestored(cache, now: clock().millisecondsSinceEpoch)..extra[_restoresSeenKey] = await _restoreKeys();
   }
 
   /// The chain of a space this device has no anchor for, read and verified for the first-contact screen: the state, the

@@ -1983,4 +1983,106 @@ void main() {
 
     await expectLater(rig.runSync(), throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.server)));
   });
+
+  test('after a restored server is accepted, nothing is lost before or after the comparison, on either device', () async {
+    final rig = await newRig();
+    final mailId = await listedLogin(rig, uuid(0x156));
+    rig.local = Lists(logins: [_login(uuid(0x157), name: 'Old', password: 'old-pw')]);
+    await rig.runSync();
+    // The backup: the chain, the items and the manifest as they are now
+    final chainAt = rig.chain.entries.length;
+    final backup = (items: Map.of(rig.server.items), manifest: rig.server.manifest, signature: rig.server.manifestSignature);
+    // Since the backup: a grant, a new login and a deletion, all synced by both devices
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.edit);
+    rig.local = Lists(
+      logins: [
+        rig.local.logins.firstWhere((login) => login.id == uuid(0x156)),
+        _login(uuid(0x158), name: 'Bank', password: 'bank-pw'),
+      ],
+    );
+    await rig.runSync();
+    var other = (cache: rig.storedCache, state: rig.state, local: rig.local);
+
+    rig.chain.entries.removeRange(chainAt, rig.chain.entries.length);
+    rig.server.items
+      ..clear()
+      ..addAll(backup.items);
+    rig.server
+      ..manifest = backup.manifest
+      ..manifestSignature = backup.signature;
+    await expectLater(rig.runSync(), throwsA(isA<SpaceSyncError>().having((e) => e.issue, 'issue', SpaceSyncIssue.rolledBack)));
+    await rig.sync.acceptRestoredChain(await rig.sync.restorePreview());
+
+    Set<String> passwords(Lists lists) => {for (final login in lists.logins) login.password};
+    Future<void> uncompared() async {
+      final before = (passwords: passwords(rig.local), known: rig.state.known, cache: jsonEncode(rig.storedCache));
+      final result = await rig.runSync();
+      expect(passwords(result.doc), before.passwords);
+      expect(result.known, before.known);
+      expect(jsonEncode(rig.storedCache), before.cache);
+      expect(result.confirmed, isFalse);
+    }
+
+    await uncompared();
+    // A change not sent yet, and one more login
+    rig.local = Lists(
+      logins: [
+        for (final login in rig.local.logins) login.id == uuid(0x156) ? login.withPassword('pw-2', rig.nowMs).stamped(rig.nowMs) : login,
+        _login(uuid(0x159), name: 'New', password: 'new-pw'),
+      ],
+    );
+    await uncompared();
+    final mine = (cache: rig.storedCache, state: rig.state, local: rig.local);
+    rig
+      ..storedCache = other.cache
+      ..state = other.state
+      ..local = other.local;
+    await uncompared();
+    other = (cache: rig.storedCache, state: rig.state, local: rig.local);
+
+    await rig.sync.rememberAnchor((await rig.sync.chainForContact()).anchor!, comparedAfterRestore: true);
+    rig
+      ..storedCache = mine.cache
+      ..state = mine.state
+      ..local = mine.local;
+    final sent = await rig.runSync();
+
+    expect(passwords(sent.doc), {'pw-2', 'bank-pw', 'new-pw'});
+    for (final id in [mailId, kmItemId(uuid(0x158), rig.owner), kmItemId(uuid(0x159), rig.owner)]) {
+      expect(rig.server.items[id]!.ciphertext, isNotNull);
+    }
+    expect(rig.server.items[kmItemId(uuid(0x157), rig.owner)]!.ciphertext, isNull);
+
+    rig
+      ..storedCache = other.cache
+      ..state = other.state
+      ..local = other.local;
+    final there = await rig.runSync();
+
+    expect(passwords(there.doc), {'pw-2', 'bank-pw', 'new-pw'});
+  });
+
+  test('a restored chain from before this account joined takes nothing off the device', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x15a));
+    await rig.runSync();
+    // Removed as far as this chain goes
+    rig.chain.role(alice, bob, SpaceRole.owner);
+    rig.chain.remove(alice, alice, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    // With no run here as a member since a restore, the chain may be from before this account joined again
+    rig.restores = [ChainRestore(seq: 1, link: Uint8List(32), at: 0, lifted: true)];
+    final known = rig.state.known;
+
+    final kept = await rig.runSync();
+
+    expect(kept.doc.logins, hasLength(1));
+    expect(kept.known, known);
+
+    // A removal with no restore to explain it takes the space off the device, as before
+    rig.restores = [];
+    final gone = await rig.runSync();
+
+    expect(gone.doc.logins, isEmpty);
+    expect(gone.known, isEmpty);
+  });
 }
