@@ -20,13 +20,14 @@ library;
 
 import 'dart:convert' show jsonEncode;
 
-import '../crypto/account/encoding.dart' show MalformedException, Owner;
+import '../crypto/account/encoding.dart' show MalformedException, Owner, isUuidText;
 import '../crypto/account/legacy_ids.dart' show spaceUuid;
 import '../features/sync/kemlock/km_kinds.dart' show kmItemId;
 import '../features/sync/sync_merge.dart' show Lists;
 import '../models/backup_service.dart';
 import '../models/contact.dart';
 import '../models/custom_field.dart';
+import '../models/health_ignore.dart' show healthIgnoreKey;
 import '../models/identity.dart';
 import '../models/item_link.dart';
 import '../models/json.dart' show jsonEquals, unset;
@@ -413,6 +414,107 @@ List<VaultEntry<Object?>> relinkedAfterMove(Lists lists, {required String oldLin
   }
   return out;
 }
+
+// ─── A new id for an item that changes owner ───────────────────────────────────────────────────────
+
+/// Whether an entry with [entryId] needs a new id to go to another owner (between the vault and a space, or between two
+/// spaces): a UUID is its item id whoever owns it (`itemUuid`), and the server keeps an item id for the owner that first wrote
+/// it, after the item is deleted too.
+bool needsNewIdToMove(String entryId) => isUuidText(entryId);
+
+/// [lists] with each entry whose id is a key of [newIds] under the id it maps to, and everything that names it naming the new
+/// one: `links`, a code's `linkedLoginId`, a login's `accountId` and the entries a dismissed `reused` finding was of. Histories
+/// stay as they are. Entries this changes are stamped [now]; every other one is returned as it was. An entry that names a
+/// renamed one and that [mayWrite] refuses (an item of a space this account only reads) is left naming the old id.
+///
+/// The host moves what it keeps by entry id besides the entries (`spaceExtraWithNewIds`, its own dismissals), and deletes the
+/// old id where the entry was, which its next run does when the old id is one it knew there.
+Lists withNewIds(Lists lists, Map<String, String> newIds, {int? now, bool Function(VaultEntry<Object?> entry)? mayWrite}) {
+  if (newIds.isEmpty) return lists;
+  final at = now ?? DateTime.now().millisecondsSinceEpoch;
+  // What a link may hold of a renamed entry: its own id, which is its item id for a UUID, else the one made for its space
+  final links = {for (final MapEntry(:key, :value) in newIds.entries) key.toLowerCase(): value.toLowerCase()};
+  for (final entry in entriesOf(lists)) {
+    if (newIds[entry.id] case final next?) links[linkIdOf(entry).toLowerCase()] = next.toLowerCase();
+  }
+
+  T change<T extends VaultEntry<Object?>>(T entry) {
+    final own = newIds[entry.id];
+    if (own == null && mayWrite != null && !mayWrite(entry)) return entry;
+    final json = {...entry.toJson()};
+    var changed = own != null;
+    if (own != null) json['id'] = own;
+    if (entry.links.readable.any((link) => links.containsKey(link.key))) {
+      json['links'] = writeLinks(
+        normaliseLinks([
+          for (final link in entry.links)
+            if (link.isReadable && links[link.key] != null) ItemLink(links[link.key]!, extra: link.extra) else link,
+        ], ownIds: [own ?? entry.id]),
+      );
+      changed = true;
+    }
+    if (entry is OtpAccount) {
+      if (links[entry.linkedLoginId?.toLowerCase()] case final next?) {
+        json['linkedLoginId'] = next;
+        changed = true;
+      }
+    }
+    if (entry is Login) {
+      if (newIds[entry.accountId] case final next?) {
+        json['accountId'] = next;
+        changed = true;
+      }
+    }
+    if (json[healthIgnoreKey] case final Map<String, Object?> ignores) {
+      if (ignores['reused'] case final Map<String, Object?> reused) {
+        if (reused['context'] case final String context) {
+          // The ids of the group, sorted, as the report engine writes them
+          final next = ([for (final id in context.split(',')) newIds[id] ?? id]..sort()).join(',');
+          if (next != context) {
+            json[healthIgnoreKey] = {
+              ...ignores,
+              'reused': {...reused, 'context': next},
+            };
+            changed = true;
+          }
+        }
+      }
+    }
+    return changed ? _stamped(_entryFrom(entry, json), at) as T : entry;
+  }
+
+  List<T> each<T extends VaultEntry<Object?>>(List<T> items) => [for (final item in items) change(item)];
+  return Lists(
+    accounts: each(lists.accounts),
+    backupServices: each(lists.backupServices),
+    keys: each(lists.keys),
+    notes: each(lists.notes),
+    passkeys: each(lists.passkeys),
+    keyAccounts: each(lists.keyAccounts),
+    contacts: each(lists.contacts),
+    logins: each(lists.logins),
+    cards: each(lists.cards),
+    identities: each(lists.identities),
+    files: each(lists.files),
+    settings: lists.settings,
+  );
+}
+
+/// The entry of the kind of [like] that [json] holds.
+VaultEntry<Object?> _entryFrom(VaultEntry<Object?> like, Map<String, Object?> json) => switch (like) {
+  OtpAccount() => OtpAccount.fromJson(json),
+  BackupService() => BackupService.fromJson(json),
+  VaultKey() => VaultKey.fromJson(json),
+  SecureNote() => SecureNote.fromJson(json),
+  Passkey() => Passkey.fromJson(json),
+  KeyAccount() => KeyAccount.fromJson(json),
+  Contact() => Contact.fromJson(json),
+  Login() => Login.fromJson(json),
+  PaymentCard() => PaymentCard.fromJson(json),
+  Identity() => Identity.fromJson(json),
+  VaultFile() => VaultFile.fromJson(json),
+  _ => throw ArgumentError.value(like, 'entry', 'not an entry of a kind this version knows'),
+};
 
 // ─── Merging duplicates, and deleting ──────────────────────────────────────────────────────────────
 

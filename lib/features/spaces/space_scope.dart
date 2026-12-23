@@ -69,6 +69,14 @@ Map<String, Object?> withSpaceCollections(Map<String, Object?> extra, Map<String
   if (seen != null) spaceSeenCollectionsKey: {for (final MapEntry(:key, :value) in seen.entries) key: value},
 };
 
+/// [extra], a space scope's state, with what it says of each entry in [newIds] said of the id it maps to, so that an entry
+/// given a new id (`withNewIds`) stays in its collection instead of going to the space's first one.
+Map<String, Object?> spaceExtraWithNewIds(Map<String, Object?> extra, Map<String, String> newIds) {
+  Map<String, String> renamed(Map<String, String> at) => {for (final MapEntry(:key, :value) in at.entries) newIds[key] ?? key: value};
+  final seen = spaceSeenCollectionsOf(extra);
+  return withSpaceCollections(extra, renamed(spaceCollectionsOf(extra)), seen: seen == null ? null : renamed(seen));
+}
+
 /// The UUID the server gives the space the app calls [appSpaceId], or null when the id can't be mapped (it isn't a UUID and
 /// isn't 1 to 64 characters of `[A-Za-z0-9_-]`).
 String? serverSpaceUuidOrNull(String appSpaceId) {
