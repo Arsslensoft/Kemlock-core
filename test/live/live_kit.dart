@@ -42,6 +42,7 @@ import 'package:kemlock_core/models/otp_account.dart';
 import 'package:kemlock_core/models/secure_note.dart';
 import 'package:kemlock_core/models/trash.dart';
 import 'package:kemlock_core/models/vault_entry.dart';
+import 'package:kemlock_core/models/website_rule.dart';
 import 'package:kemlock_core/vault/attachment_seal.dart';
 
 /// The environment variable [name], empty when it isn't set.
@@ -193,7 +194,9 @@ class Phone {
   Future<Map<String, Object?>> _ownReport(KmHost host, int skipped) async => _report(
     _docOf(_state),
     skipped: skipped,
-    held: [for (final item in await host.heldItems()) <String, Object?>{'id': item.id, 'kind': item.kind, 'name': item.name}],
+    held: [
+      for (final item in await host.heldItems()) <String, Object?>{'id': item.id, 'kind': item.kind, 'name': item.name},
+    ],
     cache: KmCache.fromJson(await values.load(keyKemlockCache)),
   );
 
@@ -283,6 +286,8 @@ class Phone {
             final held = await anchors();
             await values.save('space-anchors', held.remembering(space, anchor, afterFence: afterFence, compared: compared).toJson());
           },
+          loadRestores: (space) async => (await anchors()).restoresOf(space),
+          saveRestore: (space, restore) async => values.save('space-anchors', (await anchors()).restoring(space, restore).toJson()),
           files: KmFiles(store: files, connection: connection, server: connection.server),
         );
         if (!(await anchors()).hasCompared(id)) {
@@ -420,8 +425,8 @@ class Phone {
       ],
       // The websites by entry id, as the models read them: the JSON may keep them in another member
       'sites': {
-        for (final login in doc.logins) login.id: [...?login.websites, for (final rule in login.uris ?? const []) rule.uri],
-        for (final code in doc.accounts) code.id: [...?code.websites, for (final rule in code.uris ?? const []) rule.uri],
+        for (final login in doc.logins) login.id: [...?login.websites, for (final rule in login.uris ?? const <WebsiteRule>[]) rule.uri],
+        for (final code in doc.accounts) code.id: [...?code.websites, for (final rule in code.uris ?? const <WebsiteRule>[]) rule.uri],
       },
       'skipped': skipped,
       'held': held,
