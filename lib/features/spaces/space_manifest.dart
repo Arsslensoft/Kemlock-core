@@ -188,7 +188,10 @@ Future<SpaceManifestCheck> checkSpaceManifest({
     final writer = signer != null && mayWriteItems(state, signer.id) ? signer.bundle : null;
     final former = signer != null && signer.formerWriter && (record == null || !signer.formerReplaced) ? signer.formerBundle : null;
     // The key of a member who may write now first: what it verifies is theirs as a writer
-    final keys = [if (writer != null) (key: writer.sig1PublicKey, former: false), if (former != null) (key: former.sig1PublicKey, former: true)];
+    final keys = [
+      if (writer != null) (key: writer.sig1PublicKey, former: false),
+      if (former != null) (key: former.sig1PublicKey, former: true),
+    ];
     if (keys.isEmpty) {
       return _refused(record, owner, SpaceManifestProblem.signerNotAllowed, '${fetched.signer} may not sign this space\'s manifest');
     }
@@ -216,7 +219,7 @@ Future<SpaceManifestCheck> checkSpaceManifest({
         record == null &&
         since != null &&
         servedKeys.any((item) => state.collections.containsKey(item.collection) && item.keyVersion >= (since[item.collection] ?? 0))) {
-      return _refused(record, owner, SpaceManifestProblem.formerSigner, '${fetched.signer} could no longer write when items here were made');
+      return _refused(record, owner, SpaceManifestProblem.formerSigner, '${fetched.signer} lost edit before items here were made');
     }
   } else if (record != null) {
     return _refused(record, owner, SpaceManifestProblem.vanished, 'the server no longer has the manifest it had');

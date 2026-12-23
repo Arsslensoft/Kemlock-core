@@ -660,8 +660,8 @@ class KmSpaceSync {
   ///    key first, and the record isn't sent while any live item of those collections would be left closed
   ///    ([KeyReplacementProblem.unreadable], naming them), unless [holdUnreadable] names it: then it is named held, so
   ///    that an item nobody can open doesn't keep a key in use for good, which no client can delete while the key is
-  ///    marked. An item that can be carried over is never held for being named there. Then makes the new keys, seals them to the members entitled to
-  ///    them, signs the `keys` record, runs it against the state and the authority rules, and sends it with the boxes,
+  ///    marked. An item that can be carried over is never held for being named there. Then makes the new keys, seals them
+  ///    to the members entitled to them, signs the `keys` record, runs it against the state and the authority rules, and sends it with the boxes,
   ///    the names ([readNames] gives the text of every name, which are sealed again under a new space key) and the items
   ///    [holdUnreadable] named, named held. The server then takes item writes under the new versions.
   /// 3. Re-wraps each accepted item of a collection whose key version moved, from the plaintext the cache holds, under
