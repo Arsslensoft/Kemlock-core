@@ -5,12 +5,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' as hash;
+import 'package:kemlock_core/crypto/account/encoding.dart';
+import 'package:kemlock_core/crypto/account/legacy_ids.dart';
 import 'package:kemlock_core/crypto/bytes.dart';
+import 'package:kemlock_core/features/export/credential_export_plan.dart';
 import 'package:kemlock_core/features/import/formats/cxf.dart';
 import 'package:kemlock_core/features/import/formats/cxf_map.dart';
 import 'package:kemlock_core/features/import/formats/cxf_ssh_key.dart';
 import 'package:kemlock_core/features/import/formats/cxf_writer.dart';
 import 'package:kemlock_core/features/import/importers.dart';
+import 'package:kemlock_core/features/sync/sync_merge.dart' show Lists;
 import 'package:kemlock_core/models/custom_field.dart';
 import 'package:kemlock_core/models/identity.dart';
 import 'package:kemlock_core/models/item_link.dart';
@@ -322,6 +326,24 @@ void main() {
       [for (final left in result.leftOut) (left.title, left.reason)],
       [('Bank', CxfLeftOutReason.notTotp), ('Mail key', CxfLeftOutReason.notSshKey), ('Locked key', CxfLeftOutReason.protectedKey)],
     );
+  });
+
+  test("puts a code tied by item id into the item of a login whose id is not a UUID", () {
+    final owner = Owner.user('11111111-2222-4333-8444-555555555555');
+    const login = Login(id: 'acc-1', name: 'GitHub', username: 'octocat', password: 'pw', addedAt: _added);
+    final code = OtpAccount(
+      id: 'code-1',
+      issuer: 'GitHub',
+      label: 'octocat',
+      secret: 'JBSWY3DPEHPK3PXP',
+      linkedLoginId: itemUuid('acc-1', owner),
+      addedAt: _added,
+    );
+    final vault = Lists(logins: const [login], accounts: [code]);
+
+    final written = writeCxf(CredentialExportPlan.of(vault, owner: owner).pick(ExportKind.values.toSet()), now: _now);
+
+    expect(written.items, 1);
   });
 
   test('writes a code saved with no type as time-based, which is what it is', () {

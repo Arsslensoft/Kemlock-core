@@ -26,6 +26,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as hash;
 
+import '../../../crypto/account/encoding.dart' show Owner;
 import '../../../crypto/bytes.dart';
 import '../../../models/custom_field.dart';
 import '../../../models/identity.dart';
@@ -108,7 +109,11 @@ class CxfExportItems {
     this.cards = const [],
     this.identities = const [],
     this.keys = const [],
+    this.owner,
   });
+
+  /// The Kemlock Server account's user owner, which a link may name a legacy entry by.
+  final Owner? owner;
 
   final List<Login> logins;
   final List<OtpAccount> codes;
@@ -234,7 +239,7 @@ class _Writer {
   Map<String, Object?> build() {
     final linked = <String>{};
     for (final login in source.logins) {
-      final code = codeOfLogin(login, source.codes);
+      final code = codeOfLogin(login, source.codes, account: source.owner);
       if (code != null && cxfCodeLeftOut(code) == null) {
         linked.add(code.id);
       }
