@@ -179,6 +179,7 @@ final class ChainResult {
   const ChainResult({
     required this.state,
     required this.accepted,
+    this.linksBefore = const [],
     this.droppedFrom,
     this.droppedTo,
     this.problem,
@@ -190,8 +191,11 @@ final class ChainResult {
   /// a device that already holds a newer one keeps instead of it.
   final SpaceState state;
 
-  /// The entries that verified, in order.
+  /// The entries that verified, in order. Verified from a kept state, only those after it.
   final List<SignedChainEntry> accepted;
+
+  /// The links of the records up to the state the verification went on from, empty for a full one.
+  final List<Uint8List> linksBefore;
 
   /// The records this device had accepted from [droppedFrom] to [droppedTo] that a fence left out of the chain: they
   /// were made under the old home's epoch after the promotion, and the app lists them for the space's Admins to redo or
@@ -209,8 +213,14 @@ final class ChainResult {
 
   bool get ok => problem == null;
 
-  /// The anchor to store: the links of every entry accepted, null for an empty chain.
-  ChainAnchor? get anchor => ChainAnchor.of(state, accepted);
+  /// The anchor to store: the links of every entry of the chain up to the last accepted, null for an empty chain.
+  ChainAnchor? get anchor => linksBefore.isEmpty
+      ? ChainAnchor.of(state, accepted)
+      : ChainAnchor(
+          epoch: state.epoch,
+          links: [...linksBefore, for (final signed in accepted) signed.entry.hashed],
+          owners: ChainAnchor.ownersOf(state),
+        );
 }
 
 /// Whether the federation promotion record for a fence's epoch, which a client may hold through the sync plan, has the
@@ -233,6 +243,10 @@ typedef FenceCheck = bool Function(int epoch, String home, Uint8List promotion);
 ///
 /// It stops at the first entry that isn't accepted: the result holds the state before it and the reason.
 ///
+/// With [from], a state this device verified and kept, [entries] are the records after it, and the result is the one a
+/// full verification gives ("Incremental verification"). [anchor] must hold the record [from] is at, which is what says
+/// that the records before are the accepted ones; anything else is an [ArgumentError].
+///
 /// owner: to decide
 /// A chain past 65,536 records or 64 MiB is refused as too large, as the spec's limits say, and a space that reaches
 /// them takes no more records. The options (a checkpoint record, a new space and a move, a higher limit with
@@ -248,13 +262,22 @@ Future<ChainResult> verifyChain({
   ChainAnchor? anchor,
   FenceCheck? fenceCheck,
   ChainCrypto crypto = const RealChainCrypto(),
+  SpaceState? from,
 }) async {
-  var state = SpaceState.empty(space);
+  var linksBefore = const <Uint8List>[];
+  if (from != null) {
+    final head = from.headSeq;
+    if (from.space != space || head == null || anchor == null || head > anchor.seq || !constantTimeEquals(from.headHash!, anchor.links[head])) {
+      throw ArgumentError.value(head, 'from', 'a state of this space at a record the anchor holds');
+    }
+    linksBefore = anchor.links.sublist(0, head + 1);
+  }
+  var state = from ?? SpaceState.empty(space);
   final accepted = <SignedChainEntry>[];
   int? divergence;
   int? divergenceEpoch;
   ChainResult stop(ChainProblem problem, int? seq, String detail) =>
-      ChainResult(state: state, accepted: accepted, problem: problem, problemSeq: seq, detail: detail);
+      ChainResult(state: state, accepted: accepted, linksBefore: linksBefore, problem: problem, problemSeq: seq, detail: detail);
 
   for (final signed in entries) {
     final entry = signed.entry;
@@ -313,7 +336,7 @@ Future<ChainResult> verifyChain({
     if (anchor!.epoch >= divergenceEpoch!) {
       return stop(ChainProblem.forked, divergence, 'the fence at $divergence is not above the epoch ${anchor.epoch} this device accepted');
     }
-    return ChainResult(state: state, accepted: accepted, droppedFrom: divergence, droppedTo: anchor.seq);
+    return ChainResult(state: state, accepted: accepted, linksBefore: linksBefore, droppedFrom: divergence, droppedTo: anchor.seq);
   }
   if (anchor != null && anchor.seq > headSeq) {
     return stop(
@@ -322,7 +345,7 @@ Future<ChainResult> verifyChain({
       'the server\'s chain ends at $headSeq, and this device accepted ${anchor.seq}',
     );
   }
-  return ChainResult(state: state, accepted: accepted);
+  return ChainResult(state: state, accepted: accepted, linksBefore: linksBefore);
 }
 
 Future<bool> _guard(Future<bool> Function() check) async {

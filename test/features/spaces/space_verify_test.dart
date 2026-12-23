@@ -1,6 +1,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:kemlock_core/crypto/account/bundle.dart';
@@ -490,6 +491,49 @@ void main() {
       expect(result.problem, ChainProblem.badSignature);
       expect(result.problemSeq, 8);
       expect(result.accepted, hasLength(8));
+    });
+
+    test('verifying on from a kept state gives what a full verification gives', () async {
+      final device = base()
+        ..seal(alice, [spaceKey, KeyRef.collection(everyone)])
+        ..collection(alice, finance, grants: {'user:${bob.id}': CollectionPermission.edit})
+        ..remove(alice, carol, replace: [spaceKey, KeyRef.collection(everyone)]);
+      // What comes after the kept state leans on what it holds: seals, commitments, the marked keys, the removed member
+      final longer = device.fork()
+        ..keys(alice, [spaceKey, KeyRef.collection(everyone)])
+        ..invite(alice, carol, grants: {finance: CollectionPermission.view})
+        ..confirm(alice, carol)
+        ..remove(alice, bob, replace: [spaceKey, financeKey]);
+      final kept = SpaceState.tryFromJson(jsonDecode(jsonEncode((await verifyWith(device, null)).state.toJson())))!;
+      final full = await verifyWith(longer, anchorOf(device));
+
+      final result = await verifyChain(
+        space: space,
+        entries: longer.entries.sublist(device.entries.length),
+        anchor: anchorOf(device),
+        crypto: crypto,
+        from: kept,
+      );
+
+      expect(result.ok, isTrue, reason: result.detail);
+      expect(full.ok, isTrue, reason: full.detail);
+      expect(jsonEncode(result.state.toJson()), jsonEncode(full.state.toJson()));
+      expect(result.anchor, full.anchor);
+    });
+
+    test('a chain that ends before the anchor is rolled back from a kept state too, and the state must sit on the anchor', () async {
+      final device = upTo(13);
+      final kept = (await verifyWith(upTo(10), null)).state;
+
+      final short = await verifyChain(space: space, entries: const [], anchor: anchorOf(device), crypto: crypto, from: kept);
+
+      expect(short.problem, ChainProblem.rolledBack);
+      await expectLater(
+        verifyChain(space: space, entries: const [], anchor: anchorOf(upTo(9)), crypto: crypto, from: kept),
+        throwsArgumentError,
+      );
+      expect(SpaceState.tryFromJson({...kept.toJson(), 'v': spaceStateVersion + 1}), isNull);
+      expect(SpaceState.tryFromJson({...kept.toJson()}..remove('members')), isNull);
     });
 
     test('14: a chain that ends before the anchor is rolled back, and another record at an accepted seq is forked', () async {

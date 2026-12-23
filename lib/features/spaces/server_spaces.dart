@@ -250,6 +250,10 @@ const _refusedListedKey = 'refusedListed';
 /// again from, since the old key is gone once the replacement is in the chain. Removed once it is written again.
 const _plainKey = 'plain';
 
+/// The key of the verified chain state a run keeps with the cache, which is sealed where the anchor is: a later read verifies
+/// only the records after it.
+const _chainStateKey = 'chainState';
+
 class _Write {
   _Write({required this.id, required this.kind, required this.collection, required this.revision, this.expected, this.json, this.plain});
 
@@ -597,6 +601,7 @@ class KmSpaceSync {
           )
           .pruned(at);
       work.knew = kmKnownKinds();
+      work.extra[_chainStateKey] = chain.toJson();
       await saveCache(work);
       // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
       await files?.download(doc, itemIdOf: (id) => kmItemId(id, owner));
@@ -883,6 +888,7 @@ class KmSpaceSync {
         resealed = _resealedOutcome(await _resealReport(resealReport));
       }
       await _readBack(work, crypto, chain);
+      work.extra[_chainStateKey] = chain.toJson();
       await saveCache(work);
       return (
         rotated: rotated,
@@ -1378,7 +1384,7 @@ class KmSpaceSync {
     if (joining && (held == null || !await loadCompared(space))) {
       throw const SpaceSyncError(SpaceSyncIssue.cantBeChecked, detail: 'no fingerprint was compared for this space on this account');
     }
-    final result = await _checkedChain(held);
+    final result = (held == null ? null : await _checkedFromKept(held)) ?? await _checkedChain(held);
     final anchor = result.anchor;
     if (held != null && anchor != null) {
       await saveAnchor(space, anchor, afterFence: result.droppedFrom != null);
@@ -1394,7 +1400,39 @@ class KmSpaceSync {
   /// Whether a fingerprint was compared for the space: first contact is done, here or on another device of the account.
   Future<bool> isCompared() async => await loadAnchor(space) != null && await loadCompared(space);
 
-  /// The chain read and verified against [anchor], this device's, with nothing stored.
+  /// The records after the state the cache keeps, verified from it against [anchor]; null when the chain has to be read
+  /// from its first record instead: no state is kept or it can't be read, the anchor doesn't hold the record it is at, the
+  /// server has another record there or none, or anything after it is refused or drops records. The full read then says
+  /// what is wrong.
+  Future<ChainResult?> _checkedFromKept(ChainAnchor anchor) async {
+    final SpaceState? kept;
+    try {
+      kept = SpaceState.tryFromJson((await loadCache()).extra[_chainStateKey]);
+    } catch (_) {
+      return null;
+    }
+    final head = kept?.headSeq;
+    if (kept == null || head == null || kept.space != space || head > anchor.seq) {
+      return null;
+    }
+    final link = kept.headHash!;
+    if (!constantTimeEquals(link, anchor.links[head])) {
+      return null;
+    }
+    try {
+      // With the record the state is at: an equal link there means an equal chain up to it
+      final entries = await _chainRoutes.read(from: head);
+      if (entries.isEmpty || entries.first.entry.seq != head || !constantTimeEquals(entries.first.entry.hashed, link)) {
+        return null;
+      }
+      final result = await verifyChain(space: space, entries: entries.sublist(1), anchor: anchor, crypto: chainCrypto, from: kept);
+      return result.ok && result.droppedFrom == null ? result : null;
+    } on ChainRefusal {
+      return null;
+    }
+  }
+
+  /// The whole chain read and verified against [anchor], this device's, with nothing stored.
   Future<ChainResult> _checkedChain(ChainAnchor? anchor) async {
     final List<SignedChainEntry> entries;
     try {

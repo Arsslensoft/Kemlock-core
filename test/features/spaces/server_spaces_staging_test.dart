@@ -138,6 +138,9 @@ class _FakeSpaceServer {
   /// How many times the report data was asked for, which this server always fails.
   int reportReads = 0;
 
+  /// The `from` of each read of the chain.
+  final chainReads = <String?>[];
+
   /// The most records this server puts in one page of the chain, or null for a server without pages.
   int? chainPage;
 
@@ -182,6 +185,7 @@ class _FakeSpaceServer {
     final path = request.url.path;
     final spacePrefix = '/kem/v1/spaces/$space';
     if (request.method == 'GET' && path == '$spacePrefix/chain') {
+      chainReads.add(request.url.queryParameters['from']);
       final from = int.parse(request.url.queryParameters['from'] ?? '0');
       final records = [
         for (final entry in chain.entries)
@@ -1358,5 +1362,28 @@ void main() {
 
     expect(rig.server.reportReads, 2);
     expect(outcome.reportStale, isTrue);
+  });
+
+  test('a later run reads only the chain after the state it kept, and all of it when that state does not fit', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x141));
+    await rig.runSync();
+    final head = rig.chain.state.headSeq;
+    rig.server.chainReads.clear();
+
+    final again = await rig.runSync();
+
+    expect(rig.server.chainReads, ['$head']);
+    expect(again.chain.headSeq, head);
+    expect(again.doc.logins.single.password, 'pw-1');
+
+    final stored = rig.storedCache! as Map<String, Object?>;
+    (stored['chainState']! as Map<String, Object?>)['headHash'] = b64urlEncode(Uint8List(32));
+    rig.server.chainReads.clear();
+
+    final after = await rig.runSync();
+
+    expect(rig.server.chainReads, [null]);
+    expect(after.chain.headSeq, head);
   });
 }
