@@ -270,7 +270,11 @@ void main() {
         expect(refused(other), refused(one));
         expect(refused(unlike), isNot(refused(one)));
         // The device that has the other's copy already keeps one of the two
-        final held = _listsOf([make(old, 'edited offline', 20), make(moved, 'as renamed', 10), make(refused(one)[old]!, 'edited offline', 20)]);
+        final held = _listsOf([
+          make(old, 'edited offline', 20),
+          make(moved, 'as renamed', 10),
+          make(refused(one)[old]!, 'edited offline', 20),
+        ]);
         expect(refused(held), refused(one));
         expect(entriesOf(withNewIds(held, refused(held))), hasLength(2));
       });
