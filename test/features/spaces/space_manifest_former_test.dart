@@ -78,10 +78,11 @@ void main() {
   });
 
   test('once the keys are replaced a removed member signs nothing new, and what was verified still stands', () async {
-    final state = (withBob(CollectionPermission.edit)
-          ..remove(alice, bob, replace: keys)
-          ..keys(alice, keys))
-        .state;
+    final state =
+        (withBob(CollectionPermission.edit)
+              ..remove(alice, bob, replace: keys)
+              ..keys(alice, keys))
+            .state;
 
     expect((await check(state, bob, 3, held: record(2))).problem, SpaceManifestProblem.signerNotAllowed);
     expect((await check(state, bob, 2, held: record(2))).problem, isNull);

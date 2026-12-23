@@ -51,7 +51,14 @@ void main() {
         PaymentCard(id: id, name: 'Visa', number: '4111111111111111', code: code, pin: pin, note: note, addedAt: at);
 
     test('of a card: what the kept one lacks comes from the other, and two values are a choice', () {
-      final choices = MergeChoices(dedupItems(cards: [card('a', code: '123', pin: '1111', note: 'old'), card('b', pin: '2222', at: 2000)]));
+      final choices = MergeChoices(
+        dedupItems(
+          cards: [
+            card('a', code: '123', pin: '1111', note: 'old'),
+            card('b', pin: '2222', at: 2000),
+          ],
+        ),
+      );
 
       expect(choices.differing.map((field) => field.id), ['code', 'pin', 'note']);
       final kept = choices.merged(9) as PaymentCard;

@@ -37,13 +37,7 @@ const everyoneCollectionName = 'Everyone';
 
 /// Moves WebDAV spaces of one signed-in account to its Kemlock Server.
 class KmSpaceMover implements SpaceMover {
-  KmSpaceMover({
-    required this.run,
-    required this.syncOf,
-    required this.listedState,
-    this.signRecord,
-    this.clock = DateTime.now,
-  });
+  KmSpaceMover({required this.run, required this.syncOf, required this.listedState, this.signRecord, this.clock = DateTime.now});
 
   final KmSessionRun run;
 

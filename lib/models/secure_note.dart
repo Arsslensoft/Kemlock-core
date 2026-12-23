@@ -340,11 +340,7 @@ class SecureNote implements Trashable<SecureNote> {
     links: links ?? this.links,
     fields: fields ?? this.fields,
     // A piv given here takes the place of one this version could not read.
-    extra: extraSetting(
-      _extraAfter(title, piv),
-      links: links != null,
-      fields: fields != null,
-    ),
+    extra: extraSetting(_extraAfter(title, piv), links: links != null, fields: fields != null),
   );
 
   /// The unknown keys of a copy: a [piv] given takes the place of one this version could not read, and a rename reaches

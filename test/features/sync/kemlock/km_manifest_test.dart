@@ -264,8 +264,8 @@ void main() {
   });
 
   group('a phone away until the server dropped a deletion', () {
-    Future<http.Response> Function(http.Request) expired(FakeKemlockServer server) => (request) async =>
-        request.url.path.endsWith('/sync') && request.url.queryParameters['since'] != null
+    Future<http.Response> Function(http.Request) expired(FakeKemlockServer server) =>
+        (request) async => request.url.path.endsWith('/sync') && request.url.queryParameters['since'] != null
         ? server.problem(410, 'full-sync-required')
         : server.handle(request);
 

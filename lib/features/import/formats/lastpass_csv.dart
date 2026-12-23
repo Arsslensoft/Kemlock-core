@@ -195,7 +195,13 @@ void _secureNote(ImportSink sink, String title, String extra, List<String>? tags
           ?phone,
           'Username',
           if (birthDate != null) 'Birthday',
-          'Address 1', 'Address 2', 'Address 3', 'City / Town', region, 'Zip / Postal Code', 'Country',
+          'Address 1',
+          'Address 2',
+          'Address 3',
+          'City / Town',
+          region,
+          'Zip / Postal Code',
+          'Country',
         }),
       );
     case "Driver's License":

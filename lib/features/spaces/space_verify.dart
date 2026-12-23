@@ -267,7 +267,11 @@ Future<ChainResult> verifyChain({
   var linksBefore = const <Uint8List>[];
   if (from != null) {
     final head = from.headSeq;
-    if (from.space != space || head == null || anchor == null || head > anchor.seq || !constantTimeEquals(from.headHash!, anchor.links[head])) {
+    if (from.space != space ||
+        head == null ||
+        anchor == null ||
+        head > anchor.seq ||
+        !constantTimeEquals(from.headHash!, anchor.links[head])) {
       throw ArgumentError.value(head, 'from', 'a state of this space at a record the anchor holds');
     }
     linksBefore = anchor.links.sublist(0, head + 1);

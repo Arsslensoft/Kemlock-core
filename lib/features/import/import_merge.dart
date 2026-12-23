@@ -480,7 +480,9 @@ Set<String> _importCredKeys(Login login, SiteResolver sites) {
   final keys = loginCredKeys(login, sites);
   if (login.rules.isNotEmpty) return keys;
   final name = normaliseUsername(login.name);
-  return {for (final key in keys) jsonEncode([key, name])};
+  return {
+    for (final key in keys) jsonEncode([key, name]),
+  };
 }
 
 /// The logins of [preview] that [current] doesn't hold, each once: those whose

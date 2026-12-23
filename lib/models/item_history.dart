@@ -98,6 +98,7 @@ Map<String, Object?> contentOf(Map<String, Object?> body) {
 const _maxEpochMillis = 8640000000000000;
 
 /// One earlier version of an item.
+class ItemVersion {
   const ItemVersion({required this.at, required this.data, this.conflict = false, this.extra = const {}});
 
   /// A version as the body holds it. `at` is an ISO time, or epoch ms from a writer that wrote it so; a missing or unreadable one

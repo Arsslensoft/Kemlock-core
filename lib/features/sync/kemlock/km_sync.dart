@@ -432,7 +432,7 @@ class KmScopeSync {
       seenChanges: {
         for (final MapEntry(:key, :value) in stored.items.entries)
           if (value.applied && work.items[key]?.revision == value.revision)
-            if (asInt(value.entry!['updatedAt']) ?? asInt(value.entry!['addedAt']) case final changed?) value.entryId!: changed,
+            value.entryId!: ?asInt(value.entry!['updatedAt']) ?? asInt(value.entry!['addedAt']),
       },
     );
     // An item new here names no file of another owner's item
@@ -668,11 +668,7 @@ class KmScopeSync {
         keyVersion: item.keyVersion,
         hash: '',
         entryId: item.entryId,
-        deletedAt: clampedDeletedAt(
-          seenAt: seenAt,
-          lastEdit: asInt(item.entry?['updatedAt']) ?? asInt(item.entry?['addedAt']),
-          now: now,
-        ),
+        deletedAt: clampedDeletedAt(seenAt: seenAt, lastEdit: asInt(item.entry?['updatedAt']) ?? asInt(item.entry?['addedAt']), now: now),
         extra: const {kmForgottenKey: true},
       );
     }
@@ -931,12 +927,12 @@ class KmScopeSync {
     final answer = [
       for (final MapEntry(:key, :value) in work.items.entries)
         if (!value.outsideManifest)
-        ServerItemState(
-          itemId: uuidBytes(key),
-          revision: value.revision,
-          ciphertextHash: value.deleted ? Uint8List(32) : b64urlDecode(value.hash),
-          deleted: value.deleted,
-        ),
+          ServerItemState(
+            itemId: uuidBytes(key),
+            revision: value.revision,
+            ciphertextHash: value.deleted ? Uint8List(32) : b64urlDecode(value.hash),
+            deleted: value.deleted,
+          ),
     ];
     final findings = compareItems(manifest: current, deleted: stored.deleted, answer: answer);
     for (final finding in findings) {
@@ -958,8 +954,7 @@ class KmScopeSync {
         case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected:
           break;
         case ItemVerdict.unlisted:
-          final accepted =
-              before != null && before.heldSince == null && before.revision == item.revision && before.hash == item.hash;
+          final accepted = before != null && before.heldSince == null && before.revision == item.revision && before.hash == item.hash;
           if (work.isOwn(id, item, current) || accepted || verdicts[id] == KmWriteVerdict.signed) {
             work.items[id] = item.listed();
             healed = true;
@@ -1077,15 +1072,7 @@ class KmScopeSync {
       if (cached != null && cached.applied && !forced.contains(uuid) && canonical(cached.entry) == canonical(entry.json)) continue;
       // What the server holds of it: nothing of an item it forgot
       final held = cached == null || cached.forgotten ? null : cached.revision;
-      puts.add(
-        _Write(
-          id: uuid,
-          kind: cached?.kind ?? entry.kind,
-          revision: (held ?? 0) + 1,
-          expected: held,
-          json: entry.json,
-        ),
-      );
+      puts.add(_Write(id: uuid, kind: cached?.kind ?? entry.kind, revision: (held ?? 0) + 1, expected: held, json: entry.json));
     }
     for (final tomb in merged.deleted) {
       if (tomb.id.isEmpty || liveIds.contains(tomb.id)) continue;

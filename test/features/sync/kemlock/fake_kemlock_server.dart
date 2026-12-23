@@ -209,18 +209,19 @@ class FakeKemlockServer {
     final item = items[id];
     final deletedAt = ciphertext == null ? deletionTime : null;
     if (item == null) {
-      return items[id] = FakeItem(
-        id: id,
-        owner: owner,
-        kind: kind,
-        revision: revision,
-        keyVersion: keyVersion,
-        seq: ++_seq,
-        ciphertext: ciphertext,
-        itemKey: itemKey,
-      )
-        ..deletedAtMs = deletedAt
-        ..signature = signature;
+      return items[id] =
+          FakeItem(
+              id: id,
+              owner: owner,
+              kind: kind,
+              revision: revision,
+              keyVersion: keyVersion,
+              seq: ++_seq,
+              ciphertext: ciphertext,
+              itemKey: itemKey,
+            )
+            ..deletedAtMs = deletedAt
+            ..signature = signature;
     }
     item
       ..revision = revision

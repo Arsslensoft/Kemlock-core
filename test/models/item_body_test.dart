@@ -590,7 +590,12 @@ void main() {
     });
 
     test('a File item keeps `favorite`, and is pinned by it or by `pinned`', () {
-      final file = VaultFile.fromJson({'id': _a, 'name': 'x', 'pinned': true, 'file': {'id': 'f', 'name': 'x', 'key': 'k'}});
+      final file = VaultFile.fromJson({
+        'id': _a,
+        'name': 'x',
+        'pinned': true,
+        'file': {'id': 'f', 'name': 'x', 'key': 'k'},
+      });
 
       expect(file.isPinned, isTrue);
       expect(file.toJson(), allOf(containsPair('favorite', true), isNot(contains('pinned'))));

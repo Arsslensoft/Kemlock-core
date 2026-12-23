@@ -103,10 +103,7 @@ List<MergeField> mergeFieldsOf(Object item) => switch (item) {
     MergeField('address', (item) => _addressText((item as Identity).address)),
     MergeField('note', (item) => (item as Identity).note),
   ],
-  VaultFile() => [
-    MergeField('name', (item) => (item as VaultFile).name),
-    MergeField('note', (item) => (item as VaultFile).notes),
-  ],
+  VaultFile() => [MergeField('name', (item) => (item as VaultFile).name), MergeField('note', (item) => (item as VaultFile).notes)],
   VaultKey() => [MergeField('name', (item) => (item as VaultKey).name), MergeField('note', (item) => (item as VaultKey).note)],
   Contact() => [
     MergeField('name', (item) => (item as Contact).name),
@@ -125,10 +122,13 @@ String? _monthText(int? month, int? year) =>
 
 String? _addressText(IdentityAddress? address) {
   if (address == null) return null;
-  return [...?address.lines, address.city, address.region, address.postalCode, address.country]
-      .whereType<String>()
-      .where((part) => part.isNotEmpty)
-      .join(', ');
+  return [
+    ...?address.lines,
+    address.city,
+    address.region,
+    address.postalCode,
+    address.country,
+  ].whereType<String>().where((part) => part.isNotEmpty).join(', ');
 }
 
 /// The choices of one merge: the group's [items], the one that stays, and the item each differing
@@ -422,8 +422,7 @@ bool _sameDocument(Object? held, Object? other) {
   return held['type'] == other['type'] && number(held) == number(other);
 }
 
-bool _sameBackupCode(Object? held, Object? other) =>
-    held is Map && other is Map ? held['code'] == other['code'] : jsonEquals(held, other);
+bool _sameBackupCode(Object? held, Object? other) => held is Map && other is Map ? held['code'] == other['code'] : jsonEquals(held, other);
 
 bool _samePasskeyEntry(Object? held, Object? other) =>
     held is Map && other is Map ? held['credentialId'] == other['credentialId'] : jsonEquals(held, other);

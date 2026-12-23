@@ -32,7 +32,11 @@ List<(String, String, String)> _fields(List<CustomField> fields) => [for (final 
 
 void main() {
   test('a 1Password identity keeps its second phone number and a birth date before 1970', () async {
-    Map<String, Object?> field(String id, String title, String kind, Object value) => {'id': id, 'title': title, 'value': {kind: value}};
+    Map<String, Object?> field(String id, String title, String kind, Object value) => {
+      'id': id,
+      'title': title,
+      'value': {kind: value},
+    };
     final file = {
       'accounts': [
         {

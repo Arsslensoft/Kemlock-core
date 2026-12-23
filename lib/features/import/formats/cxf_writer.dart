@@ -169,8 +169,7 @@ CxfWritten writeCxf(
 const _sshKeyTypes = {'ed25519': 'ssh-ed25519', 'ecdsa-p256': 'ecdsa-sha2-nistp256', 'ecdsa-p384': 'ecdsa-sha2-nistp384', 'rsa': 'ssh-rsa'};
 
 /// Why [code] can't be written, or null when it can: only time-based codes have a type.
-CxfLeftOutReason? cxfCodeLeftOut(OtpAccount code) =>
-    code.kind == OtpType.totp && !code.hasUnknownType ? null : CxfLeftOutReason.notTotp;
+CxfLeftOutReason? cxfCodeLeftOut(OtpAccount code) => code.kind == OtpType.totp && !code.hasUnknownType ? null : CxfLeftOutReason.notTotp;
 
 /// Why [passkey] can't be written, or null when it can. CXF's `passkey` credential carries a PKCS#8 key and names no
 /// algorithm, so the importer reads it as the P-256 key for ES256 that Kemlock makes. A passkey of another COSE

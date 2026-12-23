@@ -76,8 +76,7 @@ const maxEpochMillis = 8640000000000000;
 int? epochMillis(Object? value, {bool seconds = false}) {
   final ms = switch (value) {
     final String text => DateTime.tryParse(text.trim())?.millisecondsSinceEpoch,
-    final num number when number > 0 && (seconds ? number * 1000 : number) <= maxEpochMillis =>
-      (seconds ? number * 1000 : number).round(),
+    final num number when number > 0 && (seconds ? number * 1000 : number) <= maxEpochMillis => (seconds ? number * 1000 : number).round(),
     _ => null,
   };
   return ms == null || ms <= 0 ? null : ms;

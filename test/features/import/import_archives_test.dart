@@ -65,7 +65,10 @@ void main() {
       final preview = await readImport(opened.text, detectImport(opened.text)!, now: 1, leftOut: opened.leftOut);
 
       expect(
-        [for (final skip in preview.skips) if (skip.reason == SkipReason.file) skip.detail ?? skip.title],
+        [
+          for (final skip in preview.skips)
+            if (skip.reason == SkipReason.file) skip.detail ?? skip.title,
+        ],
         ['lease.pdf', 'DEF__recovery.pdf'],
       );
     });

@@ -298,8 +298,7 @@ class KmSpaceSync {
   }) : owner = _spaceOwner(space),
        manifestCrypto = manifestCrypto ?? RealSpaceManifestCrypto(suite: SigSuite.fromPublicKeyLength(account.sig1PublicKey.length)),
        signRecord =
-           signRecord ??
-           ((entry, key) => signChainEntry(entry, key, suite: SigSuite.fromPublicKeyLength(account.sig1PublicKey.length)));
+           signRecord ?? ((entry, key) => signChainEntry(entry, key, suite: SigSuite.fromPublicKeyLength(account.sig1PublicKey.length)));
 
   final KmConnection connection;
   final Uri server;
@@ -1057,13 +1056,8 @@ class KmSpaceSync {
     }
   }
 
-  /// Whether the server holds a revision of [item] that this phone refused (newer than, or swapped at, the accepted one).
-  bool _refused(KmCachedItem item) {
-    final refused = item.extra[_refusedKey];
-    return refused is int && refused >= item.revision;
-  }
-
-  /// Whether that revision is newer than the accepted one, which this phone then can't write over.
+  /// Whether the server holds a revision of [item] this phone refused that is newer than the accepted one, which this phone
+  /// then can't write over.
   bool _refusedNewer(KmCachedItem item) {
     final refused = item.extra[_refusedKey];
     return refused is int && refused > item.revision;
@@ -2013,13 +2007,7 @@ class KmSpaceSync {
   /// may make it: confirmed, with edit on its collection and on the one of the [accepted] copy, under the key the chain
   /// records for them. Another copy at the listed revision is a swap, whoever signed it, and an item that doesn't open never
   /// takes the place of one that did.
-  Future<bool> _signedUnlisted(
-    SpaceState chain,
-    KmWireItem? wire,
-    KmCachedItem copy,
-    KmCachedItem? accepted,
-    ManifestEntry? entry,
-  ) async {
+  Future<bool> _signedUnlisted(SpaceState chain, KmWireItem? wire, KmCachedItem copy, KmCachedItem? accepted, ManifestEntry? entry) async {
     if (wire == null || wire.held || (entry != null && entry.revision >= wire.revision)) {
       return false;
     }
@@ -2240,7 +2228,8 @@ class KmSpaceSync {
       // Where the accepted copy is, so another device's move is followed; the scope state says where only for an entry the
       // server doesn't hold, and for one moved here
       final kept = cached != null && !cached.deleted ? cached.extra[_collectionKey] as String? : null;
-      final collection = (moved.contains(id) ? collections[id] : kept) ?? collections[id] ?? (cached?.extra[_collectionKey] as String?) ?? fallback;
+      final collection =
+          (moved.contains(id) ? collections[id] : kept) ?? collections[id] ?? (cached?.extra[_collectionKey] as String?) ?? fallback;
       if (collection == null) {
         continue;
       }
@@ -2308,10 +2297,8 @@ class KmSpaceSync {
       final sealed = [for (final write in chunk) await _seal(write, crypto, keyring)];
       final sentById = {for (final item in sealed) item.id: item};
       // Every write is signed by this account (docs/crypto.md, "Signed item writes"), a batch at a time
-      final signed = await KmItemSigner.of(account).signedAll(
-        [for (final item in sealed) KmWireItem.of(item, collectionId: byId[item.id]!.collection)],
-        owner: owner.toWire(),
-      );
+      final signed = await KmItemSigner.of(account)
+          .signedAll([for (final item in sealed) KmWireItem.of(item, collectionId: byId[item.id]!.collection)], owner: owner.toWire());
       await _remember(work, sentById.values);
       final answer = await connection.call(
         (token) => _api.call(

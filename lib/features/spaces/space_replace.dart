@@ -68,7 +68,8 @@ class KeyReplacementError implements Exception {
   final Set<String> items;
 
   @override
-  String toString() => 'KeyReplacementError(${problem.name}${detail != null ? ': $detail' : ''}${items.isEmpty ? '' : ': ${items.join(', ')}'})';
+  String toString() =>
+      'KeyReplacementError(${problem.name}${detail != null ? ': $detail' : ''}${items.isEmpty ? '' : ': ${items.join(', ')}'})';
 }
 
 /// The packed names of a `keys` record that replaces the space key: `n × (u8(type) ‖ id (16) ‖ SHA-256(sealed name)

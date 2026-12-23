@@ -265,20 +265,22 @@ class _FakeSpaceServer {
           );
         }
         final deleted = raw['deleted'] == true;
-        final next = _StoredSpaceItem(
-          id: id,
-          owner: raw['owner']! as String,
-          kind: raw['kind']! as String,
-          collectionId: raw['collectionId']! as String,
-          revision: raw['revision']! as int,
-          keyVersion: raw['keyVersion']! as int,
-          seq: nextSeq(),
-          ciphertext: deleted ? null : b64urlDecode(raw['ciphertext']! as String),
-          itemKey: deleted ? null : b64urlDecode(raw['itemKey']! as String),
-          held: false,
-        )..signature = {
-          for (final name in const ['writer', 'writerKeyVersion', 'writeSignature']) name: ?raw[name],
-        };
+        final next =
+            _StoredSpaceItem(
+                id: id,
+                owner: raw['owner']! as String,
+                kind: raw['kind']! as String,
+                collectionId: raw['collectionId']! as String,
+                revision: raw['revision']! as int,
+                keyVersion: raw['keyVersion']! as int,
+                seq: nextSeq(),
+                ciphertext: deleted ? null : b64urlDecode(raw['ciphertext']! as String),
+                itemKey: deleted ? null : b64urlDecode(raw['itemKey']! as String),
+                held: false,
+              )
+              ..signature = {
+                for (final name in const ['writer', 'writerKeyVersion', 'writeSignature']) name: ?raw[name],
+              };
         items[id] = next;
         stored.add(next);
         batchWrites.add(write);
@@ -1103,7 +1105,11 @@ void main() {
   /// One listed item of [everyone] on the server, at revision 1.
   Future<String> listedLogin(_SpaceRig rig, String entryId, {Uint8List? sealedUnder}) async {
     final itemId = kmItemId(entryId, rig.owner);
-    final sealed = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-1'), revision: 1, key: sealedUnder);
+    final sealed = await rig.sealLogin(
+      _login(entryId, name: 'Mail', password: 'pw-1'),
+      revision: 1,
+      key: sealedUnder,
+    );
     rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: sealed);
     rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: sealed.ciphertext)]);
     return itemId;
@@ -1145,7 +1151,12 @@ void main() {
     final everyoneItem = kmItemId(uuid(0x133), rig.owner);
     final financeItem = kmItemId(uuid(0x134), rig.owner);
     final a = await rig.sealLogin(_login(uuid(0x133), name: 'A', password: 'a'), revision: 1);
-    final b = await rig.sealLogin(_login(uuid(0x134), name: 'B', password: 'b'), revision: 1, key: financeKey, into: finance);
+    final b = await rig.sealLogin(
+      _login(uuid(0x134), name: 'B', password: 'b'),
+      revision: 1,
+      key: financeKey,
+      into: finance,
+    );
     rig.server.putSealed(id: everyoneItem, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
     rig.server.putSealed(id: financeItem, kind: KmKind.login, collectionId: finance, revision: 1, sealed: b);
     rig.server.setManifest(alice, 1, [
@@ -1258,11 +1269,11 @@ void main() {
   /// Signs the server's copy of [itemId] as a write of [writer]'s, whose private key is [privateKey].
   Future<void> signStored(_SpaceRig rig, String itemId, Person writer, Uint8List privateKey) async {
     final stored = rig.server.items[itemId]!;
-    final signed = await KmItemSigner(accountId: writer.id, keyVersion: writer.keyVersion, privateKey: privateKey).signed(
-      KmWireItem.fromJson(stored.toJson()),
-      owner: rig.owner.toWire(),
-      collectionId: stored.collectionId,
-    );
+    final signed = await KmItemSigner(
+      accountId: writer.id,
+      keyVersion: writer.keyVersion,
+      privateKey: privateKey,
+    ).signed(KmWireItem.fromJson(stored.toJson()), owner: rig.owner.toWire(), collectionId: stored.collectionId);
     stored.signature = {
       'writer': signed.writer,
       'writerKeyVersion': signed.writerKeyVersion,
@@ -1272,7 +1283,9 @@ void main() {
 
   test('every item a run writes carries a write signature of this account', () async {
     final rig = await newRig();
-    rig.local = Lists(logins: [_login(uuid(0x13a), name: 'Mail', password: 'pw-1')]);
+    rig.local = Lists(
+      logins: [_login(uuid(0x13a), name: 'Mail', password: 'pw-1')],
+    );
 
     await rig.runSync();
 
@@ -1331,7 +1344,9 @@ void main() {
   test('a note another client wrote without the members this one adds is not written again', () async {
     final rig = await newRig();
     final noteId = uuid(0x13d);
-    await listed(rig, [(KmKind.note, {'id': noteId, 'text': 'from the web'})]);
+    await listed(rig, [
+      (KmKind.note, {'id': noteId, 'text': 'from the web'}),
+    ]);
 
     final first = await rig.runSync();
     rig.local = Lists(notes: first.doc.notes);
@@ -1393,7 +1408,11 @@ void main() {
     final good = kmItemId(uuid(0x142), rig.owner);
     final garbage = kmItemId(uuid(0x143), rig.owner);
     final a = await rig.sealLogin(_login(uuid(0x142), name: 'Mail', password: 'pw-1'), revision: 1);
-    final b = await rig.sealLogin(_login(uuid(0x143), name: 'Junk', password: 'junk'), revision: 1, key: everyoneKeyV2);
+    final b = await rig.sealLogin(
+      _login(uuid(0x143), name: 'Junk', password: 'junk'),
+      revision: 1,
+      key: everyoneKeyV2,
+    );
     rig.server.putSealed(id: good, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
     rig.server.putSealed(id: garbage, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: b);
     rig.server.setManifest(bob, 1, [
@@ -1417,12 +1436,7 @@ void main() {
     expect(rig.server.appended, isEmpty);
 
     // Naming the item that opens as well doesn't hold it
-    final outcome = await rig.sync.replaceKeys(
-      now: rig.nowMs,
-      readNames: names,
-      makeKey: newKeys,
-      holdUnreadable: {...unreadable, good},
-    );
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys, holdUnreadable: {...unreadable, good});
 
     expect(rig.server.appended.single['held'], [garbage]);
     expect(outcome.held, 1);

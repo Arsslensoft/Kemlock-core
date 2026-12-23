@@ -299,8 +299,7 @@ final class SpaceState {
         {'id': group.id, 'nameHash': _text(group.nameHash), 'nameVersion': group.nameVersion, 'members': group.members.toList()},
     ],
     'grants': {
-      for (final MapEntry(:key, :value) in _grants.entries)
-        key: {for (final grant in value.entries) grant.key: grant.value.wire},
+      for (final MapEntry(:key, :value) in _grants.entries) key: {for (final grant in value.entries) grant.key: grant.value.wire},
     },
     'checks': {for (final MapEntry(:key, :value) in _checks.entries) key: _text(value)},
     'seals': {
@@ -413,10 +412,7 @@ final class SpaceState {
         for (final MapEntry(:key, :value) in map(json['seals']).entries)
           key: {
             for (final seal in map(value).entries)
-              seal.key: SealEntry(
-                bundleVersion: (seal.value! as List<Object?>)[0]! as int,
-                seq: (seal.value! as List<Object?>)[1]! as int,
-              ),
+              seal.key: SealEntry(bundleVersion: (seal.value! as List<Object?>)[0]! as int, seq: (seal.value! as List<Object?>)[1]! as int),
           },
       }
       .._commitments = {

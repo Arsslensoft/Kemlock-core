@@ -105,8 +105,7 @@ class SpaceChainClient {
       final bool hasMore;
       final int? last;
       final raw = await connection.call(
-        (token) =>
-            _api.callValue('GET', server, '/spaces/$safeSpace/chain', token: token, query: query, maxBytes: maxChainAnswerBytes),
+        (token) => _api.callValue('GET', server, '/spaces/$safeSpace/chain', token: token, query: query, maxBytes: maxChainAnswerBytes),
       );
       // An answer without `more` is the whole chain: a server without pages
       if (raw case {'records': final Object? items, 'more': final bool more}) {

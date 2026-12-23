@@ -94,7 +94,8 @@ class VaultKey implements Trashable<VaultKey> {
       ..._keys,
       if (json['card'] is Map) 'card',
       if (json['expiresOn'] is String) 'expiresOn',
-      if (json['favorite'] is bool) 'favorite', if (json['notes'] is String) 'notes',
+      if (json['favorite'] is bool) 'favorite',
+      if (json['notes'] is String) 'notes',
     }),
   );
 

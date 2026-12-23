@@ -285,7 +285,10 @@ class OtpAccount implements Trashable<OtpAccount> {
     links: links ?? this.links,
     fields: fields ?? this.fields,
     extra: extraSetting(
-      extraWithUrls(type == keep ? extra : ({...extra}..remove('type')), (websites: this.websites, uris: this.uris), _changed(websites, uris)),
+      extraWithUrls(type == keep ? extra : ({...extra}..remove('type')), (
+        websites: this.websites,
+        uris: this.uris,
+      ), _changed(websites, uris)),
       links: links != null,
       fields: fields != null,
     ),
