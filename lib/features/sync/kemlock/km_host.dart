@@ -61,9 +61,9 @@ abstract interface class KmFlushedValues implements KmVaultValues {
   Future<void> flush();
 }
 
-/// The account's cache in [values].
-KmCacheStore kmCacheStore(KmVaultValues values) =>
-    KmCacheStore(keyKemlockCache, load: values.load, save: values.save, flush: values is KmFlushedValues ? values.flush : null);
+/// The account's cache in [values], or the one of a space kept under [key].
+KmCacheStore kmCacheStore(KmVaultValues values, [String key = keyKemlockCache]) =>
+    KmCacheStore(key, load: values.load, save: values.save, flush: values is KmFlushedValues ? values.flush : null);
 
 /// Forgets the account's cache and what a run cut short had noted beside it.
 void kmForgetCache(KmVaultValues values) => [keyKemlockCache, kmSentKey(keyKemlockCache)].forEach(values.remove);
