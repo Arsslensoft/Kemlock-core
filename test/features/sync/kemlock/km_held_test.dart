@@ -182,4 +182,25 @@ void main() {
     expect(w.phone.ids, [_a, _c]);
     expect(KmScopeSync.heldIn(w.phone.cache).single.id, _b);
   });
+
+  test('a held item is released though another device’s manifest was stored first', () async {
+    final w = _world([_a]);
+    await w.phone.run();
+    final write = await _write(w.phone.crypto as SigningKmCrypto, _c, signed: false);
+    w.server.write(id: _c, kind: 'otp', revision: 1, ciphertext: write.ciphertext, itemKey: write.itemKey);
+    await w.phone.run();
+    var refused = false;
+    w.server.respond = (request) async {
+      if (!refused && request.method == 'PUT' && request.url.path.contains('/manifests/')) {
+        refused = true;
+        return w.server.problem(409, 'stale-manifest');
+      }
+      return w.server.handle(request);
+    };
+
+    await w.phone.scope.releaseHeld(_c, keep: true, now: w.clock.tick());
+
+    expect(_published(w.server).entryFor(uuidBytes(_c))!.revision, 2);
+    expect(KmScopeSync.heldIn(w.phone.cache), isEmpty);
+  });
 }

@@ -324,7 +324,7 @@ class KmScopeSync {
       ),
       cached,
     );
-    await _signManifest(work);
+    await _signAfterWrite(work, stored, min(now, lastSyncAt ?? now), now);
     await _store(work, now);
     return result;
   }
@@ -384,7 +384,7 @@ class KmScopeSync {
       final copy = keep ? _keepable(item) ?? (throw const KmHeldError(KmHeldProblem.cantKeep)) : null;
       final write = _Write(id: id, kind: copy?.kind ?? item.kind, revision: item.revision + 1, expected: item.revision, json: copy?.json);
       await _send(work, [write], now);
-      await _signManifest(work);
+      await _signAfterWrite(work, stored, min(now, lastSyncAt ?? now), now);
       await _store(work, now);
     } finally {
       _matching?.dispose();
@@ -1062,6 +1062,18 @@ class KmScopeSync {
       return ManifestRecord(Manifest.parse(bytes));
     } on MalformedException {
       return null;
+    }
+  }
+
+  /// [_signManifest] after a write outside a run: another device's manifest stored meanwhile is read first, so the
+  /// write that was stored is listed and the call doesn't fail for it.
+  Future<void> _signAfterWrite(KmCache work, KmCache stored, int seenAt, int now) async {
+    try {
+      await _signManifest(work);
+    } on KmError catch (e) {
+      if (e.problem != KmProblem.stale) rethrow;
+      await _readAndCheck(work, stored, seenAt, now);
+      await _signManifest(work);
     }
   }
 
