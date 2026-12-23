@@ -30,6 +30,10 @@ const kmAcceptedKey = 'accepted';
 /// The key of a cached item's extra that says the server no longer has it at all ([KmCachedItem.forgotten]).
 const kmForgottenKey = 'forgotten';
 
+/// The key of a cached item's extra that holds its owner when that isn't the vault: the server's delta covers the
+/// account's spaces too.
+const kmOwnerKey = 'foreignOwner';
+
 /// One item as this phone holds it.
 class KmCachedItem {
   const KmCachedItem({
@@ -93,6 +97,12 @@ class KmCachedItem {
   /// Deleted so long ago that the server dropped the deletion too: it is gone from what the server holds, so a write of
   /// its id creates it, and no manifest lists it.
   bool get forgotten => extra[kmForgottenKey] == true;
+
+  /// An item of another owner than the vault's.
+  bool get foreign => extra.containsKey(kmOwnerKey);
+
+  /// Whether this vault's manifest has nothing to say of the item: it is [forgotten] or [foreign].
+  bool get outsideManifest => forgotten || foreign;
 
   /// Whether the entry takes part in the merge: live, readable and listed.
   bool get applied => !deleted && !opaque && heldSince == null && entry != null;

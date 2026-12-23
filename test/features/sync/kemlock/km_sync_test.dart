@@ -623,6 +623,8 @@ void main() {
 
       expect(result.skipped, 1);
       expect(phone.ids, isEmpty);
+      expect(phone.cache.items[_c]!.heldSince, isNull, reason: 'not this vault’s to hold');
+      expect(KmScopeSync.heldIn(phone.cache), isEmpty);
     });
   });
 

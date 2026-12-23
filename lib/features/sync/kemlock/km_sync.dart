@@ -327,7 +327,7 @@ class KmScopeSync {
         .recordingAll(
           answer: [
             for (final MapEntry(:key, :value) in work.items.entries)
-              if (value.deleted && value.heldSince == null && !value.forgotten)
+              if (value.deleted && value.heldSince == null && !value.outsideManifest)
                 ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
           ],
           now: at,
@@ -342,8 +342,10 @@ class KmScopeSync {
   static List<KmHeldItem> heldIn(KmCache cache) {
     final held = <KmHeldItem>[];
     for (final MapEntry(:key, :value) in cache.items.entries) {
-      if (value.heldSince == null || value.kind == KmKind.spaceAnchors) continue;
+      if (value.heldSince == null || value.kind == KmKind.spaceAnchors || value.foreign) continue;
       final keep = _keepable(value);
+      // Nothing the person could judge or keep: it is never applied, and counts among the skipped
+      if (keep == null && value.opaque) continue;
       String? name;
       for (final member in const ['name', 'title', 'issuer', 'label', 'rpName', 'rpId']) {
         if (keep?.json[member] case final String text when text.isNotEmpty) {
@@ -496,7 +498,7 @@ class KmScopeSync {
         .recordingAll(
           answer: [
             for (final MapEntry(:key, :value) in work.items.entries)
-              if (value.deleted && value.heldSince == null && !value.forgotten)
+              if (value.deleted && value.heldSince == null && !value.outsideManifest)
                 ServerItemState.tombstone(itemId: uuidBytes(key), revision: value.revision),
           ],
           now: at,
@@ -634,7 +636,7 @@ class KmScopeSync {
         return siblings;
       }
       for (final item in page.items) {
-        pulled[item.id] = item;
+        if (item.owner == crypto.owner.toWire()) pulled[item.id] = item;
         await _apply(work, item, seenAt, now, reopen);
       }
       work.cursor = page.cursor;
@@ -653,7 +655,7 @@ class KmScopeSync {
   void _forget(KmCache work, Map<String, KmWireItem> pulled, int seenAt, int now) {
     for (final id in [...work.items.keys]) {
       final item = work.items[id]!;
-      if (item.deleted || pulled.containsKey(id)) continue;
+      if (item.deleted || item.foreign || pulled.containsKey(id)) continue;
       if (item.entryId == null || item.heldSince != null) {
         work.items.remove(id);
         continue;
@@ -678,6 +680,19 @@ class KmScopeSync {
     final cached = work.items[wire.id];
     final existing = cached == null || cached.forgotten ? null : cached;
     final sum = wire.deleted ? '' : b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
+    // Not of this vault: kept aside, never judged by this vault's manifest, and never over an item of the vault's own
+    if (wire.owner != crypto.owner.toWire()) {
+      if (existing != null && !existing.foreign) return;
+      work.items[wire.id] = KmCachedItem(
+        revision: wire.revision,
+        kind: wire.kind,
+        keyVersion: wire.keyVersion,
+        hash: sum,
+        opaque: true,
+        extra: {kmOwnerKey: wire.owner},
+      );
+      return;
+    }
     if (existing != null) {
       // An older revision than this phone holds: the server rolled the item back
       if (wire.revision < existing.revision) {
@@ -913,7 +928,7 @@ class KmScopeSync {
     }
     final answer = [
       for (final MapEntry(:key, :value) in work.items.entries)
-        if (!value.forgotten)
+        if (!value.outsideManifest)
         ServerItemState(
           itemId: uuidBytes(key),
           revision: value.revision,
@@ -1012,7 +1027,7 @@ class KmScopeSync {
       counter: (record?.counter ?? 0) + 1,
       entries: [
         for (final MapEntry(:key, :value) in work.items.entries)
-          if (value.heldSince == null && !value.forgotten)
+          if (value.heldSince == null && !value.outsideManifest)
             ManifestEntry(
               itemId: uuidBytes(key),
               revision: value.revision,

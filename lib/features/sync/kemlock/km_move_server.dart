@@ -157,12 +157,27 @@ class KmMoveServer {
   }
 
   Future<KmCachedItem> _open(KmWireItem wire) async {
+    final foreign = wire.owner != crypto.owner.toWire();
     if (wire.deleted) {
-      return KmCachedItem(revision: wire.revision, kind: wire.kind, keyVersion: wire.keyVersion, hash: '', deletedAt: wire.deletedAt);
+      return KmCachedItem(
+        revision: wire.revision,
+        kind: wire.kind,
+        keyVersion: wire.keyVersion,
+        hash: '',
+        deletedAt: wire.deletedAt,
+        extra: {if (foreign) kmOwnerKey: wire.owner},
+      );
     }
     final sum = b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
-    KmCachedItem opaque() => KmCachedItem(revision: wire.revision, kind: wire.kind, keyVersion: wire.keyVersion, hash: sum, opaque: true);
-    if (wire.owner != crypto.owner.toWire() || !wire.isKem1 || !kmKnowsKind(wire.kind)) return opaque();
+    KmCachedItem opaque() => KmCachedItem(
+      revision: wire.revision,
+      kind: wire.kind,
+      keyVersion: wire.keyVersion,
+      hash: sum,
+      opaque: true,
+      extra: {if (foreign) kmOwnerKey: wire.owner},
+    );
+    if (foreign || !wire.isKem1 || !kmKnowsKind(wire.kind)) return opaque();
     try {
       final json = jsonDecode(utf8.decode(await crypto.openItem(wire.toKem1())));
       if (!kmReadable(wire.kind, json, wire.id, crypto.owner)) return opaque();
