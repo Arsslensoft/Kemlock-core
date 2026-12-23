@@ -107,6 +107,11 @@ enum SpaceManifestProblem {
 
   /// The server no longer has the manifest this device held.
   vanished,
+
+  /// Signed by a former writer, on a device that holds no manifest, while the space has items under keys made since they
+  /// could write: the space went on after them, so this may be made up. It clears once a member who may write syncs a
+  /// change from a device that holds the space, or finishes the key replacement there, which signs a new manifest.
+  formerSigner,
 }
 
 /// What checking the server's manifest found.
@@ -168,6 +173,7 @@ Future<SpaceManifestCheck> checkSpaceManifest({
   required Iterable<ServerItemState> answer,
   required SpaceManifestCrypto crypto,
   bool recordByFormer = false,
+  Iterable<({String collection, int keyVersion})> servedKeys = const [],
 }) async {
   Manifest? candidate;
   var byFormer = false;
@@ -202,6 +208,15 @@ Future<SpaceManifestCheck> checkSpaceManifest({
     }
     if (candidate.owner != owner) {
       return _refused(record, owner, SpaceManifestProblem.malformed, 'a manifest of another owner');
+    }
+    // With nothing to compare it with, a former writer's manifest is believed only where a replacement that stopped would
+    // leave the space: nothing under a key made since
+    final since = signer?.replacedKeys;
+    if (byFormer &&
+        record == null &&
+        since != null &&
+        servedKeys.any((item) => state.collections.containsKey(item.collection) && item.keyVersion >= (since[item.collection] ?? 0))) {
+      return _refused(record, owner, SpaceManifestProblem.formerSigner, '${fetched.signer} could no longer write when items here were made');
     }
   } else if (record != null) {
     return _refused(record, owner, SpaceManifestProblem.vanished, 'the server no longer has the manifest it had');

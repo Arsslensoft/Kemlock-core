@@ -1946,6 +1946,11 @@ class KmSpaceSync {
       answer: answer,
       crypto: manifestCrypto,
       recordByFormer: stored.extra[_formerManifestKey] == true,
+      servedKeys: [
+        for (final id in {...work.items.keys, ...work.staged.keys})
+          if ((work.staged[id] ?? work.items[id])! case final item)
+            if (item.extra[_collectionKey] case final String collection) (collection: collection, keyVersion: item.keyVersion),
+      ],
     );
     if (check.problem != null) {
       throw SpaceSyncError(SpaceSyncIssue.older, manifest: check.problem, detail: check.detail);
