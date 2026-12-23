@@ -62,6 +62,7 @@ void main() {
       'id': '3f2c9a71-e4b0-4856-8a00-0000000000a1',
       'owner': 'user:00000000-0000-4000-8000-000000000001',
       'kind': 'otp',
+      'format': 'kem1',
       'revision': 1,
       'keyVersion': 1,
       'deleted': false,

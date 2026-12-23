@@ -235,7 +235,7 @@ void main() {
       const ScopeState(known: []),
       now: now,
     );
-    final backup = {for (final item in rig.server.items.values) item.id: (item.revision, item.ciphertext, item.itemKey)};
+    final backup = {for (final item in rig.server.items.values) item.id: (item.revision, item.ciphertext, item.itemKey, item.signature)};
     final second = await rig.host.sync(
       kmTarget,
       Lists(accounts: [kept, added]),
@@ -244,11 +244,12 @@ void main() {
     );
     rig.server.items.removeWhere((id, _) => !backup.containsKey(id));
     for (final item in rig.server.items.values) {
-      final (revision, ciphertext, itemKey) = backup[item.id]!;
+      final (revision, ciphertext, itemKey, signature) = backup[item.id]!;
       item
         ..revision = revision
         ..ciphertext = ciphertext
-        ..itemKey = itemKey;
+        ..itemKey = itemKey
+        ..signature = signature;
     }
     rig.server
       ..manifest = null
