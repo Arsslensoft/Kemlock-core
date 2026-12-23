@@ -2175,19 +2175,28 @@ class KmSpaceSync {
       entry.revision == item.extra[_refusedKey] &&
       b64urlEncode(entry.ciphertextHash) == item.extra[_refusedHashKey];
 
-  /// What a manifest this phone signs says of [item], or null when it leaves it out.
+  /// What a manifest this phone signs says of [item], or null when it leaves it out: only an item no manifest listed and
+  /// this phone never accepted.
   ServerItemState? _listing(String id, KmCachedItem item, Manifest? previous) {
+    ServerItemState state(int revision, String sum) => ServerItemState(
+      itemId: uuidBytes(id),
+      revision: revision,
+      ciphertextHash: sum.isEmpty ? Uint8List(32) : b64urlDecode(sum),
+      deleted: sum.isEmpty,
+    );
     if (item.heldSince == null) {
       final refused = item.extra[_refusedListedKey] == true;
-      final sum = refused ? item.extra[_refusedHashKey]! as String : item.hash;
-      return ServerItemState(
-        itemId: uuidBytes(id),
-        revision: refused ? item.extra[_refusedKey]! as int : item.revision,
-        ciphertextHash: sum.isEmpty ? Uint8List(32) : b64urlDecode(sum),
-        deleted: sum.isEmpty,
+      return state(
+        refused ? item.extra[_refusedKey]! as int : item.revision,
+        refused ? item.extra[_refusedHashKey]! as String : item.hash,
       );
     }
-    final listed = item.extra[_heldKey] == true ? previous?.entryFor(uuidBytes(id)) : null;
+    // A held item keeps the entry the last manifest had, or the copy this phone accepted where that says nothing or less.
+    // Left out, the server could withhold it from a device that never had it, or hand that device an older copy
+    final listed = previous?.entryFor(uuidBytes(id));
+    if (item.extra[_unacceptedKey] != true && (listed == null || item.revision > listed.revision)) {
+      return state(item.revision, item.hash);
+    }
     return listed == null
         ? null
         : ServerItemState(itemId: listed.itemId, revision: listed.revision, ciphertextHash: listed.ciphertextHash, deleted: listed.deleted);
@@ -2249,8 +2258,8 @@ class KmSpaceSync {
   }
 
   /// Signs one manifest of every item of the space, above every counter this phone saw, and sends it after the last
-  /// batch. Held items are not listed: this phone doesn't vouch for what no permitted signer listed. A server-held item
-  /// keeps the entry the last verified manifest had for it, so a device that has that revision doesn't find it unlisted.
+  /// batch. The newer copy of a held item is never listed: this phone doesn't vouch for what no permitted signer listed
+  /// ([_listing]).
   Future<void> _signManifest(KmCache work) async {
     final record = _record(work);
     // What a former writer's manifest lists is never signed on: only what this phone accepted is

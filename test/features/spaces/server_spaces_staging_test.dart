@@ -1686,4 +1686,25 @@ void main() {
     expect(outcome.rewritten, 1);
     expect(rig.server.items[forged]!.keyVersion, 1);
   });
+
+  test('an item held for a write nobody listed stays in the manifest this phone signs', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x14f);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+    final madeUp = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'made-up', updatedAt: 2000), revision: 2);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: madeUp);
+    await rig.runSync();
+    expect(rig.cache.items[itemId]!.heldSince, isNotNull);
+
+    rig.local = Lists(
+      logins: [
+        ...rig.local.logins,
+        _login(uuid(0x150), name: 'Other', password: 'other', updatedAt: rig.nowMs),
+      ],
+    );
+    await rig.runSync();
+
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 1);
+  });
 }
