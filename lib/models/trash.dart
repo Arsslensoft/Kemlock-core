@@ -57,11 +57,12 @@ extension TrashableItem<T extends Trashable<T>> on T {
     null => false,
   };
 
-  /// A copy moved to the Trash [at], stamped as changed [at]. An item already in the Trash is returned as it is.
-  T movedToTrash(int at) => isTrashed ? this : withTrashedAt(at).stamped(at);
+  /// A copy moved to the Trash [at], stamped as changed [at] (or just after its own date, [changeStamp]). An item
+  /// already in the Trash is returned as it is.
+  T movedToTrash(int at) => isTrashed ? this : withTrashedAt(at).stamped(changeStamp(at, changedAt));
 
-  /// A copy taken out of the Trash, stamped as changed [at]. A live item is returned as it is.
-  T restoredFromTrash(int at) => isTrashed ? withTrashedAt(null).stamped(at) : this;
+  /// A copy taken out of the Trash, stamped as movedToTrash stamps. A live item is returned as it is.
+  T restoredFromTrash(int at) => isTrashed ? withTrashedAt(null).stamped(changeStamp(at, changedAt)) : this;
 }
 
 /// The live items of [items], the ones outside the Trash, in their order.

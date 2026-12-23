@@ -44,7 +44,7 @@ const _dayMs = 24 * 60 * 60 * 1000;
 /// How far ahead of this device's clock another device's change or deletion date may be and still be believed: a bigger
 /// lead is a wrong clock or a hostile writer, and would out-date every later edit and deletion. Dates past it are read as
 /// this far ahead.
-const _maxClockSkewMs = 5 * 60 * 1000;
+const _maxClockSkewMs = maxClockSkewMs;
 
 /// The furthest epoch ms ahead of [now] (the current clock by default) that another device's timestamp is believed.
 int _skewCeiling(int? now) => (now ?? DateTime.now().millisecondsSinceEpoch) + _maxClockSkewMs;
@@ -298,7 +298,10 @@ Object? _sortKeys(Object? value) => switch (value) {
 };
 
 /// Marks every entry in [next] that is new or differs from its copy in
-/// [previous] as changed [now] (epoch ms, the current time by default).
+/// [previous] as changed [now] (epoch ms, the current time by default), or
+/// just after that copy's own date when this device's clock is behind it, so
+/// a change made on top of a copy is never older than the copy (a lead past
+/// the clock skew the merge believes doesn't count).
 /// Called on every change the user makes, so sync knows what's newer. An
 /// entry that didn't change is returned as it was.
 List<T> stampChanged<T extends VaultEntry<T>>(List<T> next, List<T> previous, {int? now}) {
@@ -311,7 +314,7 @@ List<T> stampChanged<T extends VaultEntry<T>>(List<T> next, List<T> previous, {i
         entry
       else if (was[entry.id] case final old?)
         // A change to an item that was there: what it held goes among its earlier versions (lib/models/item_history.dart)
-        keepingChange(entry.stamped(at), old, at: at)
+        keepingChange(entry.stamped(changeStamp(at, old.changedAt)), old, at: at)
       else
         entry.stamped(at),
   ];
@@ -459,6 +462,7 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other, {required int ceil
   int? now,
   Object? anchors,
   Map<String, int>? deletedAt,
+  Map<String, int>? seenChanges,
 }) {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   final remoteTombs = remote?.deleted ?? const <Tombstone>[];
@@ -482,9 +486,15 @@ Future<VaultKey> _combineKey(VaultKey winner, VaultKey other, {required int ceil
   final trashedThere = _trashedChanges(remote);
   for (final id in known) {
     if (here.contains(id) || settingsIds.contains(id)) continue;
-    final trashedAt = deletedAt?[id] ?? trashedThere[id];
+    final mine = deletedAt?[id];
+    final there = trashedThere[id];
+    final trashedAt = mine ?? there;
     // Never so old that the cleaning below drops it before it deletes the server's copy: that copy would come back
-    final dated = trashedAt == null ? at : min(at, max(trashedAt, at - tombstoneTtlMs + _dayMs));
+    var dated = trashedAt == null ? at : min(at, max(trashedAt, at - tombstoneTtlMs + _dayMs));
+    // The same trashing, stamped later than it says: a device whose clock runs ahead had changed the item before
+    if (mine != null && there != null && there > mine && there - mine <= _maxClockSkewMs) dated = max(dated, min(there, ceiling));
+    // Never before the change this device last saw, which a clock behind the writer's would make it
+    if (seenChanges?[id] case final seen?) dated = max(dated, min(seen + 1, ceiling));
     tombs[id] = max(dated, tombs[id] ?? 0);
   }
 

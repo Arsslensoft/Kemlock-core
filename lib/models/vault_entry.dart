@@ -1,4 +1,14 @@
+import 'dart:math' show max, min;
+
 import 'item_link.dart';
+
+/// How far ahead of this device's clock another device's change or deletion date may be and still be believed.
+const maxClockSkewMs = 5 * 60 * 1000;
+
+/// The date of a change made at [now] to a copy dated [previous] (epoch ms): [now], or just after [previous] when this
+/// device's clock is behind it, so a change made on top of a copy is never older than the copy; a lead past
+/// [maxClockSkewMs] doesn't count.
+int changeStamp(int now, int previous) => max(now, min(previous + 1, now + maxClockSkewMs));
 
 /// What every kind of entry in a vault shares: accounts, backup services,
 /// and the kinds added after them. Sync merges, stamps and moves entries

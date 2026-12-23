@@ -431,6 +431,12 @@ class KmScopeSync {
       remote,
       now: now,
       deletedAt: state.deletedAt,
+      // The copies this phone had already seen when it deleted them: the deletion is not older than they are
+      seenChanges: {
+        for (final MapEntry(:key, :value) in stored.items.entries)
+          if (value.applied && work.items[key]?.revision == value.revision)
+            if (asInt(value.entry!['updatedAt']) ?? asInt(value.entry!['addedAt']) case final changed?) value.entryId!: changed,
+      },
     );
     // An item new here names no file of another owner's item
     final mergedDoc = kmWithoutForeignFiles(merged.doc, isNew: (id) => _isNew(work, kmItemId(id, owner)));
