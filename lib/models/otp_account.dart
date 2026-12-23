@@ -62,10 +62,10 @@ class OtpAccount implements Trashable<OtpAccount> {
     digits: asInt(json['digits']) ?? 6,
     period: asInt(json['period']) ?? 30,
     counter: asInt(json['counter']),
-    pinned: asBool(json['pinned']),
+    pinned: readPinned(json),
     tags: asStrings(json['tags']),
     order: asInt(json['order']),
-    note: asOptionalString(json['note']),
+    note: readNote(json),
     noBackupCodes: asBool(json['noBackupCodes']),
     spaceId: asOptionalString(json['spaceId']),
     addedAt: asInt(json['addedAt']) ?? 0,
@@ -77,7 +77,7 @@ class OtpAccount implements Trashable<OtpAccount> {
     linkedLoginId: asOptionalString(json['linkedLoginId']),
     links: readLinks(json['links']),
     fields: readFields(json['fields']),
-    extra: extraKeysOfBody(json, {..._keys, if (json['linkedLoginId'] is String) 'linkedLoginId'}),
+    extra: extraKeysOfBody(json, {..._keys, if (json['linkedLoginId'] is String) 'linkedLoginId', if (json['favorite'] is bool) 'favorite', if (json['notes'] is String) 'notes'}),
   );
 
   static const _keys = {

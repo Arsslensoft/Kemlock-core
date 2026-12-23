@@ -562,6 +562,41 @@ void main() {
     });
   });
 
+  group('the names the web vault used', () {
+    test('`favorite` is read as pinned and written as `pinned`', () {
+      for (final read in <Map<String, Object?> Function(Map<String, Object?>)>[
+        (body) => Login.fromJson(body).toJson(),
+        (body) => SecureNote.fromJson(body).toJson(),
+        (body) => PaymentCard.fromJson(body).toJson(),
+        (body) => Identity.fromJson(body).toJson(),
+        (body) => VaultKey.fromJson(body).toJson(),
+        (body) => OtpAccount.fromJson(body).toJson(),
+      ]) {
+        final written = read({'id': _a, 'name': 'n', 'favorite': true, 'addedAt': 1});
+        expect(written['pinned'], isTrue);
+        expect(written, isNot(contains('favorite')));
+      }
+    });
+
+    test('`notes` is read as the note, after it when both hold text, and written as `note`', () {
+      expect(Login.fromJson({'id': _a, 'notes': 'web'}).note, 'web');
+      expect(PaymentCard.fromJson({'id': _a, 'note': '', 'notes': 'web'}).note, 'web');
+      expect(Identity.fromJson({'id': _a, 'note': 'app', 'notes': 'web'}).note, 'app\n\nweb');
+      expect(VaultKey.fromJson({'id': _a, 'note': 'same', 'notes': 'same'}).note, 'same');
+      expect(OtpAccount.fromJson({'id': _a, 'notes': 'web'}).toJson(), allOf(containsPair('note', 'web'), isNot(contains('notes'))));
+      expect(Passkey.fromJson({'id': _a, 'notes': 'web'}).note, 'web');
+      expect(Contact.fromJson({'id': _a, 'notes': 'web'}).note, 'web');
+      expect(BackupService.fromJson({'id': _a, 'codes': <Object?>[], 'notes': 'web'}).note, 'web');
+    });
+
+    test('a File item keeps `favorite`, and is pinned by it or by `pinned`', () {
+      final file = VaultFile.fromJson({'id': _a, 'name': 'x', 'pinned': true, 'file': {'id': 'f', 'name': 'x', 'key': 'k'}});
+
+      expect(file.isPinned, isTrue);
+      expect(file.toJson(), allOf(containsPair('favorite', true), isNot(contains('pinned'))));
+    });
+  });
+
   group('a File item', () {
     final body = {
       'id': _a,

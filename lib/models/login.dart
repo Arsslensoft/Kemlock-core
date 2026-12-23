@@ -108,9 +108,9 @@ class Login implements Trashable<Login> {
     websites: readWebsites(json, urls: true).websites,
     uris: readWebsites(json, urls: true).uris,
     sitesFromUrls: websitesFromUrls(json),
-    note: asOptionalString(json['note']),
+    note: readNote(json),
     tags: asStrings(json['tags']),
-    pinned: asBool(json['pinned']),
+    pinned: readPinned(json),
     spaceId: asOptionalString(json['spaceId']),
     accountId: asOptionalString(json['accountId']),
     passwordChangedAt: asInt(json['passwordChangedAt']),
@@ -122,7 +122,12 @@ class Login implements Trashable<Login> {
     trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
     links: readLinks(json['links']),
     fields: readFields(json['fields']),
-    extra: extraKeysOfBody(json, {..._keys, if (_previousPasswords(json).converted) 'passwordHistory'}),
+    extra: extraKeysOfBody(json, {
+      ..._keys,
+      if (_previousPasswords(json).converted) 'passwordHistory',
+      if (json['favorite'] is bool) 'favorite',
+      if (json['notes'] is String) 'notes',
+    }),
   );
 
   static const _keys = {

@@ -192,7 +192,7 @@ class SecureNote implements Trashable<SecureNote> {
       title: _titleOf(json),
       text: asString(json['text']),
       tags: json['tags'] is List ? (json['tags']! as List<Object?>).whereType<String>().toList() : null,
-      pinned: asBool(json['pinned']),
+      pinned: readPinned(json),
       spaceId: asOptionalString(json['spaceId']),
       addedAt: asInt(json['addedAt']) ?? 0,
       updatedAt: asInt(json['updatedAt']),
@@ -210,6 +210,7 @@ class SecureNote implements Trashable<SecureNote> {
       // A piv this version can't read stays among the keys it doesn't know.
       extra: extraKeysOfBody(json, {
         'id',
+        if (json['favorite'] is bool) 'favorite',
         'title',
         'text',
         'tags',
