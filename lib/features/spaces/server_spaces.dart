@@ -1783,11 +1783,14 @@ class KmSpaceSync {
     }
     try {
       final json = jsonDecode(utf8.decode(await crypto.openItem(wire.toKem1(), collection)));
-      // Read and written once here: a value the model can't take would otherwise fail the whole run, for every member
-      if (!kmReadable(wire.kind, json, wire.id, owner) || _asModel(wire.kind, json as Map<String, Object?>) == null) {
+      if (!kmReadable(wire.kind, json, wire.id, owner)) {
         return opaque();
       }
       final entry = json as Map<String, Object?>;
+      // Read and written once here: a value the model can't take would otherwise fail the whole run, for every member
+      if (_asModel(wire.kind, entry) == null) {
+        return opaque();
+      }
       return KmCachedItem(
         revision: wire.revision,
         kind: wire.kind,
