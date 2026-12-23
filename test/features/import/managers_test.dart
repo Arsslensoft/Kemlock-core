@@ -335,7 +335,10 @@ void main() {
       final server = result.notes[1];
       expect(server.text, 'primary');
       expect(_fields(server.fields), [('URL', 'db.example.com', CustomFieldKind.text), ('password', 'swordfish', CustomFieldKind.hidden)]);
-      expect(result.skips, [const ImportSkip('Lease', SkipReason.file), const ImportSkip('Old login', SkipReason.trashed)]);
+      expect(result.skips, [
+        const ImportSkip('Lease', SkipReason.file, detail: 'lease.pdf'),
+        const ImportSkip('Old login', SkipReason.trashed),
+      ]);
     });
 
     test('names the vault as a tag when the export holds more than one', () async {
