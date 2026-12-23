@@ -694,6 +694,9 @@ class KmApi {
   /// The most items one batch carries, the server's limit.
   static const batchSize = 500;
 
+  /// About the most bytes of one batch: the server takes 6 MiB, and a slow line should get one through in time.
+  static const batchBytes = 1024 * 1024;
+
   /// A cursor longer than this goes in the body of a POST, not in the URL.
   static const postCursorLength = 1500;
 
@@ -970,6 +973,8 @@ class KmApi {
             },
         ],
       },
+      // The answer repeats every item written
+      maxBytes: maxPageBytes,
     );
     final json = _expect(res);
     final items = json['items'];

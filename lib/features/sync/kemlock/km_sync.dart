@@ -25,7 +25,7 @@
 /// 4. diffs the merged document against the remote into puts and deletes, and
 ///    runs the removal guard (`removal_guard.dart`);
 /// 5. seals each put, signs the batch and sends `POST /kem/v1/items:batch` in chunks of up to
-///    500, each write guarded by the revision it replaces, or create-if-absent
+///    500 writes and about a MiB, each write guarded by the revision it replaces, or create-if-absent
 ///    for a new id. Ids are made on the phone, so a resent batch never
 ///    duplicates. Puts go before deletes, so a run cut short never leaves less
 ///    than it found. An item whose siblings were merged is then resolved
@@ -594,11 +594,17 @@ class KmScopeSync {
       work.cursor = null;
       full = true;
     }
+    var limit = KmApi.batchSize;
     while (true) {
       final KmSyncPage? page;
       try {
-        page = await connection.call((token) => _api.sync(server, token, since: since));
+        page = await connection.call((token) => _api.sync(server, token, since: since, limit: limit));
       } on KmError catch (e) {
+        // A page of large items: ask for fewer
+        if (e.problem == KmProblem.tooLarge && limit > 1) {
+          limit ~/= 2;
+          continue;
+        }
         // A cursor the server no longer trusts: read everything again, once
         if (e.problem == KmProblem.fullSync && since != null && !full) {
           since = null;
@@ -1082,9 +1088,9 @@ class KmScopeSync {
     if (writes.isEmpty) return false;
     final byId = {for (final write in writes) write.id: write};
     final matching = _matching;
-    for (var start = 0; start < writes.length; start += KmApi.batchSize) {
-      final chunk = writes.sublist(start, min(start + KmApi.batchSize, writes.length));
-      final sealed = [for (final write in chunk) await _seal(write)];
+    final all = [for (final write in writes) await _seal(write)];
+    for (final sealed in kmWriteBatches(all, signed: crypto is KmWriteSigning)) {
+      final chunk = [for (final write in sealed) byId[write.item.id]!];
       final sentById = {for (final entry in sealed) entry.item.id: entry.item};
       // Only a login's `cred` tags go beside its write, and none while matching is off; a write with none clears the
       // item's tags on the server

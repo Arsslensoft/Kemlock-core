@@ -82,6 +82,27 @@ Future<Map<String, KmWireItem>> kmSignWrites(KmItemCrypto crypto, Iterable<Kem1I
   return {for (final item in signed) item.id: item};
 }
 
+/// About how many bytes [item] takes in a batch, with the signature when [signed].
+int kmWriteBytes(Kem1Item item, {required bool signed}) =>
+    ((item.ciphertext?.length ?? 0) + (item.itemKey?.length ?? 0)) * 4 ~/ 3 + (signed ? 6400 : 0) + 300;
+
+/// [writes] cut, in order, into batches of at most [KmApi.batchSize] writes and about [KmApi.batchBytes], each of one
+/// write at least.
+List<List<KmWrite>> kmWriteBatches(List<KmWrite> writes, {required bool signed}) {
+  final batches = <List<KmWrite>>[];
+  var size = 0;
+  for (final write in writes) {
+    final bytes = kmWriteBytes(write.item, signed: signed);
+    if (batches.isEmpty || batches.last.length >= KmApi.batchSize || size + bytes > KmApi.batchBytes) {
+      batches.add([]);
+      size = 0;
+    }
+    batches.last.add(write);
+    size += bytes;
+  }
+  return batches;
+}
+
 /// The Kemlock API as the move's steps use it.
 class KmMoveServer {
   KmMoveServer({required this.connection, required this.server, required this.crypto, this.tags, this.beforeSend});
@@ -108,8 +129,17 @@ class KmMoveServer {
       String? since;
       String? cursor;
       try {
+        var limit = KmApi.batchSize;
         while (true) {
-          final page = await connection.call((token) => api.sync(server, token, since: since));
+          final KmSyncPage? page;
+          try {
+            page = await connection.call((token) => api.sync(server, token, since: since, limit: limit));
+          } on KmError catch (e) {
+            // A page of large items: ask for fewer
+            if (e.problem != KmProblem.tooLarge || limit == 1) rethrow;
+            limit ~/= 2;
+            continue;
+          }
           if (page == null) break;
           for (final wire in page.items) {
             items[wire.id] = await _open(wire);
@@ -151,26 +181,31 @@ class KmMoveServer {
     }
   }
 
-  /// Seals [writes] and sends them as one batch of at most [KmApi.batchSize], all or none. A stale write
-  /// throws a `stale` [KmError]; nothing was stored. Returns the items as stored.
+  /// Seals [writes], at most [KmApi.batchSize], and sends them as one batch, or several when they are large
+  /// ([KmApi.batchBytes]), each all or none. A stale write throws a `stale` [KmError]; nothing of its batch was
+  /// stored. Returns the items as stored.
   Future<List<KmWireItem>> send(List<KmMoveWrite> writes) async {
     final sealed = [for (final write in writes) await _seal(write)];
-    final sentById = {for (final entry in sealed) entry.item.id: entry.item};
     final tagged = kmWriteTags(tags, [for (final write in writes) (itemId: write.itemId, kind: write.kind, json: write.json)]);
-    await beforeSend?.call([...sentById.values]);
-    final signed = await kmSignWrites(crypto, sentById.values);
-    final items = (await connection.call((token) => api.batchTagged(server, token, sealed, tags: tagged, signed: signed))).items;
-    if (items.length != sealed.length) {
-      throw const KmError(KmProblem.server, message: 'batch answer item count mismatch');
-    }
-    final seen = <String>{};
-    for (final item in items) {
-      final sent = sentById[item.id];
-      if (sent == null || !seen.add(item.id) || !kmWireMatchesSealed(item, sent)) {
-        throw const KmError(KmProblem.server, message: 'batch answer does not match sealed write');
+    await beforeSend?.call([for (final write in sealed) write.item]);
+    final stored = <KmWireItem>[];
+    for (final batch in kmWriteBatches(sealed, signed: crypto is KmWriteSigning)) {
+      final sentById = {for (final entry in batch) entry.item.id: entry.item};
+      final signed = await kmSignWrites(crypto, sentById.values);
+      final items = (await connection.call((token) => api.batchTagged(server, token, batch, tags: tagged, signed: signed))).items;
+      if (items.length != batch.length) {
+        throw const KmError(KmProblem.server, message: 'batch answer item count mismatch');
       }
+      final seen = <String>{};
+      for (final item in items) {
+        final sent = sentById[item.id];
+        if (sent == null || !seen.add(item.id) || !kmWireMatchesSealed(item, sent)) {
+          throw const KmError(KmProblem.server, message: 'batch answer does not match sealed write');
+        }
+      }
+      stored.addAll(items);
     }
-    return items;
+    return stored;
   }
 
   Future<KmWrite> _seal(KmMoveWrite write) async {
