@@ -145,8 +145,11 @@ class _FakeSpaceServer {
   /// Set while the server fails every manifest sent to it.
   bool failManifests = false;
 
-  /// How many times the report data was asked for, which this server always fails.
+  /// How many times the report data was asked for, which this server fails unless [reportMeta] is set.
   int reportReads = 0;
+
+  /// The report data's answer, or null while the server fails to give it.
+  Map<String, Object?>? reportMeta;
 
   /// The `from` of each read of the chain.
   final chainReads = <String?>[];
@@ -256,7 +259,8 @@ class _FakeSpaceServer {
     }
     if (request.method == 'GET' && path == '$spacePrefix/report-meta') {
       reportReads++;
-      return http.Response('{}', 500);
+      final meta = reportMeta;
+      return meta == null ? http.Response('{}', 500) : _json(meta);
     }
     if (request.method == 'GET' && path == '/kem/v1/sync') {
       final since = int.tryParse(request.url.queryParameters['since'] ?? '');
@@ -1706,5 +1710,20 @@ void main() {
     await rig.runSync();
 
     expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 1);
+  });
+
+  test('a resumed replacement says the report list is left under a key nobody holds', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x151));
+    await rig.runSync();
+    // The record was taken, and the run that sent it never learnt of it
+    rig.chain
+      ..remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)])
+      ..keys(alice, [const KeyRef.space(), KeyRef.collection(everyone)]);
+    rig.server.reportMeta = {'revision': 1, 'sealed': b64urlEncode(Uint8List(48)), 'keyVersion': 1};
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names);
+
+    expect(outcome.reportStale, isTrue);
   });
 }

@@ -787,9 +787,17 @@ class KmSpaceSync {
             resealed = _resealedOutcome(await _resealReport(resealReport));
           }
         } else {
-          // Someone else replaced the keys first: the ones the chain now gives are theirs, and the server seals them to us
+          // Someone else replaced the keys first, or this record's answer was lost: the ones the chain now gives are on the
+          // server, sealed to us
           keyring = await _openKeyring(chain, me.id);
           fresh = keyring;
+          // The report settings may still be under the key this run holds, when nobody who held it got to them
+          final newSpaceKey = keyring.spaceKey;
+          final oldSpaceKey = old.spaceKey;
+          if (newSpaceKey != null && oldSpaceKey != null && chain.spaceKeyVersion > old.spaceKeyVersion) {
+            resealReport = (oldKey: oldSpaceKey, oldVersion: old.spaceKeyVersion, newKey: newSpaceKey, newVersion: chain.spaceKeyVersion);
+            resealed = _resealedOutcome(await _resealReport(resealReport));
+          }
         }
       }
       // Nothing marked is a replacement that stopped, or none: the keys opened through the chain are the new ones
@@ -894,6 +902,8 @@ class KmSpaceSync {
         resealed = _resealedOutcome(await _resealReport(resealReport));
       }
       await _readBack(work, crypto, chain);
+      // A replacement the app didn't live to see the end of leaves the report settings under a key nobody holds
+      final reportClosed = resealReport == null && await _reportClosed(chain, keyring);
       work.extra[_chainStateKey] = chain.toJson();
       await saveCache(work);
       return (
@@ -904,7 +914,7 @@ class KmSpaceSync {
             .length,
         batches: batches,
         left: chain.markedKeys,
-        reportStale: resealReport != null && !resealed,
+        reportStale: reportClosed || (resealReport != null && !resealed),
       );
     } catch (_) {
       // The new space key is in the chain and the old one is gone with this run: the report's last chance
@@ -1055,6 +1065,28 @@ class KmSpaceSync {
             opaque: true,
             extra: {_collectionKey: collection, _triedKey: true, _plainKey: b64urlEncode(plain)},
           );
+  }
+
+  /// Whether the report settings are under a space key older than the current one, which no keyring holds. Only an Owner
+  /// or Admin looks; false where they can't be read now.
+  Future<bool> _reportClosed(SpaceState chain, SpaceKeyring keyring) async {
+    final role = chain.member(account.accountId)?.role;
+    final key = keyring.spaceKey;
+    if (chain.spaceKeyVersion == 1 || key == null || (role != SpaceRole.owner && role != SpaceRole.admin)) {
+      return false;
+    }
+    try {
+      await readSpaceReportMeta(
+        connection: connection,
+        space: space,
+        spaceKeyAt: (version) => version == keyring.spaceKeyVersion ? key : null,
+      );
+      return false;
+    } on SpaceReportKeyMissing {
+      return true;
+    } on Exception {
+      return false;
+    }
   }
 
   /// Seals the space's report settings (its critical sites) again under the new space key, which the report data is bound to, so a
