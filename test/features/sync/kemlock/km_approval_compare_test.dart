@@ -2,7 +2,7 @@
 library;
 
 // A new device's side of an approval: nothing says who sealed the root key, so the account is handed out only after the
-// person typed the last group of its fingerprint.
+// person typed the two groups of its fingerprint the device picked.
 import 'package:kemlock_core/crypto/account/sealed_box.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_approvals.dart';
@@ -45,29 +45,51 @@ Future<({FakeKemlockAccountServer server, KmTestAccount account, KmApprovalCompa
   return (server: server, account: account, compare: (outcome as KmApproved).compare);
 }
 
+List<String> _typed(KmApprovalCompare compare) => [for (final group in compare.asked) compare.fingerprint.split(' ')[group - 1]];
+
 void main() {
-  test('the account is handed out for the last group of its fingerprint', () async {
+  test('the account is handed out for the two groups of its fingerprint the device asks for', () async {
     final (:server, :account, :compare) = await _approved();
     expect(compare.fingerprint.split(' '), hasLength(12));
+    expect(compare.asked, hasLength(2));
+    expect(compare.asked.first, lessThan(compare.asked.last));
+    expect(compare.asked, everyElement(inInclusiveRange(1, 12)));
 
-    final signedIn = await compare.confirm(compare.fingerprint.split(' ').last);
+    final signedIn = await compare.confirm(_typed(compare));
 
     expect(signedIn.account!.rootKey, account.root);
     expect(signedIn.session.userId, account.userId);
     expect(server.signedOut, isEmpty);
   });
 
-  test('other digits end the session and nothing is handed out', () async {
-    final (:server, account: _, :compare) = await _approved();
-    final last = compare.fingerprint.split(' ').last;
+  for (final wrong in [0, 1]) {
+    test('a wrong digit in group ${wrong + 1} of the two ends the session and nothing is handed out', () async {
+      final (:server, account: _, :compare) = await _approved();
+      final typed = _typed(compare);
+      typed[wrong] = typed[wrong] == '00000' ? '00001' : '00000';
 
-    await expectLater(
-      compare.confirm(last == '00000' ? '00001' : '00000'),
-      throwsA(isA<KmApprovalError>().having((e) => e.issue, 'issue', KmApprovalIssue.fingerprintMismatch)),
-    );
+      await expectLater(
+        compare.confirm(typed),
+        throwsA(isA<KmApprovalError>().having((e) => e.issue, 'issue', KmApprovalIssue.fingerprintMismatch)),
+      );
 
-    expect(server.signedOut, hasLength(1));
-    await expectLater(compare.confirm(last), throwsStateError, reason: 'one answer only');
+      expect(server.signedOut, hasLength(1));
+      await expectLater(compare.confirm(_typed(compare)), throwsStateError, reason: 'one answer only');
+    });
+  }
+
+  test('one group is not enough', () async {
+    final (server: _, account: _, :compare) = await _approved();
+
+    await expectLater(compare.confirm([_typed(compare).first]), throwsA(isA<KmApprovalError>()));
+  });
+
+  test('the groups asked for are picked anew each time', () async {
+    final seen = <String>{};
+    for (var i = 0; i < 8; i++) {
+      seen.add((await _approved()).compare.asked.join(','));
+    }
+    expect(seen.length, greaterThan(1));
   });
 
   test('turning it down ends the session once', () async {

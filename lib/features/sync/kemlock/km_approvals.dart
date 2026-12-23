@@ -26,6 +26,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import '../../../crypto/account/encoding.dart';
@@ -61,8 +62,8 @@ enum KmApprovalIssue {
   /// The request is older than 15 minutes, or the server says it expired.
   expired,
 
-  /// The digits typed aren't the last group of the new device's fingerprint: the keys it was given aren't the
-  /// ones the approving device shows. The session is ended.
+  /// The digits typed aren't the asked groups of the new device's fingerprint: the keys it was given aren't the
+  /// account's, or the person mistyped.
   fingerprintMismatch,
 }
 
@@ -184,24 +185,38 @@ class KmApproved extends KmApprovalOutcome {
 }
 
 /// An account opened by an approval, before anything of it is kept. The person reads the fingerprint on the approving
-/// device and types its last group here; nothing is saved or synced until [confirm] returned.
+/// device and types the groups [asked] names here; nothing is saved or synced until [confirm] returned.
 class KmApprovalCompare {
-  KmApprovalCompare._(this._signIn, this._session, this._account) : fingerprint = _account.publicBundle.fingerprintDigits;
+  KmApprovalCompare._(this._signIn, this._session, this._account)
+    : fingerprint = _account.publicBundle.fingerprintDigits,
+      asked = _pick(Random.secure());
 
   final KmSignIn _signIn;
   final KmSession _session;
   final KmAccount _account;
 
-  /// The fingerprint of the keys this device was given: 12 groups of 5 digits, separated by spaces.
+  /// The fingerprint of the keys this device was given: 12 groups of 5 digits, separated by spaces. It is not shown on
+  /// this device: the person reads the approving one.
   final String fingerprint;
+
+  /// The two groups to type, numbered from 1, in ascending order. Picked here, after the keys arrived: whoever made up
+  /// keys could not have matched groups it did not know yet.
+  final List<int> asked;
+
+  static List<int> _pick(Random random) {
+    final first = random.nextInt(12);
+    final second = (first + 1 + random.nextInt(11)) % 12;
+    return List.unmodifiable([first + 1, second + 1]..sort());
+  }
 
   var _done = false;
 
-  /// The signed-in account, when [lastGroup] is the last group of [fingerprint]. Anything else ends the session and
-  /// throws a [KmApprovalError] of [KmApprovalIssue.fingerprintMismatch]. One answer only.
-  Future<KmSignedIn> confirm(String lastGroup) async {
+  /// The signed-in account, when [groups] are the groups of [fingerprint] that [asked] names, in that order. Anything
+  /// else ends the session and throws a [KmApprovalError] of [KmApprovalIssue.fingerprintMismatch]. One answer only.
+  Future<KmSignedIn> confirm(List<String> groups) async {
     if (_done) throw StateError('the comparison was already answered');
-    if (lastGroup.trim() != fingerprint.split(' ').last) {
+    final own = fingerprint.split(' ');
+    if (groups.length != asked.length || [for (final (index, group) in asked.indexed) own[group - 1] == groups[index].trim()].contains(false)) {
       await reject();
       throw const KmApprovalError(KmApprovalIssue.fingerprintMismatch);
     }
