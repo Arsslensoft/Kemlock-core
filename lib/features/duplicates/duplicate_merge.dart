@@ -1,9 +1,11 @@
 // What a merge keeps (the add-duplicate-cleaner plan, design 6): the fields
 // that differ in a group, the value each is taken from, the item that stays,
-// and the item that results. No member of an item is lost by a merge: what
-// the kept item lacks is taken from the others, lists (tags, attachments,
-// documents, backup codes) are joined, and where two copies hold different
-// values the field is offered as a choice. `VaultController.mergeDuplicates` saves the
+// and the item that results. Where two copies hold different values the field
+// is offered as a choice; what the kept item lacks is taken from the others,
+// and lists (tags, attachments, documents, backup codes) are joined. A shared
+// item takes neither from the person's own vault nor from another space,
+// since every member would read it: `MergeChoices.leftOut` says what stays
+// behind on the copies that go. `VaultController.mergeDuplicates` saves the
 // result, and the merge sheet shows the choices, so both read the same rules:
 //
 // - each field preselects the newest value, and any other can be picked;
@@ -131,6 +133,41 @@ String? _addressText(IdentityAddress? address) {
   ].whereType<String>().where((part) => part.isNotEmpty).join(', ');
 }
 
+/// What a merge leaves only on the copies that go (see [MergeChoices.leftOut]).
+enum MergeLeftOutKind {
+  /// Members the item that stays doesn't take: a phone number, a brand, or for a view-only item any value of its own.
+  details,
+  tags,
+  websites,
+  attachments,
+  documents,
+
+  /// Passwords the item that stays neither has nor keeps as a previous one.
+  passwords,
+  backupCodes,
+  passkeys,
+  customFields,
+
+  /// Copies of a key whose private half, or a part of it, the item that stays doesn't take.
+  keys,
+
+  /// Codes that end up tied to no login.
+  codes,
+}
+
+/// What a merge leaves behind, for the screen to say before the person merges.
+final class MergeLeftOut {
+  const MergeLeftOut({this.counts = const {}, this.untiedCodes = const {}});
+
+  /// How many of each kind; only the kinds with at least one.
+  final Map<MergeLeftOutKind, int> counts;
+
+  /// The ids of the codes [MergeLeftOutKind.codes] counts.
+  final Set<String> untiedCodes;
+
+  bool get isEmpty => counts.isEmpty;
+}
+
 /// The choices of one merge: the group's [items], the one that stays, and the item each differing
 /// field is taken from. A new value is made by [withKept] and [withPick].
 final class MergeChoices {
@@ -177,6 +214,115 @@ final class MergeChoices {
 
   /// Whether the item that stays can't be changed, so a merge only removes the others.
   bool get keptIsReadOnly => readOnlySlots.contains(kept.slot);
+
+  /// Whether the item that stays takes what [item] has and the merge sheet doesn't show: an item of the person's own vault takes
+  /// from every copy, a shared one only from copies of its own space, which its members read already.
+  bool _joins(DedupItem item) => kept.slot == vaultSlot || item.slot == kept.slot;
+
+  /// What only the copies that go hold, and the item that stays won't: what a shared item doesn't take from another place, what
+  /// a view-only one can't take, and the codes that lose their login. [codes] are the vault's, and [account] is the Kemlock
+  /// Server account's user owner, which a link may name a legacy entry by. A field that differs and is offered as a choice is
+  /// not counted.
+  MergeLeftOut leftOut({required Iterable<OtpAccount> codes, Owner? account}) {
+    final result = merged(0);
+    final held = mergeJsonOf(result);
+    final gone = [for (final item in removed) mergeJsonOf(item.item)];
+    final counts = <MergeLeftOutKind, int>{};
+    void count(MergeLeftOutKind kind, int number) {
+      if (number > 0) counts[kind] = number;
+    }
+
+    final shown = {for (final field in differing) ..._membersOf(kept.item, field.id)};
+    count(
+      MergeLeftOutKind.details,
+      {
+        for (final source in gone)
+          for (final MapEntry(:key, :value) in source.entries)
+            if (!_uncounted.contains(key) &&
+                !shown.contains(key) &&
+                !_isBlank(value) &&
+                (_isBlank(held[key]) || (keptIsReadOnly && !jsonEquals(held[key], value))))
+              key,
+      }.length,
+    );
+
+    int missing(String member, bool Function(Object? held, Object? other) same) {
+      List<Object?> list(Map<String, Object?> json) => switch (json[member]) {
+        final List<Object?> list => list,
+        _ => const [],
+      };
+      final there = list(held);
+      final lost = <Object?>[];
+      for (final source in gone) {
+        for (final entry in list(source)) {
+          if (!there.any((other) => same(other, entry)) && !lost.any((other) => same(other, entry))) lost.add(entry);
+        }
+      }
+      return lost.length;
+    }
+
+    count(MergeLeftOutKind.tags, missing('tags', (held, other) => held == other));
+    count(MergeLeftOutKind.attachments, missing('attachments', _sameAttachment) + missing('unreadAttachments', jsonEquals));
+    count(MergeLeftOutKind.documents, missing('documents', _sameDocument));
+    count(MergeLeftOutKind.backupCodes, missing('codes', _sameBackupCode));
+    count(MergeLeftOutKind.passkeys, missing('passkeys', _samePasskeyEntry));
+    final sites = {for (final rule in _rulesOf(result)) rule.uri};
+    count(MergeLeftOutKind.websites, {for (final item in removed) ..._rulesOf(item.item).map((rule) => rule.uri)}.difference(sites).length);
+    if (result is Login) {
+      Set<String> passwords(Login login) =>
+          {?login.password, for (final old in login.previousPasswords ?? const <PreviousPassword>[]) old.password}..remove('');
+      count(
+        MergeLeftOutKind.passwords,
+        {
+          for (final item in removed)
+            if (!hiddenPasswords.contains(item.id)) ...passwords(item.item as Login),
+        }.difference(passwords(result)).length,
+      );
+    }
+    count(
+      MergeLeftOutKind.customFields,
+      customFieldsLeftBehind(
+        kept.item as VaultEntry<Object?>,
+        [for (final item in removed) item.item as VaultEntry<Object?>],
+        keptWritable: !keptIsReadOnly,
+      ),
+    );
+    if (result is VaultKey) {
+      count(
+        MergeLeftOutKind.keys,
+        removed.where((item) {
+          final other = item.item as VaultKey;
+          return !other.isOnCard && other.privateKey != result.privateKey && (keptIsReadOnly || !_joins(item));
+        }).length,
+      );
+    }
+    final untied = result is Login ? _untiedCodes(result, codes, account) : <String>{};
+    count(MergeLeftOutKind.codes, untied.length);
+    return MergeLeftOut(counts: counts, untiedCodes: untied);
+  }
+
+  /// The codes a login that goes was tied to by its `accountId` alone, when [result] is tied to another or takes none.
+  Set<String> _untiedCodes(Login result, Iterable<OtpAccount> codes, Owner? account) {
+    Set<String> namesOf(VaultEntry<Object?> entry) => {entry.id.toLowerCase(), linkIdOf(entry, account: account).toLowerCase()};
+    final logins = [for (final item in items) item.item as Login];
+    final loginNames = {for (final login in logins) ...namesOf(login)};
+    // Links of the copies that go are carried to the one that stays, unless it can't be changed
+    final linking = keptIsReadOnly ? [kept.item as Login] : logins;
+    final untied = <String>{};
+    for (final item in removed) {
+      final id = (item.item as Login).accountId;
+      if (id == null || id == result.accountId) continue;
+      final code = codes.where((code) => code.id == id).firstOrNull;
+      if (code == null) continue;
+      final names = namesOf(code);
+      final tied =
+          loginNames.contains(code.linkedLoginId?.toLowerCase()) ||
+          code.links.readable.any((link) => loginNames.contains(link.key)) ||
+          linking.any((login) => login.links.readable.any((link) => names.contains(link.key)));
+      if (!tied) untied.add(id);
+    }
+    return untied;
+  }
 
   /// The fields whose text differs between the items. None when the kept item can't be changed.
   List<MergeField> get differing {
@@ -235,30 +381,50 @@ final class MergeChoices {
     }
     final picked = {for (final field in differing) field.id: pickFor(field).item};
     final text = {for (final field in differing) field.id: field.read(picked[field.id]!)};
+    final byAge = [...removed]..sort((a, b) => b.changedAt.compareTo(a.changedAt));
     final others = [
-      for (final item in [...removed]..sort((a, b) => b.changedAt.compareTo(a.changedAt))) item.item,
+      for (final item in byAge)
+        if (_joins(item)) item.item,
     ];
+    final elsewhere = [
+      for (final item in byAge)
+        if (!_joins(item)) item.item,
+    ];
+    final joined = [keptItem, ...others];
     final base = switch (keptItem) {
-      final Login login => _mergedLogin(login, text, [for (final item in items) item.item as Login], now, hiddenPasswords),
+      final Login login => _mergedLogin(
+        login,
+        text,
+        [for (final item in items) item.item as Login],
+        joined.cast<Login>(),
+        now,
+        hiddenPasswords,
+      ),
       final OtpAccount code => _mergedCode(
         code,
         issuer: text['issuer'] ?? code.issuer,
         label: text['label'] ?? code.label,
         all: [for (final item in items) item.item as OtpAccount],
+        joined: joined.cast<OtpAccount>(),
       ),
       final BackupService service => _mergedServiceSites(service, others.whereType<BackupService>().toList()),
       _ => keptItem,
     };
-    return _keepingAll(base, picked, others);
+    // Of a picked contact key from another place only the key and where it came from: who checked it and at which address
+    // is the person's own
+    final foreignKey = picked['publicKey'] != null && elsewhere.contains(picked['publicKey']);
+    return _keepingAll(base, picked, others, elsewhere: elsewhere, foreignKey: foreignKey);
   }
 }
 
 /// [kept], a key, with what the [removed] copies of the same PGP key hold that it lacks (`combinedPgpKey`): a subkey or a
-/// secret a merge would otherwise remove with them. Keys of other kinds come back as they are. Every host of the cleaner
+/// secret a merge would otherwise remove with them, from copies of its own space alone when it is shared. Keys of other kinds come back as they are. Every host of the cleaner
 /// applies it to the key [MergeChoices.merged] or [MergeChoices.relink] made, before it saves it.
 Future<VaultKey> keepingKeyHalves(VaultKey kept, Iterable<VaultKey> removed) async {
   var out = kept;
   for (final other in removed) {
+    // A shared key takes nothing from the person's own vault or another space
+    if ((kept.spaceId ?? '').isNotEmpty && other.spaceId != kept.spaceId) continue;
     out = await combinedPgpKey(out, other) ?? out;
   }
   return out;
@@ -297,6 +463,35 @@ const _neverFilled = {
 /// A contact's key and what was found out about it, which only go together.
 const _contactKeyMembers = ['public', 'source', 'sourceEmail', 'checkedAt', 'checkedFingerprint', 'checkedAddresses'];
 
+/// Members [MergeChoices.leftOut] doesn't count among the details: those counted as a kind of their own, and bookkeeping.
+const _uncounted = {
+  ..._neverFilled,
+  'accountId',
+  'pinned',
+  'favorite',
+  'tags',
+  'documents',
+  'codes',
+  'passkeys',
+  'unreadAttachments',
+  'breachesDismissed',
+  'order',
+  'source',
+  'sourceEmail',
+  'checkedAt',
+  'checkedFingerprint',
+  'checkedAddresses',
+  'signCount',
+  'file',
+};
+
+List<WebsiteRule> _rulesOf(Object item) => switch (item) {
+  final Login login => login.rules,
+  final OtpAccount code => code.rules,
+  final BackupService service => service.rules,
+  _ => const [],
+};
+
 /// The members of [item]'s body that the merge field [field] stands for.
 List<String> _membersOf(Object item, String field) => switch (field) {
   'name' => item is BackupService ? const ['serviceName'] : const ['name'],
@@ -316,8 +511,15 @@ bool _isBlank(Object? value) =>
     value == null || (value is String && value.isEmpty) || (value is List && value.isEmpty) || (value is Map && value.isEmpty);
 
 /// [result] with each [picked] field taken from the item picked, what it lacks filled from [others] (the newest first), and their
-/// lists joined to its own.
-Object _keepingAll(Object result, Map<String, Object> picked, List<Object> others) {
+/// lists joined to its own. From the [elsewhere] copies, whose contents don't go into a shared item, it takes only what keeps a
+/// sign-in working: the highest passkey counter, and that a backup code was used.
+Object _keepingAll(
+  Object result,
+  Map<String, Object> picked,
+  List<Object> others, {
+  required List<Object> elsewhere,
+  required bool foreignKey,
+}) {
   final json = {...mergeJsonOf(result)};
   final sources = [for (final other in others) mergeJsonOf(other)];
   final chosen = <String>{};
@@ -325,9 +527,12 @@ Object _keepingAll(Object result, Map<String, Object> picked, List<Object> other
     // A login's password and what goes with it are `_mergedLogin`'s
     if (field == 'password') continue;
     final from = mergeJsonOf(item);
+    final foreign = foreignKey && field == 'publicKey';
     for (final member in _membersOf(result, field)) {
       chosen.add(member);
-      if (from.containsKey(member)) {
+      // The same key from another place leaves what the kept item knows of it
+      if (foreign && from['public'] == json['public']) continue;
+      if (from.containsKey(member) && !(foreign && member != 'public' && member != 'source')) {
         json[member] = from[member];
       } else {
         json.remove(member);
@@ -350,7 +555,7 @@ Object _keepingAll(Object result, Map<String, Object> picked, List<Object> other
   _join(json, sources, 'passkeys', _samePasskeyEntry);
   if (result is Passkey) {
     var count = result.signCount;
-    for (final other in others.whereType<Passkey>()) {
+    for (final other in [...others, ...elsewhere].whereType<Passkey>()) {
       if (other.signCount > count) count = other.signCount;
     }
     if (count > 0) json['signCount'] = count;
@@ -369,7 +574,31 @@ Object _keepingAll(Object result, Map<String, Object> picked, List<Object> other
       }
     }
   }
+  _markUsed(json, [for (final other in elsewhere) mergeJsonOf(other)]);
   return mergeItemOf(mergeKindOf(result), json)!;
+}
+
+/// A backup code of [json] used in any of the [sources] is used: nothing new goes into the item, and a spent code isn't
+/// offered again.
+void _markUsed(Map<String, Object?> json, List<Map<String, Object?>> sources) {
+  final codes = json['codes'];
+  if (codes is! List<Object?> || sources.isEmpty) return;
+  final used = [
+    for (final source in sources)
+      if (source['codes'] case final List<Object?> list)
+        for (final entry in list)
+          if (entry is Map<String, Object?> && entry['used'] == true) entry,
+  ];
+  json['codes'] = [
+    for (final entry in codes)
+      if (entry is Map<String, Object?> && entry['used'] != true)
+        switch (used.where((other) => other['code'] == entry['code']).firstOrNull) {
+          final other? => {...entry, 'used': true, 'usedAt': ?other['usedAt']},
+          null => entry,
+        }
+      else
+        entry,
+  ];
 }
 
 /// Appends to the list [member] of [json] each entry of the [sources]' that [same] matches with none there. With [fill], an
@@ -496,9 +725,15 @@ int? _highestCounter(Iterable<OtpAccount> codes) {
 
 /// The code that results: the kept one with the picked name, the highest counter of a held HOTP code, and what the removed copies add,
 /// as a login's merge keeps it: the tags, and the websites with the narrower rule where one address has two.
-OtpAccount _mergedCode(OtpAccount kept, {required String issuer, required String label, required List<OtpAccount> all}) {
+OtpAccount _mergedCode(
+  OtpAccount kept, {
+  required String issuer,
+  required String label,
+  required List<OtpAccount> all,
+  required List<OtpAccount> joined,
+}) {
   final others = [
-    for (final code in all)
+    for (final code in joined)
       if (code.id != kept.id) code,
   ]..sort((a, b) => b.changedAt.compareTo(a.changedAt));
   final rules = mergeRules([kept.rules, for (final code in others) code.rules]);
@@ -514,8 +749,14 @@ OtpAccount _mergedCode(OtpAccount kept, {required String issuer, required String
   );
 }
 
-Login _mergedLogin(Login kept, Map<String, String?> text, List<Login> all, int now, Set<String> hiddenPasswords) {
+/// The kept login with the picked fields. Websites, tags, the pin and old passwords are joined from the [joined] copies; the
+/// link to a code is taken from any of [all], as an id says nothing to another member.
+Login _mergedLogin(Login kept, Map<String, String?> text, List<Login> all, List<Login> joined, int now, Set<String> hiddenPasswords) {
   final others = [
+    for (final login in joined)
+      if (login.id != kept.id) login,
+  ]..sort((a, b) => b.changedAt.compareTo(a.changedAt));
+  final every = [
     for (final login in all)
       if (login.id != kept.id) login,
   ]..sort((a, b) => b.changedAt.compareTo(a.changedAt));
@@ -537,10 +778,10 @@ Login _mergedLogin(Login kept, Map<String, String?> text, List<Login> all, int n
   final sites = websitesOf(rules);
   out = out.copyWith(websites: sites.websites ?? unset, uris: sites.uris ?? unset);
   final tags = <String>{...?kept.tags, for (final login in others) ...?login.tags}.toList();
-  out = out.copyWith(tags: tags.isEmpty ? unset : tags, pinned: all.any((login) => login.isPinned) ? true : keep);
+  out = out.copyWith(tags: tags.isEmpty ? unset : tags, pinned: joined.any((login) => login.isPinned) ? true : keep);
   // A login the kept one doesn't link to a code keeps the link of the copy that goes (the newest first): the link is not lost
   if (kept.accountId == null) {
-    for (final login in others) {
+    for (final login in every) {
       if (login.accountId != null) {
         out = out.copyWith(accountId: login.accountId);
         break;

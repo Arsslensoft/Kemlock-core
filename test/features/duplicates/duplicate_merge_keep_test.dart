@@ -1,15 +1,27 @@
 @TestOn('vm')
 library;
 
+import 'dart:typed_data';
+
+import 'package:kemlock_core/crypto/bytes.dart';
+import 'package:kemlock_core/crypto/keys/keys.dart' show readPrivateKey;
+import 'package:kemlock_core/crypto/keys/openpgp/armor.dart';
+import 'package:kemlock_core/crypto/keys/openpgp/edit.dart';
+import 'package:kemlock_core/features/duplicates/dedup_cache.dart' show spaceSlot;
 import 'package:kemlock_core/features/duplicates/dedup_tagger.dart';
 import 'package:kemlock_core/features/duplicates/duplicate_merge.dart';
 import 'package:kemlock_core/features/duplicates/duplicate_view.dart';
+import 'package:kemlock_core/features/sync/sync_merge.dart' show Lists;
+import 'package:kemlock_core/models/custom_field.dart';
 import 'package:kemlock_core/models/identity.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
 import 'package:kemlock_core/models/payment_card.dart';
 import 'package:kemlock_core/models/secure_note.dart';
+import 'package:kemlock_core/models/vault_key.dart';
 import 'package:test/test.dart';
+
+import '../../crypto/keys/fixtures.dart';
 
 // What a merge keeps of the copies that go, and what Undo merge puts back without overwriting what the person did since
 Login login(String id, {String? accountId, int at = 1000, List<String>? tags, String password = 'hunter2', int? updatedAt}) => Login(
@@ -201,5 +213,99 @@ void main() {
       final record = MergeRecord(id: 'm', at: 1, kind: 'spaceship', kept: const {}, removed: const []);
       expect(planUndo(record, find: (_) => null), isNull);
     });
+  });
+
+  group('a shared item takes nothing the merge sheet does not show', () {
+    const passport = IdentityDocument(id: 'd1', type: 'passport', number: 'X1234567');
+    const licence = IdentityDocument(id: 'd2', type: 'driversLicence', number: 'D7654321');
+
+    test('from the personal copy: its documents, tags and custom fields stay behind, and are counted', () {
+      const shared = Identity(id: 'a', name: 'Sam', documents: [licence], spaceId: 'team', addedAt: 1);
+      const mine = Identity(
+        id: 'b',
+        name: 'Sam',
+        documents: [passport],
+        tags: ['mine'],
+        fields: [CustomField(name: 'PIN', value: '1', kind: CustomFieldKind.hidden)],
+        addedAt: 2,
+      );
+      final choices = MergeChoices(dedupItems(identities: [shared, mine]));
+
+      expect(choices.kept.id, 'a');
+      final kept = choices.relink(const Lists(identities: [shared, mine]), now: 9).kept as Identity;
+
+      expect(kept.documents, [licence]);
+      expect(kept.tags ?? const <String>[], isEmpty);
+      expect(kept.fields, isEmpty);
+      expect(choices.leftOut(codes: const []).counts, {
+        MergeLeftOutKind.documents: 1,
+        MergeLeftOutKind.tags: 1,
+        MergeLeftOutKind.customFields: 1,
+      });
+    });
+
+    test('while a copy of the personal vault takes them, and nothing is left out', () {
+      const home = Identity(id: 'a', name: 'Sam', documents: [licence], addedAt: 1);
+      const work = Identity(id: 'b', name: 'Sam', documents: [passport], tags: ['work'], addedAt: 2);
+
+      expect(MergeChoices(dedupItems(identities: [home, work])).leftOut(codes: const []).isEmpty, isTrue);
+    });
+
+    test('and one the person can only view says what the other copy alone holds', () {
+      const shared = Login(id: 'a', name: 'Orbit', username: 'sam', password: 'hunter2', spaceId: 'team', addedAt: 1);
+      const mine = Login(
+        id: 'b',
+        name: 'Orbit',
+        username: 'sam',
+        password: 'older',
+        note: 'mine',
+        websites: ['orbit.example'],
+        addedAt: 2,
+      );
+      final choices = MergeChoices(dedupItems(logins: [shared, mine]), readOnlySlots: {spaceSlot('team')});
+
+      expect(choices.leftOut(codes: const []).counts, {
+        MergeLeftOutKind.details: 1,
+        MergeLeftOutKind.websites: 1,
+        MergeLeftOutKind.passwords: 1,
+      });
+    });
+
+    test('nor the private half of a personal copy of its key', () async {
+      final before = readArmorBlock(keyFixture('gnupg/editing/signing-subkey.secret.asc'));
+      final grown = await addUserId(
+        before,
+        PgpSigner.of(before),
+        name: 'Fixture Signing',
+        email: 'signing@home.example.org',
+        now: DateTime.utc(2026, 11, 20, 12),
+      );
+      Future<VaultKey> key(String id, Uint8List private, {String? spaceId}) async => VaultKey(
+        id: id,
+        name: 'PGP',
+        kind: KeyKind.pgp,
+        algorithm: 'ed25519',
+        privateKey: b64(private),
+        publicKey: b64((await readPrivateKey(private)).public!),
+        origin: KeyOrigin.imported,
+        spaceId: spaceId,
+        addedAt: 1,
+      );
+
+      final shared = await key('a', before, spaceId: 'team');
+      expect(await keepingKeyHalves(shared, [await key('b', grown)]), same(shared));
+      final mine = await key('c', before);
+      expect((await keepingKeyHalves(mine, [await key('d', grown)])).privateKey, isNot(mine.privateKey));
+    });
+  });
+
+  test('a code that a merge leaves tied to no login is named', () {
+    final choices = MergeChoices(logins([login('a', accountId: 'c1', at: 2000), login('b', accountId: 'c2')]));
+
+    final left = choices.leftOut(codes: [code('c1'), code('c2')]);
+
+    expect(left.counts, {MergeLeftOutKind.codes: 1});
+    expect(left.untiedCodes, {'c2'});
+    expect(choices.leftOut(codes: [code('c1'), code('c2').copyWith(linkedLoginId: 'b')]).untiedCodes, isEmpty);
   });
 }

@@ -494,7 +494,8 @@ class MergeRelink {
 ///   never to itself or to one of the removed; nothing is written to [kept]'s links when [keptWritable] is false (a space the person
 ///   can only read), and then the entries that named a removed item still come to name [kept], from their end alone;
 /// - [kept] carries over each custom field it lacks from the removed items, in order: a field of an admin's definition once (the
-///   kept item's own wins), any other by its name, kind and value, so two values of one field both stay.
+///   kept item's own wins), any other by its name, kind and value, so two values of one field both stay. A shared item takes none
+///   from the person's own vault or another space: every member would read it.
 ///
 /// [kept] is the item as the merge made it (`MergeChoices.merged`); the removed ones are as the vault holds them. [now] (epoch ms)
 /// stamps what changes; [account] is the Kemlock Server account's user owner, which an entry with a legacy id needs to be given
@@ -539,7 +540,7 @@ MergeRelink relinkForMerge(
       keptOut = _withLinks(keptOut, keptLinks, members);
     }
     final held = _fieldsOf(kept);
-    final fields = _unionOfFields(held, [for (final entry in removed) ..._fieldsOf(entry)]);
+    final fields = _unionOfFields(held, [for (final entry in _givingFields(kept, removed)) ..._fieldsOf(entry)]);
     if (fields.length != held.length) {
       keptOut = _withFields(keptOut, fields);
     }
@@ -583,6 +584,24 @@ MergeRelink relinkForMerge(
     undo.add(step);
   }
   return MergeRelink(kept: keptOut, others: rewritten, undo: undo);
+}
+
+/// The [removed] entries whose custom fields [kept] takes: all for one of the person's own vault, else those of its space.
+Iterable<VaultEntry<Object?>> _givingFields(VaultEntry<Object?> kept, List<VaultEntry<Object?>> removed) =>
+    removed.where((entry) => (kept.spaceId ?? '').isEmpty || entry.spaceId == kept.spaceId);
+
+/// How many custom fields of the [removed] entries a merge into [kept] leaves on them (see [relinkForMerge]).
+int customFieldsLeftBehind(VaultEntry<Object?> kept, List<VaultEntry<Object?>> removed, {bool keptWritable = true}) {
+  final held = _fieldsOf(kept);
+  final carried = keptWritable
+      ? _unionOfFields(held, [for (final entry in _givingFields(kept, removed)) ..._fieldsOf(entry)])
+      : held;
+  final there = {for (final field in carried) _fieldKey(field)};
+  return {
+    for (final entry in removed)
+      for (final field in _fieldsOf(entry))
+        if (!field.isBlank && !there.contains(_fieldKey(field))) _fieldKey(field),
+  }.length;
 }
 
 /// The entries of [lists] to save to put back what a merge wrote, from the [undo] steps it returned: each member goes back to what the
