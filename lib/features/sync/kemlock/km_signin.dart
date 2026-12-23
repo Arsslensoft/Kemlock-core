@@ -93,12 +93,17 @@ enum KmSignInIssue {
   /// no new one (the answer carried none, or was lost or unreadable after the request went out): sign in again. The record is
   /// re-keyed or the write is unknown, and a second sign-in does the re-key only if it is still due.
   signInAgain,
+
+  /// The sign-in took too long between two of its steps (400 `challenge-expired`): start again from the first, the password or
+  /// the passkey. Nothing was wrong with what was typed. An older server answers a late second step as a wrong code.
+  challengeExpired,
 }
 
 /// What a sheet or a test makes of [error]: a server's `sso-required` answer as the [KmSignInIssue.ssoRequired] it
-/// means, and anything else as it is.
+/// means, its `challenge-expired` as [KmSignInIssue.challengeExpired], and anything else as it is.
 Object kmSignInFailure(Object error) => switch (error) {
   KmError(problem: KmProblem.ssoRequired, :final spaceId) => KmSignInError(KmSignInIssue.ssoRequired, detail: spaceId),
+  KmError(slug: 'challenge-expired') => const KmSignInError(KmSignInIssue.challengeExpired),
   _ => error,
 };
 
@@ -628,14 +633,14 @@ class KmSignIn {
   Future<KmPasskeyOptions> securityKeyOptions() async {
     final challenge = _challenge;
     if (challenge == null) throw StateError('no second step is owed');
-    return auth.securityKeyOptions(server, challenge);
+    return _inTime(() => auth.securityKeyOptions(server, challenge));
   }
 
   /// Answers the second step with the security key's credential (`PublicKeyCredential.toJSON()`).
   Future<KmSignInStep> securityKeyStep(Map<String, Object?> credential) async {
     final challenge = _challenge;
     if (challenge == null) throw StateError('no second step is owed');
-    final grant = await auth.securityKeyStep(server, challenge, credential);
+    final grant = await _inTime(() => auth.securityKeyStep(server, challenge, credential));
     _challenge = null;
     return _afterGrant(grant);
   }
@@ -644,7 +649,7 @@ class KmSignIn {
   Future<void> sendEmailCode() async {
     final challenge = _challenge;
     if (challenge == null) throw StateError('no second step is owed');
-    await auth.sendEmailCode(server, challenge);
+    await _inTime(() => auth.sendEmailCode(server, challenge));
   }
 
   /// Answers the second step with [code]: an authenticator code, an email code, the account's recovery code, or a
@@ -653,9 +658,19 @@ class KmSignIn {
     if (!kmAnswerableSecondSteps.contains(method)) throw KmSignInError(KmSignInIssue.webVaultOnly, detail: method);
     final challenge = _challenge;
     if (challenge == null) throw StateError('no second step is owed');
-    final grant = await auth.twoFactor(server, challenge, method, code);
+    final grant = await _inTime(() => auth.twoFactor(server, challenge, method, code));
     _challenge = null;
     return _afterGrant(grant);
+  }
+
+  /// A request that carries the second step's challenge, one that came too late said as [KmSignInIssue.challengeExpired].
+  Future<T> _inTime<T>(Future<T> Function() request) async {
+    try {
+      return await request();
+    } on KmError catch (e) {
+      if (e.slug != 'challenge-expired') rethrow;
+      throw const KmSignInError(KmSignInIssue.challengeExpired);
+    }
   }
 
   Future<KmSignInStep> _afterAnswer(KmSignInAnswer answer) async {

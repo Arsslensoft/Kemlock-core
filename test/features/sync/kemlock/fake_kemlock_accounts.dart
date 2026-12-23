@@ -218,6 +218,9 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
   List<String>? secondStep;
   var totpCode = '123456';
 
+  /// Whether the second step comes too late: each of its routes answers 400 `challenge-expired`.
+  var challengeExpired = false;
+
   /// The code `/auth/two-factor/email` takes once `/auth/two-factor/email/send` mailed one (how many times it did is
   /// [emailsSent]), the account's recovery code, and the credential id its security key answers with.
   var emailCode = '654321';
@@ -357,6 +360,7 @@ class FakeKemlockAccountServer extends FakeKemlockServer {
         if (asked.status == 'approved') ...{'sealedKey': b64urlEncode(asked.sealedKey!), 'accountId': userId},
       });
     }
+    if (challengeExpired && route.startsWith('/auth/two-factor')) return problem(400, 'challenge-expired');
     switch (route) {
       case '/auth/opaque/start':
         opaqueStarts++;
