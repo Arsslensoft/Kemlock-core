@@ -2218,10 +2218,7 @@ class KmSpaceSync {
     );
     if (item.heldSince == null) {
       final refused = item.extra[_refusedListedKey] == true;
-      return state(
-        refused ? item.extra[_refusedKey]! as int : item.revision,
-        refused ? item.extra[_refusedHashKey]! as String : item.hash,
-      );
+      return state(refused ? item.extra[_refusedKey]! as int : item.revision, refused ? item.extra[_refusedHashKey]! as String : item.hash);
     }
     // A held item keeps the entry the last manifest had, or the copy this phone accepted where that says nothing or less.
     // Left out, the server could withhold it from a device that never had it, or hand that device an older copy

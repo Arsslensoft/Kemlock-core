@@ -807,13 +807,7 @@ final class SpaceState {
     }
     next._afterKind(this, entry, probe: probe);
     // The records that can take edit away from a member who stays
-    const takesEdit = {
-      ChainKind.grant,
-      ChainKind.ungrant,
-      ChainKind.collectionDelete,
-      ChainKind.groupMembers,
-      ChainKind.groupDelete,
-    };
+    const takesEdit = {ChainKind.grant, ChainKind.ungrant, ChainKind.collectionDelete, ChainKind.groupMembers, ChainKind.groupDelete};
     if (takesEdit.contains(entry.kind)) {
       next._keepFormerWriters(this);
     }
