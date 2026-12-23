@@ -89,6 +89,13 @@ The merge adds nothing when:
 A device that edits an item with a client that records no history looks like a conflict to the others; that
 costs one conflict version, never data. A client shows a conflict version as "Changed on two devices at once".
 
+Two limits:
+
+- Undoing a merge of duplicates puts the item back as it was, versions included. A device that synced between the merge
+  and its undo can't tell the undo from an edit made apart, and keeps the merged content, a password too, as a conflict version.
+- The `passkeys` an old web import left inside a login are in no version, so a losing copy that alone held one loses it. The
+  web vault moves them to items of their own, in a person's own vault.
+
 ## 5. Restoring
 
 Restoring version _n_ makes its content the item's content, stamps the item as changed now, puts the content it
