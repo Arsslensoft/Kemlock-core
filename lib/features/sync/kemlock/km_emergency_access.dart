@@ -112,8 +112,9 @@ class KmEmergencyGrant {
     return (left.inMinutes / (24 * 60)).ceil();
   }
 
-  /// The wait is over at [now] and access still needs a warning to reach the owner.
-  bool awaitsWarning(DateTime now) => !ownerTold && daysLeft(now) == 0;
+  /// The wait is over at [now], or in its last day, and no warning has reached the owner: access opens a day after one
+  /// does, not when the wait ends.
+  bool awaitsWarning(DateTime now) => !ownerTold && (daysLeft(now) ?? 2) <= 1;
 }
 
 /// A grant and who is on its other side.

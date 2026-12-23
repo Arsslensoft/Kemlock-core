@@ -98,6 +98,7 @@ void main() {
 
     expect(running(false).awaitsWarning(after), isTrue);
     expect(running(false).awaitsWarning(DateTime.utc(2026, 12, 6)), isFalse, reason: 'the wait still runs');
+    expect(running(false).awaitsWarning(DateTime.utc(2026, 12, 7, 20)), isTrue, reason: 'too late for the end of the wait to hold');
     expect(running(true).awaitsWarning(after), isFalse);
     expect(running(null).awaitsWarning(after), isFalse, reason: 'an older server says nothing');
   });
