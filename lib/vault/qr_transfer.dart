@@ -50,6 +50,7 @@ import '../models/vault_key.dart';
 
 const qrMagic = 'BMC1';
 const qrMagicPlaintext = 'BMCP';
+
 /// What one code holds, few enough bytes for a phone's camera to read it from a screen.
 const _bytesPerChunk = 1000;
 

@@ -204,9 +204,7 @@ void main() {
   });
 
   group('the size of a code', () {
-    List<OtpAccount> one(int length) => [
-      OtpAccount(id: 'big', issuer: 'x' * length, label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0),
-    ];
+    List<OtpAccount> one(int length) => [OtpAccount(id: 'big', issuer: 'x' * length, label: 'l', secret: 'JBSWY3DPEHPK3PXP', addedAt: 0)];
 
     test('grows only where codes of 1000 bytes would be more than a reader takes, up to 2048', () async {
       for (final length in [1000 * maxQrChunks, 2000 * maxQrChunks]) {
@@ -220,11 +218,15 @@ void main() {
     });
 
     test('of an earlier release, 2048 bytes, is still read', () async {
-      final bytes = utf8.encode(jsonEncode({'a': [{'i': 'x' * 3000, 's': 'JBSWY3DPEHPK3PXP'}], 'b': []}));
-      final chunks = [
-        'BMCP:01/02:${b64url(bytes.sublist(0, 2048))}',
-        'BMCP:02/02:${b64url(bytes.sublist(2048))}',
-      ];
+      final bytes = utf8.encode(
+        jsonEncode({
+          'a': [
+            {'i': 'x' * 3000, 's': 'JBSWY3DPEHPK3PXP'},
+          ],
+          'b': [],
+        }),
+      );
+      final chunks = ['BMCP:01/02:${b64url(bytes.sublist(0, 2048))}', 'BMCP:02/02:${b64url(bytes.sublist(2048))}'];
 
       expect((await importVaultQrPlaintext(chunks)).accounts.single.issuer, hasLength(3000));
     });
