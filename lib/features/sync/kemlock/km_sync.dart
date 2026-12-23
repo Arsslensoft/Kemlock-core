@@ -534,6 +534,7 @@ class KmScopeSync {
     await _tagStored(work, now);
     work.knew = kmKnownKinds();
     work.extra.remove(kmRestoredDeletionsKey);
+    if (crypto is KmWriteSigning) work.extra[kmJudgedKey] = true;
     // Sealing the whole cache is a stall worth saving on the runs that found nothing
     if (jsonEncode(work.toJson()) != jsonEncode(stored.toJson())) await saveCache(work);
     // Only once the writes are listed and what this phone had of each item is stored: a resolve that fails is made again from there
@@ -647,8 +648,14 @@ class KmScopeSync {
     // Whether what is read is the whole vault
     var whole = since == null;
     var siblings = const <KmSiblingSet>[];
-    // Items an older version kept opaque, of a kind this one reads, are opened by one full read: the server wouldn't send them again
-    final reopen = work.unreadKnown(kmKnowsKind);
+    // Items an older version kept opaque, of a kind this one reads, or held without checking their write signatures, are
+    // read by one full read: the server wouldn't send them again
+    final reopen = {
+      ...work.unreadKnown(kmKnowsKind),
+      if (work.extra[kmJudgedKey] != true && crypto is KmWriteSigning)
+        for (final MapEntry(:key, :value) in work.items.entries)
+          if (value.heldSince != null) key,
+    };
     if (reopen.isNotEmpty) {
       since = null;
       work.cursor = null;

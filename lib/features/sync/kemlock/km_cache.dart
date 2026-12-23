@@ -37,6 +37,10 @@ const kmOwnerKey = 'foreignOwner';
 /// The key of the cache's extra that holds [KmCache.restoredDeletions].
 const kmRestoredDeletionsKey = 'restoredDeletions';
 
+/// The key of the cache's extra that says the items it holds back were judged by their write signatures. Without it they
+/// are from a version that checked none.
+const kmJudgedKey = 'judged';
+
 /// The key of the cache's extra that holds [KmCache.gone].
 const kmGoneKey = 'gone';
 
@@ -357,6 +361,7 @@ class KmCache {
     ];
     old.forEach(items.remove);
     if (own.isEmpty) return;
+    deleted = deleted.without(own.map(uuidBytes));
     extra[kmGoneKey] = b64urlEncode([for (final id in {...gone, ...own}) ...uuidBytes(id)]);
   }
 

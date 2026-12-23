@@ -203,4 +203,20 @@ void main() {
     expect(_published(w.server).entryFor(uuidBytes(_c))!.revision, 2);
     expect(KmScopeSync.heldIn(w.phone.cache), isEmpty);
   });
+
+  test('an item held by a version that checked no signature is judged by it', () async {
+    final w = _world([_a]);
+    await w.phone.run();
+    final signed = await _write(w.phone.crypto as SigningKmCrypto, _c);
+    w.server.write(id: _c, kind: 'otp', revision: 1, ciphertext: signed.ciphertext, itemKey: signed.itemKey);
+    await w.phone.run();
+    expect(w.phone.ids, [_a]);
+    // The cache as that version left it, and the item as the server has it: the run would not be sent it again
+    w.server.items[_c]!.signature = signed.signature;
+    (w.phone.stored! as Map<String, Object?>).remove('judged');
+
+    await w.phone.run();
+
+    expect(w.phone.ids, [_a, _c]);
+  });
 }
