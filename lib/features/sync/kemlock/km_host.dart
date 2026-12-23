@@ -21,7 +21,7 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 
 import '../../../crypto/account/bundle.dart';
-import '../../../crypto/account/encoding.dart' show MalformedException, uuidBytes;
+import '../../../crypto/account/encoding.dart' show MalformedException;
 import '../../../crypto/account/session.dart';
 import '../../duplicates/duplicate_normalise.dart' show SiteResolver;
 import '../removal_guard.dart';
@@ -566,12 +566,7 @@ class KmHost implements KemlockBackend {
       return null;
     }
     try {
-      return KeyBundle(
-        accountId: uuidBytes(account.accountId),
-        keyVersion: account.keyVersion,
-        kx1PublicKey: account.kx1PublicKey,
-        sig1PublicKey: account.sig1PublicKey,
-      );
+      return account.publicBundle;
     } finally {
       account.wipeSecrets();
     }
