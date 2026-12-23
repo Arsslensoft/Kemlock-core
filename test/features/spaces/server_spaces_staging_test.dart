@@ -1907,4 +1907,32 @@ void main() {
       expect(rig.cache.restoredDeletions, isEmpty, reason: accepted);
     }
   });
+
+  test('a restore this device cannot compare holds every write until each member is confirmed', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x154));
+    await rig.runSync();
+    final restoredTo = rig.chain.entries.length;
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    await rig.runSync();
+    rig.chain.entries.removeRange(restoredTo, rig.chain.entries.length);
+    // The state this device kept is gone: nothing says who the lost records removed
+    rig.storedCache = null;
+    rig.state = const ScopeState(known: []);
+    rig.local = const Lists();
+
+    final preview = await rig.sync.restorePreview();
+    expect(preview.complete, isFalse);
+    expect(preview.returning, isEmpty);
+    expect(preview.unchecked, {bob.id});
+    await rig.sync.acceptRestoredChain(preview);
+    await rig.sync.rememberAnchor((await rig.sync.chainForContact()).anchor!, comparedAfterRestore: true);
+
+    await expectLater(rig.runSync(), throwsA(isA<SpaceSyncError>().having((e) => e.members, 'members', {bob.id})));
+    final chain = (await rig.sync.chainForContact()).state;
+    expect(await rig.sync.uncheckedMembers(chain), {bob.id});
+
+    await rig.sync.keepReturned({bob.id});
+    expect((await rig.runSync()).doc.logins, hasLength(1));
+  });
 }

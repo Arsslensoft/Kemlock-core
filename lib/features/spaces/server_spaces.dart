@@ -1307,6 +1307,7 @@ class KmSpaceSync {
     if (closed && chainClosure(chain) != null) {
       return;
     }
+    await _refuseReturned(chain);
     final keyring = await _openKeyring(chain, me.id);
     try {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
@@ -1702,7 +1703,8 @@ class KmSpaceSync {
         link: held.links[lost],
         at: clock().millisecondsSinceEpoch,
         generation: generation,
-        returned: preview.returning,
+        returned: {...preview.returning, ...preview.unchecked},
+        unchecked: preview.unchecked,
       ),
     );
     await saveAnchor(space, served);
@@ -1712,13 +1714,24 @@ class KmSpaceSync {
   /// comparison is asked then, whatever first contact would otherwise skip.
   Future<bool> awaitsRestoreComparison() async => (await loadRestores(space)).isNotEmpty && !await isCompared();
 
-  /// The members a restore brought back, who are in [chain] and for whom nothing is written yet.
+  /// The members a restore brought back, or may have ([uncheckedMembers]), who are in [chain] and for whom nothing is
+  /// written yet.
   Future<Set<String>> returnedMembers(SpaceState chain) async => {
     for (final restore in await loadRestores(space))
       if (!restore.lifted)
         for (final id in restore.held)
           if (id != account.accountId && (chain.member(id)?.inSpace ?? false)) id,
   };
+
+  /// Those of [returnedMembers] that no restore says were removed before: this device couldn't compare the whole chain, so
+  /// the host asks the person to confirm each, without saying they had been removed.
+  Future<Set<String>> uncheckedMembers(SpaceState chain) async {
+    final removed = {
+      for (final restore in await loadRestores(space))
+        if (!restore.lifted) ...restore.held.difference(restore.unchecked),
+    };
+    return (await returnedMembers(chain)).difference(removed);
+  }
 
   /// Writes go on although a restore brought back [members]: the person chose to keep them.
   Future<void> keepReturned(Set<String> members) async {

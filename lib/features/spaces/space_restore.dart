@@ -32,9 +32,11 @@ final class ChainRestore {
     this.lifted = false,
     Set<String> returned = const {},
     Set<String> cleared = const {},
+    Set<String> unchecked = const {},
   }) : link = copyBytes(requireLength(link, 32, 'a chain link')),
        returned = Set.unmodifiable(returned),
-       cleared = Set.unmodifiable(cleared);
+       cleared = Set.unmodifiable(cleared),
+       unchecked = Set.unmodifiable(unchecked);
 
   /// Reads the stored form; anything else is a [MalformedException].
   factory ChainRestore.fromJson(Object? json) {
@@ -48,6 +50,7 @@ final class ChainRestore {
     final lifted = json['lifted'] ?? false;
     final returned = json['returned'] ?? const <Object?>[];
     final cleared = json['cleared'] ?? const <Object?>[];
+    final unchecked = json['unchecked'] ?? const <Object?>[];
     if (seq is! int ||
         seq < 1 ||
         link is! String ||
@@ -56,8 +59,10 @@ final class ChainRestore {
         lifted is! bool ||
         returned is! List<Object?> ||
         cleared is! List<Object?> ||
+        unchecked is! List<Object?> ||
         !returned.every((id) => id is String && isUuidText(id)) ||
-        !cleared.every((id) => id is String && isUuidText(id))) {
+        !cleared.every((id) => id is String && isUuidText(id)) ||
+        !unchecked.every((id) => id is String && isUuidText(id))) {
       throw const MalformedException('a restore that cannot be read');
     }
     return ChainRestore(
@@ -68,6 +73,7 @@ final class ChainRestore {
       lifted: lifted,
       returned: {...returned.cast<String>()},
       cleared: {...cleared.cast<String>()},
+      unchecked: {...unchecked.cast<String>()},
     );
   }
 
@@ -84,8 +90,11 @@ final class ChainRestore {
   /// Set once a chain holding the record was accepted again, so the server has it after all: this restore drops no anchor.
   final bool lifted;
 
-  /// The members this device knew as removed who are in the space in the shorter chain.
+  /// The members this device knew as removed who are in the space in the shorter chain, and those of [unchecked].
   final Set<String> returned;
+
+  /// Those of [returned] this device can't say were removed or not ([SpaceRestorePreview.unchecked]).
+  final Set<String> unchecked;
 
   /// Those of [returned] who have been removed since, or whom the person chose to keep.
   final Set<String> cleared;
@@ -111,6 +120,7 @@ final class ChainRestore {
     lifted: lifted || other.lifted,
     returned: {...returned, ...other.returned},
     cleared: {...cleared, ...other.cleared},
+    unchecked: {...unchecked, ...other.unchecked},
   );
 
   ChainRestore copyWith({bool? lifted, Set<String>? cleared}) => ChainRestore(
@@ -121,6 +131,7 @@ final class ChainRestore {
     lifted: lifted ?? this.lifted,
     returned: returned,
     cleared: cleared ?? this.cleared,
+    unchecked: unchecked,
   );
 
   Map<String, Object?> toJson() => {
@@ -131,6 +142,7 @@ final class ChainRestore {
     if (lifted) 'lifted': true,
     if (returned.isNotEmpty) 'returned': returned.toList()..sort(),
     if (cleared.isNotEmpty) 'cleared': cleared.toList()..sort(),
+    if (unchecked.isNotEmpty) 'unchecked': unchecked.toList()..sort(),
   };
 
   /// [ours] and [theirs], one entry for each acceptance, the latest [maxRestoresPerSpace].
@@ -177,6 +189,7 @@ final class SpaceRestorePreview {
     required this.acceptedSeq,
     required this.complete,
     this.returning = const {},
+    this.unchecked = const {},
     this.widened = const {},
     this.missing = const {},
     this.keysRolledBack = false,
@@ -198,9 +211,13 @@ final class SpaceRestorePreview {
       for (final member in restored.confirmedMembers)
         if (member.role == SpaceRole.owner && member.id != account) member.id,
     ];
+    final others = {
+      for (final member in restored.members.values)
+        if (member.inSpace && member.id != account) member.id,
+    };
     // A state no further on than the served chain shows nothing that was given up
     if (kept == null || keptHead == null || keptHead <= head) {
-      return SpaceRestorePreview(state: restored, acceptedSeq: accepted.seq, complete: false, owners: owners);
+      return SpaceRestorePreview(state: restored, acceptedSeq: accepted.seq, complete: false, unchecked: others, owners: owners);
     }
     final returning = <String>{};
     final widened = <String>{};
@@ -232,6 +249,7 @@ final class SpaceRestorePreview {
       acceptedSeq: accepted.seq,
       complete: complete,
       returning: returning,
+      unchecked: complete ? const {} : others.difference(returning),
       widened: widened,
       missing: missing,
       keysRolledBack: keysRolledBack,
@@ -251,6 +269,10 @@ final class SpaceRestorePreview {
 
   /// Members removed before, who would be in the space again.
   final Set<String> returning;
+
+  /// When [complete] is false, every other member of [state] not in [returning]: one of them may have been removed in what
+  /// was lost. Nothing is written to the space until the person confirmed each, as for one of [returning].
+  final Set<String> unchecked;
 
   /// Members whose role or access would be wider again.
   final Set<String> widened;
