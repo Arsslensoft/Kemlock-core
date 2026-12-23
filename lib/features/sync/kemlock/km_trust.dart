@@ -25,6 +25,9 @@
 /// The hardware key stays when sync is turned off. Removing trust deletes
 /// the copy on the server and the key.
 ///
+/// A new key is made beside the one in use ([kmTrustTags]), never over it,
+/// so the copy the server holds always has its key here.
+///
 /// Pure Dart, no Flutter.
 library;
 
@@ -80,6 +83,9 @@ class KmTrustUnreadable implements Exception {
 /// vaults stay apart.
 String kmTrustTag(String vault, String accountId) => 'trust.$vault.$accountId';
 
+/// The two tags the wrapping key of [tag] can be under: whoever removes the key deletes both.
+List<String> kmTrustTags(String tag) => [tag, '$tag.2'];
+
 /// Trusts this phone, opens an account with the trust, and removes it.
 class KmTrust {
   KmTrust({required this.wrapper});
@@ -121,7 +127,7 @@ class KmTrust {
     }
   }
 
-  /// The root key [blob] holds, opened with the wrapping key under [tag]. Another phone's hardware, another
+  /// The root key [blob] holds, opened with a wrapping key of [tag]. Another phone's hardware, another
   /// account, device or key version, or a changed byte throws a [KmTrustUnreadable]. The caller wipes the root.
   Future<Uint8List> open({
     required String tag,
@@ -131,12 +137,17 @@ class KmTrust {
     required int keyVersion,
   }) async {
     if (blob.length <= trustedDeviceBlobLength) throw const KmTrustUnreadable('too short');
-    final Uint8List trustedKey;
-    try {
-      trustedKey = await wrapper.unwrap(tag, Uint8List.sublistView(blob, trustedDeviceBlobLength));
-    } catch (e) {
-      throw KmTrustUnreadable('$e');
+    Uint8List? trustedKey;
+    Object? failure;
+    for (final candidate in kmTrustTags(tag)) {
+      try {
+        trustedKey = await wrapper.unwrap(candidate, Uint8List.sublistView(blob, trustedDeviceBlobLength));
+        break;
+      } catch (e) {
+        failure ??= e;
+      }
     }
+    if (trustedKey == null) throw KmTrustUnreadable('$failure');
     try {
       return await openRootForTrustedDevice(
         platform: _platform,
@@ -155,7 +166,24 @@ class KmTrust {
     }
   }
 
-  /// "Trust this phone": seals [rootKey] and uploads the blob.
+  /// The tag whose key opens the hardware's wrap in [blob], or null. Opening it asks the person for nothing.
+  Future<String?> _tagOpening(String tag, Uint8List blob) async {
+    if (blob.length <= trustedDeviceBlobLength) return null;
+    for (final candidate in kmTrustTags(tag)) {
+      if (!await wrapper.exists(candidate)) continue;
+      try {
+        wipe(await wrapper.unwrap(candidate, Uint8List.sublistView(blob, trustedDeviceBlobLength)));
+        return candidate;
+      } catch (_) {
+        // Another key's wrap
+      }
+    }
+    return null;
+  }
+
+  /// "Trust this phone": seals [rootKey] and uploads the blob. The new key is made beside the one that opens the
+  /// copy the server holds, and that one goes only once the new copy is stored: a run cut short at any point
+  /// leaves a copy this phone opens.
   Future<void> trust({
     required KmApi api,
     required Uri server,
@@ -166,13 +194,23 @@ class KmTrust {
     required List<int> deviceId,
     required int keyVersion,
   }) async {
-    final blob = await seal(tag: tag, rootKey: rootKey, accountId: accountId, deviceId: deviceId, keyVersion: keyVersion);
+    final [first, second] = kmTrustTags(tag);
+    final stored = await api.keyCopy(server, token);
+    final live = stored == null ? null : await _tagOpening(tag, stored.wrappedKey);
+    final secondIsFree = live == first || (live == null && await wrapper.exists(first) && !await wrapper.exists(second));
+    final next = secondIsFree ? second : first;
+    final blob = await seal(tag: next, rootKey: rootKey, accountId: accountId, deviceId: deviceId, keyVersion: keyVersion);
     try {
       await api.putKeyCopy(server, token, blob, wrapper.protection);
-    } catch (_) {
-      // Not stored: the key it would have opened is of no use
-      await wrapper.delete(tag);
+    } catch (e) {
+      // Only the server's refusal says nothing was stored. With no answer it may hold either copy, so both keys stay
+      if (e is KmError && e.status >= 400 && e.status < 500) await wrapper.delete(next);
       rethrow;
+    }
+    try {
+      await wrapper.delete(next == first ? second : first);
+    } catch (_) {
+      // A spare key opens nothing the server holds
     }
   }
 
@@ -188,16 +226,19 @@ class KmTrust {
     required List<int> deviceId,
     required int keyVersion,
   }) async {
-    if (!await wrapper.exists(tag)) return null;
+    final [first, second] = kmTrustTags(tag);
+    if (!await wrapper.exists(first) && !await wrapper.exists(second)) return null;
     final copy = await api.keyCopy(server, token);
     if (copy == null) return null;
     return open(tag: tag, blob: copy.wrappedKey, accountId: accountId, deviceId: deviceId, keyVersion: keyVersion);
   }
 
-  /// Removes trust: deletes the hardware key, so no copy can open again, then the copy on the server.
-  /// A server that can't be reached throws after the key is gone, and the sheet says the copy is left.
+  /// Removes trust: deletes the hardware keys, so no copy can open again, then the copy on the server.
+  /// A server that can't be reached throws after the keys are gone, and the sheet says the copy is left.
   Future<void> removeTrust({required KmApi api, required Uri server, required String token, required String tag}) async {
-    await wrapper.delete(tag);
+    for (final candidate in kmTrustTags(tag)) {
+      await wrapper.delete(candidate);
+    }
     await api.deleteKeyCopy(server, token);
   }
 }
