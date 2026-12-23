@@ -46,6 +46,9 @@ abstract final class SignContext {
 
   /// One write of a `kem1` item, signed by the writing account (item_write.dart).
   static const itemWrite = 'item-write';
+
+  /// A proof of holding the account's keys, for a first password (first_password.dart).
+  static const firstPassword = 'first-password';
 }
 
 abstract final class Sig1 {
