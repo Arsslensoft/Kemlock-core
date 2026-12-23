@@ -5,7 +5,7 @@ import 'dart:convert';
 
 import 'package:kemlock_core/crypto/account/encoding.dart' show Owner;
 import 'package:kemlock_core/features/spaces/space_scope.dart';
-import 'package:kemlock_core/features/sync/kemlock/km_move.dart' show kmMovedId, kmRefusedIds;
+import 'package:kemlock_core/features/sync/kemlock/km_move.dart' show kmCopyKey, kmMovedId, kmRefusedIds;
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/backup_service.dart';
 import 'package:kemlock_core/models/contact.dart';
@@ -26,6 +26,10 @@ import 'package:kemlock_core/vault/item_links.dart';
 import 'package:test/test.dart';
 
 String _id(int n) => '00000000-0000-4000-8000-${n.toRadixString(16).padLeft(12, '0')}';
+
+/// The copy key of one account, and of another.
+final _copyKey = kmCopyKey(List<int>.filled(64, 1));
+final _otherKey = kmCopyKey(List<int>.filled(64, 2));
 
 /// An entry of one kind under [id], saying [said], changed [at].
 typedef _Make = VaultEntry<Object?> Function(String id, String said, int at);
@@ -243,7 +247,7 @@ void main() {
     final old = _id(1);
     final moved = kmMovedId(old, owner);
     final random = _id(0x77);
-    Map<String, String> refused(Lists lists) => kmRefusedIds(lists, [old], owner, random: () => random);
+    Map<String, String> refused(Lists lists) => kmRefusedIds(lists, [old], owner, copyKey: _copyKey, random: () => random);
 
     for (final MapEntry(key: kind, value: make) in _unversioned.entries) {
       test('both stay where they differ: $kind', () {
@@ -306,6 +310,17 @@ void main() {
       });
     }
 
+    test('the second id says nothing to who lacks the account’s key', () {
+      final make = _unversioned['backup codes']!;
+      final lists = _listsOf([make(old, 'edited offline', 20), make(moved, 'as renamed', 10)]);
+
+      final theirs = kmRefusedIds(lists, [old], owner, copyKey: _otherKey, random: () => random);
+
+      expect(theirs, isNot(refused(lists)));
+      expect(_copyKey, hasLength(32));
+      expect(kmCopyKey(List<int>.filled(64, 1)), _copyKey);
+    });
+
     test('both stay where an attachment differs, whatever the history holds', () {
       for (final lists in [
         Lists(
@@ -351,7 +366,7 @@ void main() {
         ],
       );
 
-      final ids = kmRefusedIds(lists, [code, login], owner, random: () => random);
+      final ids = kmRefusedIds(lists, [code, login], owner, copyKey: _copyKey, random: () => random);
 
       expect(ids, {code: movedCode, login: movedLogin});
       final out = withNewIds(lists, ids);
@@ -372,11 +387,54 @@ void main() {
     });
   });
 
+  group('a rename left half stored', () {
+    final (from, to) = (_id(1), _id(2));
+    OtpAccount code(String id) => OtpAccount(id: id, issuer: 'Bank', label: '', secret: 'JBSWY3DPEHPK3PXP', addedAt: 1);
+    Login login({String? space, String? account, List<ItemLink> links = const []}) =>
+        Login(id: _id(3), name: 'Bank', addedAt: 1, spaceId: space, accountId: account, links: links);
+
+    test('is named while a link or a login’s code holds the old id', () {
+      for (final naming in [
+        login(account: from),
+        login(links: [ItemLink(from)]),
+      ]) {
+        final lists = Lists(accounts: [code(to)], logins: [naming]);
+
+        expect(renamesStillNamed(lists, {from: to}), {from});
+        expect(renamesStillNamed(withNewIds(lists, {from: to}), {from: to}), isEmpty);
+      }
+    });
+
+    test('stays named where the naming entry may not be written yet', () {
+      final lists = Lists(
+        accounts: [code(to)],
+        logins: [login(space: 'family', account: from)],
+      );
+      bool vaultOnly(VaultEntry<Object?> entry) => entry.spaceId == null;
+
+      final mended = withNewIds(lists, {from: to}, mayWrite: vaultOnly);
+
+      expect(renamesStillNamed(mended, {from: to}), {from});
+      expect(renamesStillNamed(mended, {from: to}, mayWrite: vaultOnly), isEmpty);
+      expect(renamesStillNamed(withNewIds(mended, {from: to}), {from: to}), isEmpty);
+    });
+
+    test('is not named by the entry still under the old id', () {
+      expect(renamesStillNamed(Lists(accounts: [code(from)]), {from: to}), isEmpty);
+    });
+  });
+
   group('a refused id', () {
     final owner = Owner.space(_id(0xaa));
     final moved = kmMovedId(_id(1), owner);
     Login login(String id, {String? space}) => Login(id: id, name: 'Bank', addedAt: 1, spaceId: space);
-    Map<String, String> refused(List<Login> logins) => kmRefusedIds(Lists(logins: logins), [_id(1)], owner, random: () => _id(0x77));
+    Map<String, String> refused(List<Login> logins) => kmRefusedIds(
+      Lists(logins: logins),
+      [_id(1)],
+      owner,
+      copyKey: _copyKey,
+      random: () => _id(0x77),
+    );
 
     test('gets the id every device makes', () {
       expect(refused([login(_id(1))]), {_id(1): moved});

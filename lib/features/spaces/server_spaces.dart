@@ -251,7 +251,7 @@ const _collectionKey = 'collection';
 /// nobody holds
 const _reportKeysKey = 'reportKeys';
 
-/// How long a kept space key stays at most: a run reaches the server well within it, or the report settings are given up
+/// How long a space key is kept: the first run after it has one more try at the report settings, then they are given up
 const _reportKeyLife = Duration(days: 30);
 
 /// The key of a cached item's mark that the server holds it (`KmWireItem.held`), beside its collection.
@@ -1268,30 +1268,32 @@ class KmSpaceSync {
   }
 
   /// Seals the report settings again from a space key a replacement kept in [cache] before it sent its record, once
-  /// [chain] gives a newer one. The kept keys are forgotten once the settings are done with; once no later run would do
-  /// better (none of them opens the settings, the settings don't read, the server refuses for good, as with a 403 or a 404);
-  /// and at the latest after [_reportKeyLife]. Anything else leaves them for a later run. Best effort.
+  /// [chain] gives a newer one. The kept keys are forgotten once the settings are done with, or no later run would do better
+  /// ([_sealWithKept]). One kept for [_reportKeyLife] has this run's try, and is forgotten after it however it went.
   Future<void> _resealKept(KmCache cache, SpaceState chain, SpaceKeyring keyring) async {
     final held = cache.extra[_reportKeysKey];
-    if (held is! Map<String, Object?>) {
+    final newKey = keyring.spaceKey;
+    if (held is! Map<String, Object?> || newKey == null) {
       return;
     }
-    final oldest = clock().millisecondsSinceEpoch - _reportKeyLife.inMilliseconds;
     final kept = {
       for (final MapEntry(:key, :value) in held.entries)
-        if (value case {'key': final String _, 'at': final int at} when at > oldest) key: value,
+        if (value case final Map<String, Object?> entry when entry['key'] is String && entry['at'] is int) key: entry,
     };
-    if (kept.isEmpty) {
+    final done = await _sealWithKept(kept, chain, newKey);
+    final oldest = clock().millisecondsSinceEpoch - _reportKeyLife.inMilliseconds;
+    kept.removeWhere((_, value) => (value['at']! as int) <= oldest);
+    if (done || kept.isEmpty) {
       cache.extra.remove(_reportKeysKey);
-      return;
-    }
-    if (kept.length != held.length) {
+    } else {
       cache.extra[_reportKeysKey] = kept;
     }
-    final newKey = keyring.spaceKey;
-    if (newKey == null) {
-      return;
-    }
+  }
+
+  /// Tries the [kept] keys on the report settings and answers whether they are done with: the settings are sealed under
+  /// [newKey], none of the keys opens them, they don't read, or the server refuses for good, as with a 403 or a 404. Best
+  /// effort.
+  Future<bool> _sealWithKept(Map<String, Map<String, Object?>> kept, SpaceState chain, Uint8List newKey) async {
     // Newest first: the settings are under the one of them that opens them
     final versions = [
       for (final name in kept.keys)
@@ -1299,36 +1301,30 @@ class KmSpaceSync {
     ]..sort((a, b) => b.compareTo(a));
     // None: the record wasn't taken, so the space key hasn't moved
     if (versions.isEmpty) {
-      return;
+      return false;
     }
     for (final version in versions) {
       try {
         final outcome = await resealSpaceReportMeta(
           connection: connection,
           space: space,
-          oldKey: b64urlDecode((kept['$version']! as Map<String, Object?>)['key']! as String),
+          oldKey: b64urlDecode(kept['$version']!['key']! as String),
           oldVersion: version,
           newKey: newKey,
           newVersion: chain.spaceKeyVersion,
         );
-        if (!_resealedOutcome(outcome)) {
-          return;
-        }
-        break;
+        return _resealedOutcome(outcome);
       } on SpaceReportKeyMissing {
         continue;
       } on KmError catch (e) {
         // A refusal the server would repeat ends it; a lost connection, a busy or locked space or a replica may pass
-        if (!kmWriteRefused(e) || const {401, 408, 409, 423, 425, 429}.contains(e.status)) {
-          return;
-        }
-        break;
+        return kmWriteRefused(e) && !const {401, 408, 409, 423, 425, 429}.contains(e.status);
       } on Exception {
         // The settings don't open or don't read: no later run would do better
-        break;
+        return true;
       }
     }
-    cache.extra.remove(_reportKeysKey);
+    return true;
   }
 
   /// After a `keys` record was sent and the run failed before it learnt what became of it: reads the chain again and, where

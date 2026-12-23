@@ -21,8 +21,14 @@
 /// Pure Dart, no Flutter.
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as hash;
+
 import '../../../core/ids.dart';
-import '../../../crypto/account/encoding.dart' show Owner;
+import '../../../crypto/account/encoding.dart' show Owner, b64urlEncode, wipe;
+import '../../../crypto/account/keys.dart' show KeyLabel, deriveChildKey, deriveUserKey;
 import '../../../models/vault_entry.dart';
 import '../../../vault/item_links.dart' show entriesOf, renamesMade, withNewIds;
 import '../removal_guard.dart';
@@ -70,11 +76,26 @@ const _renameRounds = 16;
 /// moving the same vault, and a run after a move cut short, give the entry the same one and make no second item.
 String kmMovedId(String entryId, Owner owner) => kmItemId('taken:$entryId', owner);
 
+/// The key [kmRefusedIds] makes the ids of copies kept apart with, from the account's root key (`KmAccount.rootKey`): each
+/// device of the account derives the same one, and no server can. A new password or Secret
+/// Key only seals the root key again; after a key replacement a device still on the old one chooses another id, and the
+/// entry is then kept twice, with nothing lost.
+Uint8List kmCopyKey(List<int> rootKey) {
+  final userKey = deriveUserKey(rootKey);
+  try {
+    return deriveChildKey(userKey, KeyLabel.copyId);
+  } finally {
+    wipe(userKey);
+  }
+}
+
 /// The second id of the entry [entryId], where [kmMovedId] can't be its new one: made from what its [copies] say too, so
-/// that devices holding the same copy choose alike.
-String _keptApartId(String entryId, Owner owner, Iterable<VaultEntry<Object?>> copies) {
-  final said = {for (final copy in copies) kmEntryHash(saidByCopy(copy))}.toList()..sort();
-  return kmItemId('taken:$entryId:${said.join(':')}', owner);
+/// that devices holding the same copy choose alike. A server sees every item id, so what the copies say goes in under
+/// [copyKey]: without it no guess of a body can be tried.
+String _keptApartId(String entryId, Owner owner, Iterable<VaultEntry<Object?>> copies, List<int> copyKey) {
+  final said = {for (final copy in copies) canonical(saidByCopy(copy))}.toList()..sort();
+  final mac = hash.Hmac(hash.sha256, copyKey).convert(utf8.encode('$entryId\n${said.join('\n')}'));
+  return kmItemId('taken:$entryId:${b64urlEncode(mac.bytes)}', owner);
 }
 
 /// The new ids, old to new, of the entries [refused]: those whose ids the server of [owner]'s scope refused as another owner's.
@@ -83,16 +104,22 @@ String _keptApartId(String entryId, Owner owner, Iterable<VaultEntry<Object?>> c
 /// differ and the kind keeps no history, or a file differs), where the id is held in another scope (or as another kind of
 /// entry), or where the server refused it too, the new id is made from what the entry says as well, and both stay: devices
 /// holding the same copy still choose alike. Only what can't be named so either gets a [random] one. `withNewIds` makes every
-/// rename answered here.
+/// rename answered here. [copyKey] is [kmCopyKey] of the open account.
 ///
 /// For ids a server refused only: a move a person makes takes random ids.
-Map<String, String> kmRefusedIds(Lists held, Iterable<String> refused, Owner owner, {String Function() random = newUuid}) {
+Map<String, String> kmRefusedIds(
+  Lists held,
+  Iterable<String> refused,
+  Owner owner, {
+  required List<int> copyKey,
+  String Function() random = newUuid,
+}) {
   final all = entriesOf(held);
   final ids = {for (final entry in all) entry.id};
   final derived = {for (final id in refused) id: kmMovedId(id, owner)};
   final said = {
     for (final id in derived.keys)
-      if (ids.contains(id)) id: _keptApartId(id, owner, all.where((entry) => entry.id == id)),
+      if (ids.contains(id)) id: _keptApartId(id, owner, all.where((entry) => entry.id == id), copyKey),
   };
   String apart(String id) => said[id] ?? random();
   final out = {
@@ -126,6 +153,7 @@ class KmMoveRunner {
     required this.oldState,
     required this.applySynced,
     required this.applyNewIds,
+    required this.copyKey,
     this.wholeVault,
     this.onOldStore,
     this.onProgress,
@@ -152,6 +180,9 @@ class KmMoveRunner {
   /// Puts the vault's entries under new ids (`withNewIds` over the entries as they are now, old id to new, and whatever
   /// the host keeps by entry id), and has stored the vault when it returns.
   final Future<void> Function(Map<String, String> newIds) applyNewIds;
+
+  /// [kmCopyKey] of the account moved to.
+  final Uint8List copyKey;
 
   /// Every entry of the vault, spaces' included, for [kmRefusedIds] to see where an id is held already; [lists] when not given.
   final Lists Function()? wholeVault;
@@ -242,7 +273,7 @@ class KmMoveRunner {
   /// them is forgotten, here and in the stored record, so that the copy decides them again.
   Future<KmMoveRecord> _rename(KmMoveRecord record, List<String> taken) async {
     final held = lists();
-    final newIds = kmRefusedIds(wholeVault?.call() ?? held, taken, server.crypto.owner);
+    final newIds = kmRefusedIds(wholeVault?.call() ?? held, taken, server.crypto.owner, copyKey: copyKey);
     final after = {for (final entry in kmEntriesOf(withNewIds(held, newIds, now: _now))) kmEntryId(entry): canonical(entry.json)};
     final changed = {
       ...taken,

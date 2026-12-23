@@ -17,6 +17,7 @@
 library;
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -39,6 +40,7 @@ import 'km_files.dart';
 import 'km_kinds.dart';
 import 'km_live.dart';
 import 'km_models.dart';
+import 'km_move.dart' show kmCopyKey;
 import 'km_push.dart';
 import 'km_session.dart';
 import 'km_signin.dart';
@@ -594,6 +596,28 @@ class KmHost implements KemlockBackend {
     }
     try {
       return account.publicBundle;
+    } finally {
+      account.wipeSecrets();
+    }
+  }
+
+  /// The key `kmRefusedIds` makes ids with (`kmCopyKey`), from the account this phone holds. No request is made, and the
+  /// record's secrets are wiped before it returns. Null when the phone holds no opened account.
+  Future<Uint8List?> copyKey() async {
+    final stored = await values.load(keyKemlockAccount);
+    if (stored is! Map<String, Object?>) {
+      return null;
+    }
+    final KmAccount account;
+    try {
+      account = KmAccount.fromJson(stored);
+    } on FormatException {
+      return null;
+    } on MalformedException {
+      return null;
+    }
+    try {
+      return kmCopyKey(account.rootKey);
     } finally {
       account.wipeSecrets();
     }

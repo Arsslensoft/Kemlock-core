@@ -22,6 +22,8 @@
 
 library;
 
+import 'dart:typed_data';
+
 import '../../crypto/account/encoding.dart' show Owner;
 import '../sync/kemlock/km_move.dart' show kmRefusedIds;
 import '../sync/sync.dart' show Space;
@@ -74,14 +76,14 @@ abstract interface class SpaceMover {
   /// reached.
   ///
   /// [applyNewIds] is called when the server holds ids of these entries for another owner, with a new id for each, old to new
-  /// (`kmRefusedIds`). The host puts the vault's entries under the new ids (`withNewIds`, and what it keeps by entry id), has
+  /// (`kmRefusedIds`), and the key they were made with (`kmCopyKey`), good until it returns. The host puts the vault's entries under the new ids (`withNewIds`, and what it keeps by entry id), has
   /// stored the vault when it returns, and answers the space's entries as they now are. It throws when the vault can't be
   /// stored: the move stops, and running it again gives the same ids.
   Future<SpaceMoveResult> moveSpace({
     required String appSpaceId,
     required String name,
     required Lists local,
-    required Future<Lists> Function(Map<String, String> newIds) applyNewIds,
+    required Future<Lists> Function(Map<String, String> newIds, Uint8List copyKey) applyNewIds,
     void Function(SpaceMoveStep step, int done, int total)? onProgress,
   });
 
@@ -120,9 +122,9 @@ Future<Space> moveWebDavSpace({
     appSpaceId: space.id,
     name: space.name,
     local: local,
-    applyNewIds: (refused) async {
+    applyNewIds: (refused, copyKey) async {
       // Chosen again over the whole vault: the mover sees the space's entries alone
-      await applyNewIds(kmRefusedIds(currentLists(), refused.keys, Owner.space(uuid)));
+      await applyNewIds(kmRefusedIds(currentLists(), refused.keys, Owner.space(uuid), copyKey: copyKey));
       return scopeLists(currentLists(), space.id);
     },
     onProgress: onProgress,
