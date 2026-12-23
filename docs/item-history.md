@@ -2,7 +2,7 @@
 
 This is the shared format of an item's earlier versions. It is read and written by kemlock-core (Dart), the
 Kemlock app and the browser extension (both on core). The Kemlock Server web vault (TypeScript) only has to
-keep the key when it saves an item (see section 6).
+keep the key and record its own edits when it saves an item (see section 6).
 
 Nothing here changes the item envelope or the server: the history is one more key of the item's own encrypted
 body, the way `previousPasswords` is, so it is as protected as the item and every device that can open the item
@@ -95,8 +95,8 @@ is changed the usual way: the password it replaces goes among `previousPasswords
 ## 6. Other readers and writers
 
 - **Web vault** (`web/src/features/vault/vault.ts`): `sealedData` saves `{...existing.data, ...fields}`, so it keeps
-  `history` as it is. It does not record a version of its own edits and does not show the history.
-  Until it does, a web edit leaves `history` stale (older versions only), never wrong.
+  `history`, and records a version of its own edits by the rules of section 3 (`history.ts`). It does not show the
+  history. A web vault from before that records none, and its edits look like conflicts (section 4).
 - **Spaces**: an item in a shared space carries its history to every member, and a member who can read the item
   can read its old secrets. Copies that leave the vault or go to another owner call `withoutHistory`: an item the person moves
   or copies into a space it was not in (`movedIntoSpace`), a Send, the plain JSON export, the Bitwarden JSON, the CSV and
