@@ -217,6 +217,51 @@ void main() {
 
       expect(_uris(login), ['http://nas:5000:null']);
     });
+
+    // What an import of an earlier release stored, and the web vault after it: `websites` never listed `localhost`
+    test('a localhost address that uris alone holds is read, and written again after an unrelated edit', () {
+      final stored = <String, Object?>{
+        'id': 'l1',
+        'name': 'Dev',
+        'uris': [
+          {'uri': 'http://localhost:3000'},
+        ],
+        'websites': <Object?>[],
+        'addedAt': 1,
+      };
+
+      final login = Login.fromJson(stored);
+      final written = login.copyWith(note: 'n').toJson();
+
+      expect(_uris(login), ['http://localhost:3000:null']);
+      expect(written['uris'], stored['uris']);
+      expect(_uris(Login.fromJson(written)), ['http://localhost:3000:null']);
+    });
+
+    test('localhost that an older build dropped from websites keeps its rule', () {
+      final login = read(
+        ['bank.example'],
+        [
+          {'uri': 'bank.example'},
+          {'uri': 'http://localhost:3000'},
+        ],
+      );
+
+      expect(_uris(login), ['bank.example:null', 'http://localhost:3000:null']);
+      expect(login.websites, ['bank.example']);
+      expect(_uris(Login.fromJson(login.copyWith(note: 'n').toJson())), _uris(login));
+    });
+
+    test('localhost that websites lists too is held once', () {
+      final login = read(
+        ['localhost'],
+        [
+          {'uri': 'http://localhost:3000'},
+        ],
+      );
+
+      expect(_uris(login), ['http://localhost:3000:null']);
+    });
   });
 
   group('copyWith', () {

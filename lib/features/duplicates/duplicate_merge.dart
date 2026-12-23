@@ -521,9 +521,8 @@ Login _joinedUrls(Login out, List<Login> copies) {
   final urls = {
     for (final login in copies)
       for (final url in _urlsIn(login))
-        // `websites` lists no name of one label and no IPv6 address, so such an address is kept without being listed
-        if (normaliseWebsite(url) case final host when host == null || !host.contains('.') || host.startsWith('[') || hosts.contains(host))
-          url,
+        // An address of a host `websites` doesn't list is kept without being listed
+        if (normaliseWebsite(url) case final host when host == null || !listsHost(host) || hosts.contains(host)) url,
   };
   if (urls.isEmpty) return out;
   final named = {for (final url in urls) ?normaliseWebsite(url)};

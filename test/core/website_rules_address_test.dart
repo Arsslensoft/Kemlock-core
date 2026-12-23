@@ -129,6 +129,15 @@ void main() {
     expect(websiteInput(null, 'nas').uri, isNull);
   });
 
+  test('localhost fills on itself, and only uris holds it', () {
+    const local = WebsiteRule('localhost');
+    expect(websiteInput(null, 'http://localhost:3000').uri, 'localhost');
+    expect(local.host, isNull);
+    expect(local.isBareDefault, isFalse);
+    expect(fillsOn(local, 'http://localhost:3000/'), isTrue);
+    expect(phoneDomains(const [local], WebsiteKind.login), ['=localhost']);
+  });
+
   test('phones get the host of a Host, Starts with or Exact rule as the address has it', () {
     for (final match in [WebsiteMatch.host, WebsiteMatch.startsWith, WebsiteMatch.exact]) {
       final rule = WebsiteRule('https://www.bank.example/', match: match);

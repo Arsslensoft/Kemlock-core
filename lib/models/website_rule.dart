@@ -44,13 +44,11 @@ class WebsiteRule {
   bool get fillsOnHost => isKnown && match != WebsiteMatch.regularExpression && match != WebsiteMatch.never;
 
   /// The host this website fills on, as `websites` keeps it; null for a rule
-  /// that fills on none, and for a [uri] that holds no host. Null too for a name
-  /// of one label other than `localhost` and for an IPv6 address: earlier builds
-  /// read no host from them, and would have a rule dropped whose host is in one
-  /// build's `websites` and not another's, so `uris` alone holds them.
+  /// that fills on none, for a [uri] that holds no host, and for a host
+  /// `websites` doesn't list ([listsHost]), which `uris` alone holds.
   String? get host {
     final host = fillsOnHost ? normaliseWebsite(uri) : null;
-    return host != null && (host == 'localhost' || host.contains('.')) && !host.startsWith('[') ? host : null;
+    return host != null && listsHost(host) ? host : null;
   }
 
   /// Whether this is a bare host on the default rule, which is all `websites`
@@ -71,6 +69,11 @@ class WebsiteRule {
   @override
   String toString() => 'WebsiteRule($uri, $match)';
 }
+
+/// Whether `websites` lists [host], as [normaliseWebsite] writes it: a name of at least two labels, or an IPv4 address. Not a
+/// name of one label, `localhost` among them, nor an IPv6 address: builds from before those were websites read no host from them
+/// and left them out of `websites`, and a rule whose host `websites` should hold and doesn't is one that was removed.
+bool listsHost(String host) => host.contains('.') && !host.startsWith('[');
 
 /// The hosts of [rules] for builds that know no rules, in order, each once:
 /// those of the websites whose rule fills on a host.
