@@ -33,6 +33,22 @@ const _json = <String, Object?>{
 
 void main() {
   group('SecureNote', () {
+    test('a note the web vault named with `name` is read by it, and a rename reaches both members', () {
+      final web = SecureNote.fromJson({'id': 'n', 'name': 'Alarm code', 'text': '1234', 'addedAt': 1});
+      final empty = SecureNote.fromJson({'id': 'n', 'title': '', 'name': 'Alarm code', 'addedAt': 1});
+      final both = SecureNote.fromJson({'id': 'n', 'title': 'Door', 'name': 'Alarm code', 'addedAt': 1});
+
+      expect(web.title, 'Alarm code');
+      expect(empty.title, 'Alarm code');
+      expect(both.title, 'Door');
+      expect(web.toJson(), containsPair('title', 'Alarm code'));
+      expect(web.copyWith(text: 'x').toJson()['name'], 'Alarm code');
+
+      final renamed = web.copyWith(title: 'Shed code').toJson();
+      expect(renamed['title'], 'Shed code');
+      expect(renamed['name'], 'Shed code');
+    });
+
     test('reads every field', () {
       final note = SecureNote.fromJson(_json);
 
