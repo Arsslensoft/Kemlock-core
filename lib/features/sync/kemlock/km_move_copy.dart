@@ -12,6 +12,9 @@
 ///   overwritten by an older copy;
 /// - **a tombstone:** the entry was deleted elsewhere. It isn't written, and the first Kemlock sync
 ///   decides it as any sync does;
+/// - **another owner's id** (a UUID entry that a space holds): the server shows the item, or refuses the
+///   write as taken (`km_taken.dart`). The entry isn't written and is named in the result, for the runner
+///   to give it a new id and run the step again;
 /// - **an item this phone can't open:** the move stops, unless an earlier check named the entry as one to
 ///   send again, which overwrites a damaged item of its own.
 ///
@@ -25,17 +28,19 @@ library;
 import '../sync_merge.dart';
 import 'km_api.dart';
 import 'km_cache.dart';
+import 'km_files.dart';
 import 'km_kinds.dart';
 import 'km_move_plan.dart';
 import 'km_move_record.dart';
 import 'km_move_server.dart';
+import 'km_taken.dart';
 
 /// How many times a batch is decided again when items keep changing under it.
 const _attempts = 3;
 
-/// What the copy step did: the record as it stands, and the entries it left because the server holds
-/// their item deleted.
-typedef KmCopyResult = ({KmMoveRecord record, List<String> skipped});
+/// What the copy step did: the record as it stands, the entries it left because the server holds their
+/// item deleted, and those it left because another owner holds their id.
+typedef KmCopyResult = ({KmMoveRecord record, List<String> skipped, List<String> taken});
 
 /// [local] and [remote], two copies of one entry, as one: `mergeScope`'s, with the key copies combined
 /// first, as a sync joins two copies. When the merge can't give exactly one entry, [remote] is kept: the
@@ -65,6 +70,7 @@ class KmMoveCopy {
     var current = record;
     var view = await _readIfNeeded(plan, record);
     final skipped = <String>[];
+    final taken = <String>{};
     var done = 0;
     for (final batch in plan.batches) {
       final todo = [
@@ -78,12 +84,14 @@ class KmMoveCopy {
           final writes = <KmMoveWrite>[];
           final settled = <String, String>{};
           final gone = <String>[];
+          final held = <String>{};
           for (final item in todo) {
             final cached = read.items[item.itemId];
             if (cached == null) {
-              writes.add(_write(item, item.json, revision: 1));
-            } else if (cached.deleted || cached.foreign) {
-              // Another owner's item under the id: the first Kemlock sync sends the entry, or reports that it can't
+              writes.add(_write(item, _asNew(item), revision: 1));
+            } else if (cached.foreign) {
+              held.add(item.entryId);
+            } else if (cached.deleted) {
               gone.add(item.entryId);
             } else if (!cached.applied) {
               // A damaged item of this move's own, named by an earlier check, is sent again over itself
@@ -105,9 +113,10 @@ class KmMoveCopy {
               }
             }
           }
+          final refused = KmTakenIds();
           try {
             if (writes.isNotEmpty) {
-              await server.send(writes);
+              await server.send(writes, taken: refused);
             }
           } on KmError catch (e) {
             // Another device wrote an item meanwhile: nothing was stored, so read it and decide again
@@ -117,11 +126,19 @@ class KmMoveCopy {
             }
             rethrow;
           }
+          // Neither what was refused nor what the search never got to is on the server
+          final left = refused.left;
           for (final write in writes) {
-            settled[write.entryId] = kmEntryHash(write.json);
+            if (!left.contains(write.entryId)) settled[write.entryId] = kmEntryHash(write.json);
           }
           skipped.addAll(gone);
-          final handled = {for (final item in todo) item.entryId};
+          taken
+            ..addAll(held)
+            ..addAll(refused.taken);
+          final handled = {
+            for (final item in todo)
+              if (!left.contains(item.entryId)) item.entryId,
+          };
           current = current.copyWith(
             sent: {...current.sent, ...settled},
             redo: [
@@ -136,8 +153,14 @@ class KmMoveCopy {
       done += batch.length;
       onProgress?.call(done, plan.count);
     }
-    return (record: current, skipped: skipped);
+    return (record: current, skipped: skipped, taken: taken.toList());
   }
+
+  /// [item] as a new item holds it: naming no file on the server, since what a note or File item names there is another
+  /// item's, one it was before under another owner. The files step then sends them from the phone.
+  Map<String, Object?> _asNew(KmMoveItem item) => item.kind == KmKind.note || item.kind == KmKind.file
+      ? kmEntriesOf(kmWithoutForeignFiles(kmDocOf([item.entry]), isNew: (_) => true)).single.json
+      : item.json;
 
   /// The vault as the server holds it, read once when some entry still has to be decided.
   Future<KmCache?> _readIfNeeded(KmMovePlan plan, KmMoveRecord record) async {

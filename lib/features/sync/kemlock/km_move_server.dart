@@ -21,6 +21,7 @@ import 'km_cache.dart';
 import 'km_crypto.dart';
 import 'km_dedup.dart';
 import 'km_kinds.dart';
+import 'km_taken.dart';
 
 /// Why a move stopped. The names are the ends of the message ids a sheet says them with.
 enum KmMoveIssue {
@@ -200,13 +201,15 @@ class KmMoveServer {
 
   /// Seals [writes], at most [KmApi.batchSize], and sends them as one batch, or several when they are large
   /// ([KmApi.batchBytes]), each all or none. A stale write throws a `stale` [KmError]; nothing of its batch was
-  /// stored. Returns the items as stored.
-  Future<List<KmWireItem>> send(List<KmMoveWrite> writes) async {
+  /// stored. With [taken], a new item whose id the server holds for another owner is left out and noted there instead.
+  /// Returns the items as stored.
+  Future<List<KmWireItem>> send(List<KmMoveWrite> writes, {KmTakenIds? taken}) async {
     final sealed = [for (final write in writes) await _seal(write)];
     final tagged = kmWriteTags(tags, [for (final write in writes) (itemId: write.itemId, kind: write.kind, json: write.json)]);
     await beforeSend?.call([for (final write in sealed) write.item]);
     final stored = <KmWireItem>[];
-    for (final batch in kmWriteBatches(sealed, signed: crypto is KmWriteSigning)) {
+    final entryIds = {for (final write in writes) write.itemId: write.entryId};
+    Future<void> put(List<KmWrite> batch) async {
       final sentById = {for (final entry in batch) entry.item.id: entry.item};
       final signed = await kmSignWrites(crypto, sentById.values);
       final items = (await connection.call((token) => api.batchTagged(server, token, batch, tags: tagged, signed: signed))).items;
@@ -221,6 +224,19 @@ class KmMoveServer {
         }
       }
       stored.addAll(items);
+    }
+
+    for (final batch in kmWriteBatches(sealed, signed: crypto is KmWriteSigning)) {
+      if (taken == null) {
+        await put(batch);
+      } else {
+        await taken.send(
+          batch,
+          itemId: (write) => write.item.id,
+          entryOf: (write) => write.expected == null ? entryIds[write.item.id] : null,
+          send: put,
+        );
+      }
     }
     return stored;
   }
