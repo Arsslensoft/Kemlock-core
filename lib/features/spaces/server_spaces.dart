@@ -211,7 +211,8 @@ String? itemRefusal({
 /// How many attempts a run gets when items keep changing under it.
 const _attempts = 3;
 
-/// How long an item no signed manifest lists may be held before it is a problem.
+/// How long an item no signed manifest lists is held before it is shown among the held items. It is never a reason to fail
+/// the space: one member's write that was never listed would stop it for everyone.
 const _heldLimit = Duration(hours: 24);
 
 /// The key of a cached item's collection, among the keys a [KmCachedItem] holds apart.
@@ -1215,7 +1216,8 @@ class KmSpaceSync {
 
   // ─── Held items ────────────────────────────────────────────────────────
 
-  /// The items the server holds back from the space, which it serves to every confirmed member. A held item is released
+  /// The items held back from the space: those the server holds after a key replacement, which it serves to every confirmed
+  /// member, and those no signed manifest has listed for a day, which this device doesn't take. A held item is released
   /// only by a new write of its id under its collection's current key version (keep), or by a tombstone (delete), which
   /// only a member with edit on the collection may make.
   /// Reads the space from the start and stores nothing. Empty for an account that isn't a confirmed member.
@@ -1227,24 +1229,26 @@ class KmSpaceSync {
     }
     final keyring = await _openKeyring(chain, me.id);
     try {
-      final work = (await loadCache()).copy()..cursor = null;
-      await _pull(work, SpaceItemCrypto(space: space, keyring: keyring), chain, now);
+      final stored = await loadCache();
+      final work = stored.copy()..cursor = null;
+      final served = <String, KmWireItem>{};
+      await _pull(work, SpaceItemCrypto(space: space, keyring: keyring), chain, now, served: served);
+      await _checkManifest(work, stored, chain, now);
       final found = <HeldSpaceItem>[];
-      for (final id in {...work.items.keys, ...work.staged.keys}) {
-        final serverItem = work.staged[id] ?? work.items[id]!;
-        if (serverItem.extra[_heldKey] != true || serverItem.deleted) {
+      for (final wire in served.values) {
+        final accepted = _acceptedItem(work.items[wire.id]);
+        if (!_isHeld(wire, work.items[wire.id], now) || (wire.deleted && accepted?.entry == null)) {
           continue;
         }
-        final accepted = _acceptedItem(work.items[id]);
         final entry = accepted?.entry;
         found.add((
-          id: id,
-          kind: serverItem.kind,
-          revision: serverItem.revision,
-          keyVersion: serverItem.keyVersion,
-          collection: serverItem.extra[_collectionKey] is String ? serverItem.extra[_collectionKey]! as String : null,
+          id: wire.id,
+          kind: wire.kind,
+          revision: wire.revision,
+          keyVersion: wire.keyVersion,
+          collection: wire.collectionId ?? work.items[wire.id]?.extra[_collectionKey] as String?,
           name: _nameOf(entry),
-          canKeep: accepted != null && entry != null && kmReadable(accepted.kind, entry, id, owner),
+          canKeep: accepted != null && entry != null && kmReadable(accepted.kind, entry, wire.id, owner),
         ));
       }
       found.sort((a, b) => a.id.compareTo(b.id));
@@ -1252,6 +1256,16 @@ class KmSpaceSync {
     } finally {
       keyring.dispose();
     }
+  }
+
+  /// Whether [wire], of which this device holds [item], is a held item: the server holds it back, or no signed manifest has
+  /// listed it for [_heldLimit].
+  bool _isHeld(KmWireItem wire, KmCachedItem? item, int now) {
+    if (wire.held) {
+      return !wire.deleted;
+    }
+    final since = item?.heldSince;
+    return since != null && now - since >= _heldLimit.inMilliseconds;
   }
 
   /// [item] when this phone accepted it from a verified manifest, or null for an unaccepted placeholder.
@@ -1283,11 +1297,13 @@ class KmSpaceSync {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
       final stored = await loadCache();
       final work = stored.copy()..cursor = null;
-      await _pull(work, crypto, chain, now);
+      final served = <String, KmWireItem>{};
+      await _pull(work, crypto, chain, now, served: served);
       await _checkManifest(work, stored, chain, now);
-      final serverHeld = work.staged[id] ?? work.items[id];
-      final collection = serverHeld?.extra[_collectionKey];
-      if (serverHeld == null || serverHeld.extra[_heldKey] != true || collection is! String) {
+      final serverHeld = served[id];
+      final accepted = _acceptedItem(work.items[id]);
+      final collection = accepted?.extra[_collectionKey] ?? serverHeld?.collectionId;
+      if (serverHeld == null || !_isHeld(serverHeld, work.items[id], now) || collection is! String) {
         throw const HeldItemError(HeldItemProblem.notHeld);
       }
       if (!(chain.accessOf(me.id, collection)?.edit ?? false)) {
@@ -1300,7 +1316,6 @@ class KmSpaceSync {
           keyring.currentVersion(collection) != current) {
         throw const HeldItemError(HeldItemProblem.keysPending);
       }
-      final accepted = _acceptedItem(work.items[id]);
       final entry = accepted?.entry;
       if (keep && (accepted == null || entry == null || !kmReadable(accepted.kind, entry, id, owner))) {
         throw const HeldItemError(HeldItemProblem.cantKeep);
@@ -1881,12 +1896,6 @@ class KmSpaceSync {
     }
     if (hasUnlisted) {
       work.cursor = stored.cursor;
-    }
-    for (final MapEntry(:key, :value) in work.items.entries) {
-      final since = value.heldSince;
-      if (since != null && value.extra[_heldKey] != true && now - since > _heldLimit.inMilliseconds) {
-        throw SpaceSyncError(SpaceSyncIssue.older, detail: 'item $key unlisted since $since');
-      }
     }
     return healed;
   }

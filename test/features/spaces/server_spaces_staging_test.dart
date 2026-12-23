@@ -504,9 +504,21 @@ void main() {
     expect(cached.heldSince, isNotNull);
     expect(second.doc.logins.single.password, 'good-password');
 
-    // Past 24 hours unlisted, the space sync still fails as older data
+    // Past 24 hours unlisted it is still held, shown among the held items, and no reason to fail the space
     final pastLimit = rig.nowMs + const Duration(hours: 25).inMilliseconds;
-    await expectLater(rig.runSync(at: pastLimit), throwsA(isA<SpaceSyncError>().having((e) => e.issue, 'issue', SpaceSyncIssue.older)));
+    final later = await rig.runSync(at: pastLimit);
+    expect(later.doc.logins.single.password, 'good-password');
+    final held = await rig.sync.heldItems(now: pastLimit);
+    expect(held.single.id, itemId);
+    expect(held.single.revision, 2);
+    expect(held.single.canKeep, isTrue);
+
+    // Keeping it writes the accepted copy over the unlisted one
+    await rig.sync.keepHeld(itemId, now: pastLimit);
+    final kept = rig.server.items[itemId]!;
+    expect(kept.revision, 3);
+    expect((await rig.openServerItem(kept))['password'], 'good-password');
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 3);
   });
 
   test('unflagged same-revision swap, then flagged held, then keepHeld re-signs the last listed copy at revision+1', () async {
