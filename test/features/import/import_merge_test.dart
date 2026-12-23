@@ -361,6 +361,22 @@ void main() {
         expect(added([other]), ['new']);
       });
 
+      test('matches a login with no website by its name too', () {
+        const router = Login(id: 'r', name: 'Router', username: 'admin', password: 'admin', addedAt: 0);
+        final preview = ImportPreview(
+          accounts: const [],
+          backupServices: const [],
+          logins: const [
+            Login(id: 'p', name: 'Printer', username: 'admin', password: 'admin', addedAt: 0),
+            Login(id: 'r2', name: 'router', username: 'admin', password: 'admin', addedAt: 0),
+          ],
+        );
+
+        final kept = newLogins(preview, const [router], accounts: const [], mode: ImportMode.merge, sites: sites);
+
+        expect(kept.map((login) => login.id), ['p']);
+      });
+
       test('adds one with the same username and password on another site', () {
         const elsewhere = Login(
           id: 'new',

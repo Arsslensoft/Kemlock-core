@@ -364,6 +364,15 @@ SecureNote _withoutServerFiles(SecureNote note) {
   return note.copyWith(attachments: [for (final file in files) kmUnnamedFile(file)]);
 }
 
+/// What an import matches [login] by: the cleaner's credential keys, and for a login with no website its name too, as every
+/// such login has the one empty site and two of them ("Router", "Printer") can share a user name and password.
+Set<String> _importCredKeys(Login login, SiteResolver sites) {
+  final keys = loginCredKeys(login, sites);
+  if (login.rules.isNotEmpty) return keys;
+  final name = normaliseUsername(login.name);
+  return {for (final key in keys) jsonEncode([key, name])};
+}
+
 /// The logins of [preview] that [current] doesn't hold, each once: those whose
 /// id isn't held and whose site, username and password the vault doesn't hold
 /// either (sites as [sites] reads them, the Public Suffix List's registrable
@@ -382,7 +391,7 @@ List<Login> newLogins(
 }) {
   final resolver = sites ?? siteResolver();
   final held = _heldIds(current, preview.logins);
-  final heldCredentials = {for (final login in liveItems(current)) ...loginCredKeys(login, resolver)};
+  final heldCredentials = {for (final login in liveItems(current)) ..._importCredKeys(login, resolver)};
   final imported = {for (final account in preview.accounts) account.id: account};
   final vaultIds = {for (final account in accounts) account.id};
   String? linked(String? id) {
@@ -393,7 +402,7 @@ List<Login> newLogins(
 
   return [
     for (final login in preview.logins)
-      if (held.add(login.id) && !loginCredKeys(login, resolver).any(heldCredentials.contains))
+      if (held.add(login.id) && !_importCredKeys(login, resolver).any(heldCredentials.contains))
         linked(login.accountId) == login.accountId ? login : login.copyWith(accountId: linked(login.accountId)),
   ];
 }
@@ -556,7 +565,7 @@ MatchPlan<Login> planLogins(
   return matchImport(
     incoming: preview.logins,
     held: current,
-    keys: (login) => loginCredKeys(login, resolver),
+    keys: (login) => _importCredKeys(login, resolver),
     idOf: (login) => login.id,
     withId: (login, id) => login.copyWith(id: id),
     newId: newId,
