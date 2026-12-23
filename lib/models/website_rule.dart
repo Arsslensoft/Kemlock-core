@@ -263,28 +263,45 @@ Map<String, Object?> extraWithUrls(Map<String, Object?> extra, Websites before, 
     return out;
   }
   final rules = changed.uris;
-  return {...out, 'urls': rules != null ? urlsOf(rules) : _urlsKept(held, changed.websites ?? const [])};
+  // Rules that are all on the default one say no more than hosts do (`uris` is written then for a host `websites` doesn't
+  // list), so the full addresses held for them stay
+  if (rules != null && rules.any((rule) => rule.match != null || rule.extra.isNotEmpty)) {
+    return {...out, 'urls': urlsOf(rules)};
+  }
+  final addresses = rules != null ? [for (final rule in rules) rule.uri] : changed.websites ?? const <String>[];
+  return {...out, 'urls': _urlsKept(held, addresses, before)};
 }
 
-/// The addresses of [held] whose host is in [hosts] (or that have none, which are not ours to drop), then each host of [hosts] that
-/// no address covers.
-List<Object?> _urlsKept(List<Object?> held, List<String> hosts) {
-  final listed = hosts.toSet();
+/// The addresses of [held] that still stand: those of a host of one of [addresses] (hosts, or the addresses of rules on the
+/// default one), those with no host, and those whose host `websites` doesn't list and the person wasn't shown ([before]), which
+/// are not ours to drop. Then each of [addresses] that no held one stands for.
+List<Object?> _urlsKept(List<Object?> held, List<String> addresses, Websites before) {
+  final listed = {for (final address in addresses) _hostKey(address)};
+  final shown = {
+    for (final website in before.websites ?? const <String>[]) _hostKey(website),
+    for (final rule in before.uris ?? const <WebsiteRule>[]) _hostKey(rule.uri),
+  };
   final covered = <String>{};
   final out = <Object?>[];
   for (final url in held) {
     final host = url is String ? normaliseWebsite(url) : null;
-    if (host == null) {
+    if (url is! String || host == null) {
       out.add(url);
-    } else if (listed.contains(host)) {
+      continue;
+    }
+    final key = _hostKey(url);
+    if (listed.contains(key)) {
       out.add(url);
-      covered.add(host);
+      covered.add(key);
+    } else if (!listsHost(host) && !shown.contains(key)) {
+      out.add(url);
     }
   }
   return [
     ...out,
-    for (final host in hosts)
-      if (!covered.contains(host)) host,
+    for (final address in addresses)
+      // A bare host says nothing a held address on it doesn't; a fuller one is kept beside it
+      if (!out.contains(address) && !((normaliseWebsite(address) ?? address) == address && covered.contains(_hostKey(address)))) address,
   ];
 }
 

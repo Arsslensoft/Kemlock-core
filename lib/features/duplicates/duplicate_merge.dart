@@ -514,8 +514,9 @@ List<WebsiteRule> _addressRules(Login login) {
   return reconcileRules([for (final url in urls) WebsiteRule(url)], login.websites ?? const []);
 }
 
-/// [out], a merged login with no rules, with the `urls` of every one of the [copies] joined: its `websites` hold their hosts
-/// alone, and the full addresses are only there. A host no address names is listed as it is, so both members agree.
+/// [out], a merged login of copies with no rules of their own, with the `urls` of every one of the [copies] joined: its
+/// `websites` hold their hosts alone, and the full addresses are only there. A host no address names is listed as it is, so
+/// both members agree.
 Login _joinedUrls(Login out, List<Login> copies) {
   final hosts = out.websites ?? const <String>[];
   final urls = {
@@ -834,7 +835,8 @@ Login _mergedLogin(Login kept, Map<String, String?> text, List<Login> all, List<
   ]);
   final sites = websitesOf(rules);
   out = out.copyWith(websites: sites.websites ?? unset, uris: sites.uris ?? unset);
-  if (sites.uris == null && others.isNotEmpty) out = _joinedUrls(out, [kept, ...others]);
+  // Where no copy has rules, the full addresses are in `urls` alone, whether or not a host needs `uris` to be held
+  if ((sites.uris == null || !withRules) && others.isNotEmpty) out = _joinedUrls(out, [kept, ...others]);
   final tags = <String>{...?kept.tags, for (final login in others) ...?login.tags}.toList();
   out = out.copyWith(tags: tags.isEmpty ? unset : tags, pinned: joined.any((login) => login.isPinned) ? true : keep);
   // A login the kept one doesn't link to a code keeps the link of the copy that goes (the newest first): the link is not lost

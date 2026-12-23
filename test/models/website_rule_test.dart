@@ -252,6 +252,47 @@ void main() {
       expect(_uris(Login.fromJson(login.copyWith(note: 'n').toJson())), _uris(login));
     });
 
+    test('an edit of the websites keeps the address of a host that was never shown', () {
+      // A web login from before `uris`, edited once by a build that left these out of `websites`
+      for (final address in ['http://nas', 'http://localhost', 'http://[fd00::1]/x']) {
+        final login = Login.fromJson({
+          'id': 'l1',
+          'name': 'Dev',
+          'websites': ['bank.example'],
+          'urls': [address, 'https://bank.example/login'],
+          'addedAt': 1,
+        });
+
+        final edited = login.copyWith(websites: ['bank.example', 'shop.example']).toJson();
+
+        expect(edited['urls'], [address, 'https://bank.example/login', 'shop.example'], reason: address);
+      }
+    });
+
+    test('keeps the full addresses of a web login when one of its hosts is in uris alone', () {
+      final login = Login.fromJson({
+        'id': 'l1',
+        'name': 'Dev',
+        'urls': ['http://localhost:3000/app', 'https://bank.example/login'],
+        'addedAt': 1,
+      });
+
+      final edited = login.copyWith(uris: [...login.rules, const WebsiteRule('shop.example')]).toJson();
+
+      expect(edited['urls'], ['http://localhost:3000/app', 'https://bank.example/login', 'shop.example']);
+    });
+
+    test('drops the address of a host in uris alone that the person removed', () {
+      final login = Login.fromJson({
+        'id': 'l1',
+        'name': 'Dev',
+        'urls': ['http://nas/x', 'https://bank.example/login'],
+        'addedAt': 1,
+      });
+
+      expect(login.copyWith(websites: ['bank.example']).toJson()['urls'], ['https://bank.example/login']);
+    });
+
     test('localhost that websites lists too is held once', () {
       final login = read(
         ['localhost'],

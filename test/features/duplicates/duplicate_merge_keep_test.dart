@@ -343,6 +343,20 @@ void main() {
       expect(choices.leftOut(codes: const []).isEmpty, isTrue);
     });
 
+    test('are all kept when a host needs uris to be held', () {
+      const local = 'http://localhost:3000/app';
+      final choices = MergeChoices(
+        dedupItems(
+          logins: [
+            web('a', [personal, local], at: 2000),
+            web('b', [business, local]),
+          ],
+        ),
+      );
+
+      expect((choices.merged(9) as Login).toJson()['urls'], [personal, local, business]);
+    });
+
     test('go among the rules when another copy has rules', () {
       const ruled = Login(
         id: 'b',
