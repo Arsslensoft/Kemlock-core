@@ -491,6 +491,7 @@ const _uncounted = {
   'breachesDismissed',
   'order',
   'source',
+  'importedFrom',
   'sourceEmail',
   'checkedAt',
   'checkedFingerprint',
