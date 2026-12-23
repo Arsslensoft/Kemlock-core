@@ -86,7 +86,18 @@ class KmSpaceMover implements SpaceMover {
     final SignedChainEntry signed;
     try {
       signed = await signRecord(built.action.entry, account.sig1PrivateKey);
-      await SpaceChainClient(connection: connection, server: connection.server, space: space).append(built.action.request(signed));
+      try {
+        await SpaceChainClient(connection: connection, server: connection.server, space: space).append(built.action.request(signed));
+      } on KmError catch (e, stack) {
+        if (e.problem != KmProblem.network) rethrow;
+        // The answer may be all that was lost: the space is this account's when its chain begins with the record just signed
+        try {
+          await sync.rememberCreated(signed);
+        } on Object {
+          Error.throwWithStackTrace(e, stack);
+        }
+        return;
+      }
     } finally {
       built.spaceKey.fillRange(0, built.spaceKey.length, 0);
       built.collectionKey.fillRange(0, built.collectionKey.length, 0);
