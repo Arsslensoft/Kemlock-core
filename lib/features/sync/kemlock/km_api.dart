@@ -417,7 +417,24 @@ class KmWireItem {
     this.deletedAt,
     this.collectionId,
     this.held = false,
+    this.writer,
+    this.writerKeyVersion,
+    this.writeSignature,
   });
+
+  /// [item] as it goes on the wire, unsigned: `KmItemSigner.signed` signs it.
+  factory KmWireItem.of(Kem1Item item, {String? collectionId}) => KmWireItem(
+    id: item.id,
+    owner: item.owner.toWire(),
+    kind: item.kind,
+    format: kem1Format,
+    revision: item.revision,
+    keyVersion: item.keyVersion,
+    deleted: item.deleted,
+    ciphertext: item.ciphertext,
+    itemKey: item.itemKey,
+    collectionId: collectionId,
+  );
 
   /// Reads one item of an answer. A field of the wrong type, an id that isn't a UUID, base64url that
   /// isn't canonical, or a tombstone that carries a ciphertext is a [FormatException].
@@ -443,8 +460,12 @@ class KmWireItem {
     final itemKey = json['itemKey'];
     if (deleted && (ciphertext != null || itemKey != null)) throw const FormatException('a tombstone carries no ciphertext');
     if (!deleted && ciphertext is! String) throw const FormatException('an item carries a ciphertext');
+    final signature = _writeSignature(json);
     try {
       return KmWireItem(
+        writer: signature?.writer,
+        writerKeyVersion: signature?.version,
+        writeSignature: signature?.signature,
         id: id,
         owner: string('owner'),
         kind: string('kind'),
@@ -492,11 +513,46 @@ class KmWireItem {
   /// server: to confirm (the name of the field)
   final bool held;
 
+  /// The account that signed this write (docs/crypto.md, "Signed item writes"); with [writerKeyVersion] and
+  /// [writeSignature], all or none. Null for an unsigned write.
+  final String? writer;
+  final int? writerKeyVersion;
+  final Uint8List? writeSignature;
+
   /// Whether this version opens items of this format.
   bool get isKem1 => format == kem1Format;
 
-  /// The item as `kem1` reads it; a [MalformedException] when it isn't one.
-  Kem1Item toKem1() => Kem1Item.fromJson(toJson());
+  /// Whether the item carries a write signature, which says nothing of whether it verifies.
+  bool get isSigned => writer != null && writerKeyVersion != null && writeSignature != null;
+
+  /// The same item with its write signature, and with [collectionId] when given.
+  KmWireItem signedBy({required String writer, required int writerKeyVersion, required Uint8List writeSignature, String? collectionId}) =>
+      KmWireItem(
+        id: id,
+        owner: owner,
+        kind: kind,
+        format: format,
+        revision: revision,
+        keyVersion: keyVersion,
+        deleted: deleted,
+        ciphertext: ciphertext,
+        itemKey: itemKey,
+        deletedAt: deletedAt,
+        collectionId: collectionId ?? this.collectionId,
+        held: held,
+        writer: writer,
+        writerKeyVersion: writerKeyVersion,
+        writeSignature: writeSignature,
+      );
+
+  /// The item as `kem1` reads it; a [MalformedException] when it isn't one. The write signature is no part of the
+  /// envelope.
+  Kem1Item toKem1() => Kem1Item.fromJson(
+    toJson()
+      ..remove('writer')
+      ..remove('writerKeyVersion')
+      ..remove('writeSignature'),
+  );
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -508,7 +564,24 @@ class KmWireItem {
     if (ciphertext != null) 'ciphertext': b64urlEncode(ciphertext!),
     if (itemKey != null) 'itemKey': b64urlEncode(itemKey!),
     'deleted': deleted,
+    if (isSigned) ...{'writer': writer, 'writerKeyVersion': writerKeyVersion, 'writeSignature': b64urlEncode(writeSignature!)},
   };
+}
+
+/// The write signature an item of an answer carries, or null. All three members or none: a part of one, or one that
+/// can't be read, counts as none, so the item is judged as unsigned.
+({String writer, int version, Uint8List signature})? _writeSignature(Map<String, Object?> json) {
+  final writer = json['writer'];
+  final version = json['writerKeyVersion'];
+  final signature = json['writeSignature'];
+  if (writer is! String || !isUuidText(writer) || version is! int || version < 0 || version > 0xffffffff || signature is! String) {
+    return null;
+  }
+  try {
+    return (writer: writer, version: version, signature: b64urlDecode(signature));
+  } on MalformedException {
+    return null;
+  }
 }
 
 /// The versions of one item that two servers wrote apart: they sit beside the item the page lists, its head.

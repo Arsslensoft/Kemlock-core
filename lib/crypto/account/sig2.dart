@@ -67,16 +67,29 @@ abstract final class Sig2 {
   }
 
   /// The 4691-byte signature of [message] under [privateKey] in [context].
-  static Future<Uint8List> sign(Uint8List privateKey, List<int> message, {required String context, Uint8List? randomness}) async {
+  static Future<Uint8List> sign(Uint8List privateKey, List<int> message, {required String context, Uint8List? randomness}) async =>
+      (await signAll(privateKey, [message], context: context, randomness: randomness)).single;
+
+  /// [sign] for several messages under one key, which the key pair is expanded from once.
+  static Future<List<Uint8List>> signAll(
+    Uint8List privateKey,
+    List<List<int>> messages, {
+    required String context,
+    Uint8List? randomness,
+  }) async {
     requireLength(privateKey, privateKeyLength, 'a sig2 private key');
-    final signed = _signedMessage(context, message);
     final mlDsa = MlDsa87.keygen(Uint8List.fromList(privateKey.sublist(0, 32)));
     try {
-      final mlDsaSignature = MlDsa87.sign(mlDsa.secretKey, signed, randomness: randomness);
       final ed = c.Ed25519();
       final pair = await ed.newKeyPairFromSeed(privateKey.sublist(32, 64));
-      final edSignature = (await ed.sign(signed, keyPair: pair)).bytes;
-      return concatBytes([mlDsaSignature, edSignature]);
+      final signatures = <Uint8List>[];
+      for (final message in messages) {
+        final signed = _signedMessage(context, message);
+        final mlDsaSignature = MlDsa87.sign(mlDsa.secretKey, signed, randomness: randomness);
+        final edSignature = (await ed.sign(signed, keyPair: pair)).bytes;
+        signatures.add(concatBytes([mlDsaSignature, edSignature]));
+      }
+      return signatures;
     } finally {
       wipe(mlDsa.secretKey);
     }
@@ -120,6 +133,16 @@ abstract final class DualSig {
   }) => switch (suite) {
     SigSuite.sig1 => Sig1.sign(privateKey, message, context: context, randomness: randomness),
     SigSuite.sig2 => Sig2.sign(privateKey, message, context: context, randomness: randomness),
+  };
+
+  static Future<List<Uint8List>> signAll(
+    Uint8List privateKey,
+    List<List<int>> messages, {
+    required String context,
+    required SigSuite suite,
+  }) => switch (suite) {
+    SigSuite.sig1 => Sig1.signAll(privateKey, messages, context: context),
+    SigSuite.sig2 => Sig2.signAll(privateKey, messages, context: context),
   };
 
   static Future<bool> verify(Uint8List publicKey, List<int> message, Uint8List signature, {required String context}) =>
