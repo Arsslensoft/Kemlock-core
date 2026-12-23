@@ -1055,6 +1055,11 @@ class KmScopeSync {
 
   // ─── Step 4: the diff ──────────────────────────────────────────────────
 
+  /// What the server holds of [cached] as this version's model writes it, so that it compares with a local entry by what
+  /// it says: the web leaves out members the model always writes, and a write for those alone would change nothing.
+  Map<String, Object?> _asWritten(KmCachedItem cached) =>
+      kmEntriesOf(kmDocOf([(kind: cached.kind, json: cached.entry!)])).firstOrNull?.json ?? cached.entry!;
+
   ({List<_Write> writes, int removals, int removedHere, int scope}) _plan(
     KmCache work,
     Lists local,
@@ -1075,7 +1080,7 @@ class KmScopeSync {
       if (cached != null && (cached.opaque || cached.heldSince != null)) continue;
       // An item whose siblings were merged is written even when the merge changed nothing: the server drops its
       // siblings only for a head written after it listed them
-      if (cached != null && cached.applied && !forced.contains(uuid) && canonical(cached.entry) == canonical(entry.json)) continue;
+      if (cached != null && cached.applied && !forced.contains(uuid) && canonical(_asWritten(cached)) == canonical(entry.json)) continue;
       // What the server holds of it: nothing of an item it forgot
       final held = cached == null || cached.forgotten ? null : cached.revision;
       puts.add(
