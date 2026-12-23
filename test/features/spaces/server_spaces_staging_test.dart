@@ -1875,4 +1875,36 @@ void main() {
     expect(result.doc.logins.map((login) => login.password).toSet(), {'pw-1', 'pw-bob'});
     expect(await rig.sync.heldContent(theirs, now: later + 2000), isNull);
   });
+
+  test('what was deleted since the backup is deleted again after a restored server is accepted', () async {
+    for (final accepted in ['chain', 'host']) {
+      final rig = await newRig();
+      final mail = _login(uuid(0x151), name: 'Mail', password: 'pw-1');
+      rig.local = Lists(logins: [mail, _login(uuid(0x152), name: 'Bank', password: 'pw-2')]);
+      await rig.runSync();
+      final gone = kmItemId(uuid(0x152), rig.owner);
+      final backup = (items: Map.of(rig.server.items), manifest: rig.server.manifest, signature: rig.server.manifestSignature);
+      rig.local = Lists(logins: [rig.local.logins.firstWhere((login) => login.id == mail.id)]);
+      await rig.runSync();
+      expect(rig.server.items[gone]!.ciphertext, isNull);
+
+      rig.server.items
+        ..clear()
+        ..addAll(backup.items);
+      rig.server
+        ..manifest = backup.manifest
+        ..manifestSignature = backup.signature;
+      if (accepted == 'chain') {
+        rig.restores = [ChainRestore(seq: 1, link: Uint8List(32), at: 0, lifted: true)];
+      } else {
+        rig.storedCache = spaceCacheForRestored(rig.cache, now: rig.nowMs).toJson();
+      }
+
+      final result = await rig.runSync();
+
+      expect(result.doc.logins.map((login) => login.password), ['pw-1'], reason: accepted);
+      expect(rig.server.items[gone]!.ciphertext, isNull, reason: accepted);
+      expect(rig.cache.restoredDeletions, isEmpty, reason: accepted);
+    }
+  });
 }

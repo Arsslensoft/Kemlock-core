@@ -298,6 +298,24 @@ class _Write {
 /// them (`HiddenPasswordsNotifier.report`).
 typedef ChainReport = void Function(String space, String account, SpaceState chain, {Map<String, String>? collections});
 
+/// What stays of a space's stored [cache] when the person takes a restored server's copy as the base: the deletions this
+/// device saw, so that the next run deletes again what the backup brought back. A host saves this in the cache's place,
+/// keeping the scope's state as it is, and never drops the cache itself: that forgets the deletions.
+KmCache spaceCacheForRestored(KmCache cache, {required int now}) {
+  final deletions = <String, int>{
+    ...cache.restoredDeletions,
+    for (final (:itemId, :seenAt) in cache.deleted.all)
+      // Not one that was made again and is live here
+      if (cache.items[uuidText(itemId)]?.deleted ?? true) uuidText(itemId): seenAt,
+    for (final MapEntry(:key, :value) in cache.items.entries)
+      if (value.deleted && value.heldSince == null) key: value.deletedAt ?? now,
+  };
+  return KmCache(
+    deleted: cache.deleted,
+    extra: {if (deletions.isNotEmpty) kmRestoredDeletionsKey: deletions, _restoresSeenKey: ?cache.extra[_restoresSeenKey]},
+  );
+}
+
 /// Syncs one space of the account on one server.
 class KmSpaceSync {
   KmSpaceSync({
@@ -545,6 +563,9 @@ class KmSpaceSync {
         deleted: keepAll
             ? const []
             : [
+                // Deletions carried over a restore: the server holds these items again
+                for (final MapEntry(:key, value: at) in work.restoredDeletions.entries)
+                  if (work.items[key] case final item? when item.applied) Tombstone(id: item.entryId!, at: min(at, now)),
                 for (final MapEntry(:key, :value) in work.items.entries)
                   if (value.deleted && value.heldSince == null)
                     Tombstone(id: value.entryId ?? idByUuid[key] ?? key, at: min(value.deletedAt ?? now, now)),
@@ -633,6 +654,15 @@ class KmSpaceSync {
       }
       work.forgetSent(_record(work)?.manifest);
       work.knew = kmKnownKinds();
+      // Applied above. What is still held keeps its deletion until it is taken
+      final waiting = {
+        for (final MapEntry(:key, :value) in work.restoredDeletions.entries)
+          if (work.items[key]?.heldSince != null) key: value,
+      };
+      work.extra.remove(kmRestoredDeletionsKey);
+      if (waiting.isNotEmpty) {
+        work.extra[kmRestoredDeletionsKey] = waiting;
+      }
       work.extra[_chainStateKey] = chain.toJson();
       await saveCache(work);
       // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
@@ -1650,9 +1680,9 @@ class KmSpaceSync {
   /// Accepts the server's shorter chain, as the person chose after reading [reviewed] ([restorePreview]). The anchor held
   /// is dropped here and, with the anchors, on the account's other devices, and the shorter chain is anchored
   /// **uncompared**: no key is opened and nothing is synced until the fingerprint is compared again ([chainForContact],
-  /// [rememberAnchor] with `comparedAfterRestore`). The cached copies are dropped at the next run, which takes the server's
-  /// and sends what this device holds that is newer. A [SpaceRestoreError] of `changed` when the server now serves another
-  /// chain than the one reviewed.
+  /// [rememberAnchor] with `comparedAfterRestore`). The cached copies are dropped at the next run, which takes the server's,
+  /// sends what this device holds that is newer and deletes again what it saw deleted ([spaceCacheForRestored]). A
+  /// [SpaceRestoreError] of `changed` when the server now serves another chain than the one reviewed.
   Future<void> acceptRestoredChain(SpaceRestorePreview reviewed) async {
     final (:preview, :served, :held) = await _restorable();
     if (preview.acceptedSeq != reviewed.acceptedSeq || !constantTimeEquals(preview.head, reviewed.head)) {
@@ -1717,17 +1747,19 @@ class KmSpaceSync {
     }
   }
 
-  /// The cache as stored, or an empty one once after each restore, accepted here or on another device: its manifest and
-  /// copies are ahead of the server's, and the run takes what the server serves as it takes a first one.
+  /// The cache as stored, or only its deletions ([spaceCacheForRestored]) once after each restore, accepted here or on
+  /// another device: its manifest and copies are ahead of the server's, and the run takes what the server serves as it
+  /// takes a first one.
   Future<KmCache> _cacheSinceRestore() async {
     final cache = await loadCache();
     final restores = [
       for (final restore in await loadRestores(space)) '${restore.seq}:${restore.generation}:${b64urlEncode(restore.link)}',
     ];
     final seen = cache.extra[_restoresSeenKey];
-    return restores.isEmpty || (seen is List<Object?> && restores.every(seen.contains))
-        ? cache
-        : KmCache(extra: {_restoresSeenKey: restores});
+    if (restores.isEmpty || (seen is List<Object?> && restores.every(seen.contains))) {
+      return cache;
+    }
+    return spaceCacheForRestored(cache, now: clock().millisecondsSinceEpoch)..extra[_restoresSeenKey] = restores;
   }
 
   /// The chain of a space this device has no anchor for, read and verified for the first-contact screen: the state, the
@@ -2209,12 +2241,21 @@ class KmSpaceSync {
         ),
       );
     }
+    // A restored server counts these from its backup again: what was recorded of their deletion is of a history it lost.
+    // They are deleted again by the run ([KmCache.restoredDeletions]), which records them anew
+    final back = [
+      for (final id in work.restoredDeletions.keys)
+        if (work.items.containsKey(id) || work.staged.containsKey(id)) uuidBytes(id),
+    ];
+    if (back.isNotEmpty) {
+      work.deleted = work.deleted.without(back);
+    }
     final check = await checkSpaceManifest(
       state: chain,
       owner: owner,
       fetched: fetched,
       record: _record(stored),
-      deleted: stored.deleted,
+      deleted: back.isEmpty ? stored.deleted : stored.deleted.without(back),
       answer: answer,
       crypto: manifestCrypto,
       recordByFormer: stored.extra[_formerManifestKey] == true,
