@@ -1912,7 +1912,12 @@ void main() {
     for (final accepted in ['chain', 'host']) {
       final rig = await newRig();
       final mail = _login(uuid(0x151), name: 'Mail', password: 'pw-1');
-      rig.local = Lists(logins: [mail, _login(uuid(0x152), name: 'Bank', password: 'pw-2')]);
+      rig.local = Lists(
+        logins: [
+          mail,
+          _login(uuid(0x152), name: 'Bank', password: 'pw-2'),
+        ],
+      );
       await rig.runSync();
       final gone = kmItemId(uuid(0x152), rig.owner);
       final backup = (items: Map.of(rig.server.items), manifest: rig.server.manifest, signature: rig.server.manifestSignature);
