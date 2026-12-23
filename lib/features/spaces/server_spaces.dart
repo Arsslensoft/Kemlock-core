@@ -72,6 +72,7 @@ import '../sync/kemlock/km_files.dart';
 import '../sync/kemlock/km_item_signer.dart';
 import '../sync/kemlock/km_kinds.dart';
 import '../sync/kemlock/km_move_plan.dart' show kmEntryHash;
+import '../sync/kemlock/km_taken.dart';
 import '../sync/removal_guard.dart';
 import '../sync/space_bridge_run.dart' show listsAsDoc;
 import '../sync/sync.dart';
@@ -182,6 +183,10 @@ typedef SpaceSyncResult = ({
   List<String> known,
   Map<String, Object?> state,
   int skipped,
+
+  /// The ids of the entries the server refused because it holds them for another owner: they stay in [doc], are not in
+  /// the space and not among [known]. The host gives them new ids (`withNewIds`) and syncs again.
+  List<String> takenIds,
 
   /// The verified chain's state, for the screens.
   SpaceState chain,
@@ -513,7 +518,15 @@ class KmSpaceSync {
     // the server's word until then, so it is no "left": the run says so apart, and the caller leaves the space as it is
     // A run that stops gives back what it was given, so a host that applies it, whatever signal it reads, changes nothing
     SpaceSyncResult stopped(BridgeSignal signal, {bool confirmed = false}) =>
-        (doc: listsAsDoc(local), known: state.known, state: withBridgeSignal(base, signal), skipped: 0, chain: chain, confirmed: confirmed);
+        (
+          doc: listsAsDoc(local),
+          known: state.known,
+          state: withBridgeSignal(base, signal),
+          skipped: 0,
+          takenIds: const <String>[],
+          chain: chain,
+          confirmed: confirmed,
+        );
     if (!compared) {
       return stopped(BridgeSignal.uncompared);
     }
@@ -526,6 +539,7 @@ class KmSpaceSync {
           known: const <String>[],
           state: withBridgeSignal(base, BridgeSignal.gone),
           skipped: 0,
+          takenIds: const <String>[],
           chain: chain,
           confirmed: false,
         );
@@ -611,7 +625,9 @@ class KmSpaceSync {
       work.lost = guard.lostNow;
 
       var doc = mergedDoc;
-      var wrote = await _send(work, plan.writes, crypto, keyring, now);
+      // Entries whose id the server holds for another owner: left out, so that they don't stop the rest
+      final taken = KmTakenIds();
+      var wrote = await _send(work, plan.writes, crypto, keyring, now, taken: taken);
       final files = this.files;
       if (files != null) {
         files.refused
@@ -633,7 +649,7 @@ class KmSpaceSync {
           doc = stamped;
           try {
             final again = _plan(work, local, doc, chain, keyring, me.id, {...collections, ...plan.collections}, moved);
-            wrote = await _send(work, again.writes, crypto, keyring, now) || wrote;
+            wrote = await _send(work, again.writes, crypto, keyring, now, taken: taken) || wrote;
           } catch (_) {
             // The items don't name the files just uploaded (another device wrote one: the run is made again): remove them
             await files.discard(kmNewFileIds(before, kmFileIdsOf(stamped, itemIdOf: (id) => kmItemId(id, owner))));
@@ -689,11 +705,16 @@ class KmSpaceSync {
       // The collection of each entry, with the chain this run verified, tells which logins hide their password
       onChain?.call(space, account.accountId, chain, collections: places);
       final next = withBridgeSignal(withSpaceCollections(base, places, seen: found), bridge?.signal, bridge?.reason);
+      final left = taken.left;
       return (
-        doc: doc,
-        known: merged.known,
+        doc: kmWithEntriesFrom(doc, merged.doc, left),
+        known: [
+          for (final id in merged.known)
+            if (!left.contains(id)) id,
+        ],
         state: files == null ? next : kmWithUnsentFiles(kmWithRefusedFiles(next, files.refused), files.unsent),
         skipped: _skipped(work),
+        takenIds: taken.taken.toList(),
         chain: chain,
         confirmed: true,
       );
@@ -2765,13 +2786,20 @@ class KmSpaceSync {
   }
 
   /// Seals and sends [writes] in batches, and puts what the server stored in [work]. Returns whether any went.
-  Future<bool> _send(KmCache work, List<_Write> writes, SpaceItemCrypto crypto, SpaceKeyring keyring, int now) async {
+  Future<bool> _send(
+    KmCache work,
+    List<_Write> writes,
+    SpaceItemCrypto crypto,
+    SpaceKeyring keyring,
+    int now, {
+    KmTakenIds? taken,
+  }) async {
     if (writes.isEmpty) {
       return false;
     }
     final byId = {for (final write in writes) write.id: write};
-    for (var start = 0; start < writes.length; start += KmApi.batchSize) {
-      final chunk = writes.sublist(start, min(start + KmApi.batchSize, writes.length));
+    var wrote = false;
+    Future<void> send(List<_Write> chunk) async {
       final sealed = [for (final write in chunk) await _seal(write, crypto, keyring)];
       final sentById = {for (final item in sealed) item.id: item};
       // Every write is signed by this account (docs/crypto.md, "Signed item writes"), a batch at a time
@@ -2842,8 +2870,24 @@ class KmSpaceSync {
                 extra: extra,
               );
       }
+      wrote = true;
     }
-    return true;
+
+    for (var start = 0; start < writes.length; start += KmApi.batchSize) {
+      final chunk = writes.sublist(start, min(start + KmApi.batchSize, writes.length));
+      if (taken == null) {
+        await send(chunk);
+      } else {
+        await taken.send(
+          chunk,
+          itemId: (write) => write.id,
+          // Only an item new in the space can sit on another owner's id
+          entryOf: (write) => write.expected == null ? write.json?['id'] as String? : null,
+          send: send,
+        );
+      }
+    }
+    return wrote;
   }
 
   /// The envelope of one write.

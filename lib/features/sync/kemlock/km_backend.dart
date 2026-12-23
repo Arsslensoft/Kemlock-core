@@ -15,8 +15,11 @@ import 'km_models.dart';
 /// What a Kemlock Server run returns: the merged document to take locally,
 /// the ids the scope now holds, the state to keep for next time, and how many
 /// items were left alone (held, or of a kind or shape this version can't
-/// read).
-typedef KmSyncResult = ({SyncDoc doc, List<String> known, Map<String, Object?> state, int skipped});
+/// read). [takenIds] are the ids of the entries the server refused because it
+/// holds them for another owner: they stay in the document, are not on the
+/// server and not among [known]. The host gives them new ids (`withNewIds`)
+/// and syncs again.
+typedef KmSyncResult = ({SyncDoc doc, List<String> known, Map<String, Object?> state, int skipped, List<String> takenIds});
 
 /// Runs the vault's own scope against Kemlock Server.
 abstract interface class KemlockBackend {

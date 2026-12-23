@@ -104,6 +104,12 @@ class FakeKemlockServer {
   /// The versions held beside an item's head, by item id: `/sync` lists them as `siblings` and a resolve drops them.
   final siblings = <String, List<FakeItem>>{};
 
+  /// Whether another owner holds an id this server has no item of here (a space's): a write of it is refused.
+  bool Function(String id)? heldElsewhere;
+
+  /// Whether that refusal names the id; an older server's doesn't.
+  var namesTaken = true;
+
   /// The ids of items whose head counts as already sent to another server: resolving them is a 409.
   final headSent = <String>{};
 
@@ -515,6 +521,10 @@ class FakeKemlockServer {
     final revision = body['revision'] as int;
     if (body['deleted'] != true && (body['ciphertext'] == null || body['itemKey'] == null)) return problem(400, 'invalid-request');
     if (body['deleted'] == true && (body.containsKey('ciphertext') || body.containsKey('itemKey'))) return problem(400, 'invalid-request');
+    // As the server: the id is one row, and another owner's is taken, a tombstone too
+    if ((stored != null && stored.owner != owner) || (heldElsewhere?.call(id) ?? false)) {
+      return problem(409, 'already-exists', extra: {if (namesTaken) 'itemId': id});
+    }
     if (stored == null) {
       if (expected != null) return problem(409, 'stale-revision', extra: {'itemId': id, 'currentRevision': null});
       if (revision != 1) return problem(422, 'invalid-revision');

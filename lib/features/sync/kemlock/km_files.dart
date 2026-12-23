@@ -338,6 +338,19 @@ SyncDoc kmWithoutForeignFiles(SyncDoc doc, {required bool Function(String entryI
   return changed ? _withItems(doc, notes, items) : doc;
 }
 
+/// [doc] with the notes and File items of [ids] as [from] holds them: what a run gives back of an entry it did not send,
+/// which keeps naming the files it named.
+SyncDoc kmWithEntriesFrom(SyncDoc doc, SyncDoc from, Set<String> ids) {
+  if (ids.isEmpty) return doc;
+  final notes = {for (final note in from.notes) note.id: note};
+  final files = {for (final item in from.files) item.id: item};
+  return _withItems(
+    doc,
+    [for (final note in doc.notes) ids.contains(note.id) ? notes[note.id] ?? note : note],
+    [for (final item in doc.files) ids.contains(item.id) ? files[item.id] ?? item : item],
+  );
+}
+
 /// The server's file ids each applied note or File item of [cache] names, by its item id.
 Map<String, Set<String>> kmCachedFileIds(KmCache cache) => {
   for (final MapEntry(:key, :value) in cache.items.entries)

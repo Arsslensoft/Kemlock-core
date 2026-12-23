@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:kemlock_core/core/ids.dart';
 import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/crypto/account/kem1.dart';
 import 'package:kemlock_core/crypto/account/kx1.dart';
@@ -37,9 +38,11 @@ import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/item_history.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/secure_note.dart';
+import 'package:kemlock_core/vault/item_links.dart';
 import 'package:test/test.dart';
 
-import '../sync/kemlock/km_sync_kit.dart' show FakeFileStore;
+import '../sync/kemlock/fake_kemlock_server.dart';
+import '../sync/kemlock/km_sync_kit.dart' show FakeFileStore, KmClock, KmPhone;
 import 'chain_kit.dart';
 
 Uint8List _seq(int n, int start) => Uint8List.fromList(List.generate(n, (i) => (start + i) & 0xff));
@@ -124,6 +127,10 @@ class _FakeSpaceServer {
 
   final items = <String, _StoredSpaceItem>{};
   final batchWrites = <Map<String, Object?>>[];
+
+  /// Whether another owner holds an id: a batch that writes it is refused whole, naming it while [namesTaken].
+  bool Function(String id)? heldElsewhere;
+  var namesTaken = true;
   Manifest? manifest;
   Uint8List? manifestSignature;
   String? manifestSigner;
@@ -283,6 +290,16 @@ class _FakeSpaceServer {
     if (request.method == 'POST' && path == '/kem/v1/items:batch') {
       final body = jsonDecode(request.body) as Map<String, Object?>;
       final writes = (body['writes']! as List<Object?>).cast<Map<String, Object?>>();
+      for (final write in writes) {
+        final id = (write['item']! as Map<String, Object?>)['id']! as String;
+        if (heldElsewhere?.call(id) ?? false) {
+          return http.Response(
+            jsonEncode({'type': 'urn:kemlock:problem:already-exists', if (namesTaken) 'itemId': id}),
+            409,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+      }
       final stored = <_StoredSpaceItem>[];
       for (final write in writes) {
         final expected = write['expectedRevision'] as int?;
@@ -2087,4 +2104,61 @@ void main() {
     expect(gone.doc.logins, isEmpty);
     expect(gone.known, isEmpty);
   });
+
+  for (final named in [true, false]) {
+    final server = named ? 'the server names' : 'an older server does not name';
+
+    test('a UUID item goes from the vault to a space and back, and both scopes sync (id $server)', () async {
+      final rig = await newRig();
+      final vault = FakeKemlockServer();
+      // One id, one owner, over both
+      vault
+        ..namesTaken = named
+        ..heldElsewhere = rig.server.items.containsKey;
+      rig.server
+        ..namesTaken = named
+        ..heldElsewhere = vault.items.containsKey;
+      final old = uuid(0x701);
+      final other = uuid(0x702);
+      final phone = KmPhone(
+        vault,
+        clock: KmClock(),
+        lists: Lists(logins: [_login(old, name: 'Bank', password: 'pw'), _login(other, name: 'Mail', password: 'pw')]),
+      );
+      await phone.run();
+      await rig.runSync();
+
+      // Moved under its old id: the space's run leaves it out and sends what is beside it
+      final beside = uuid(0x703);
+      final moving = phone.lists.logins.firstWhere((login) => login.id == old).inSpace(space);
+      phone.lists = Lists(logins: [phone.lists.logins.firstWhere((login) => login.id == other)]);
+      rig.local = Lists(logins: [moving, _login(beside, name: 'Shop', password: 'pw').inSpace(space)]);
+      await phone.run();
+      final stuck = await rig.runSync();
+      expect(stuck.takenIds, [old]);
+      expect(stuck.known, [beside]);
+      expect(stuck.doc.logins.map((login) => login.id), unorderedEquals([old, beside]));
+      expect(rig.server.items.keys, [beside]);
+      expect(rig.server.manifest!.entryFor(uuidBytes(old)), isNull);
+
+      expect(needsNewIdToMove(old), isTrue);
+      final moved = newUuid();
+      rig.local = withNewIds(rig.local, {old: moved}, now: rig.nowMs);
+      expect((await rig.runSync()).takenIds, isEmpty);
+      expect(rig.server.items.keys, unorderedEquals([beside, moved]));
+
+      // And home again, under another new id
+      final home = newUuid();
+      final back = withNewIds(rig.local, {moved: home}, now: rig.nowMs).logins.firstWhere((login) => login.id == home);
+      rig.local = Lists(logins: [rig.local.logins.firstWhere((login) => login.id == beside)]);
+      phone.lists = Lists(logins: [...phone.lists.logins, back.inSpace(null)]);
+      expect((await rig.runSync()).takenIds, isEmpty);
+      expect((await phone.run()).takenIds, isEmpty);
+      expect(vault.items[home]!.deleted, isFalse);
+      expect(rig.server.items[moved]!.ciphertext, isNull);
+      expect((await rig.runSync()).takenIds, isEmpty);
+      expect((await phone.run()).takenIds, isEmpty);
+      expect(phone.ids, unorderedEquals([other, home]));
+    });
+  }
 }

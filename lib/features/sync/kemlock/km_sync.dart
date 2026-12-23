@@ -69,6 +69,7 @@ import 'km_models.dart';
 import 'km_move_copy.dart' show kmMergeEntry;
 import 'km_move_server.dart';
 import 'km_push.dart';
+import 'km_taken.dart';
 
 /// Why a Kemlock Server sync stopped before changing anything. The names are the ends of the
 /// `sync.problem.*` message ids where a sheet says them.
@@ -475,7 +476,9 @@ class KmScopeSync {
     work.lost = guard.lostNow;
 
     var doc = mergedDoc;
-    var wrote = await _send(work, plan.writes, now);
+    // Entries whose id the server holds for another owner: left out, so that they don't stop the rest
+    final taken = KmTakenIds();
+    var wrote = await _send(work, plan.writes, now, taken: taken);
     // An id another owner's item sits on is written by itself, so a server that refuses it stops that item only
     final blocked = <String>{};
     for (final write in plan.clashing) {
@@ -484,6 +487,7 @@ class KmScopeSync {
       } on KmError catch (e) {
         if (e.status != 403 && e.status != 404 && e.status != 409) rethrow;
         blocked.add(write.json!['id'] as String);
+        if (kmIsIdTaken(e)) taken.taken.add(write.json!['id'] as String);
       }
     }
     final files = this.files;
@@ -503,7 +507,7 @@ class KmScopeSync {
         final before = kmFileIdsOf(doc, itemIdOf: (id) => kmItemId(id, owner));
         doc = stamped;
         try {
-          wrote = await _send(work, _plan(work, local, doc).writes, now) || wrote;
+          wrote = await _send(work, _plan(work, local, doc).writes, now, taken: taken) || wrote;
         } catch (error) {
           // A refused write (another device wrote an item: the run is made again, and uploads them again) names none of
           // the files just uploaded: remove them, and never a file an item already named or one an earlier batch of this
@@ -547,11 +551,14 @@ class KmScopeSync {
     await files?.download(doc, itemIdOf: (id) => kmItemId(id, owner));
 
     final here = {...doc.ids};
+    final left = taken.left;
     return (
-      doc: doc,
+      doc: kmWithEntriesFrom(doc, merged.doc, left),
+      takenIds: taken.taken.toList(),
       // An item deleted here while the server's copy is held stays known, so the deletion is sent once it is let in
       known: [
-        ...merged.known,
+        for (final id in merged.known)
+          if (!left.contains(id)) id,
         for (final id in state.known)
           if (!here.contains(id) && !merged.known.contains(id) && work.items[kmItemId(id, owner)]?.heldSince != null) id,
       ],
@@ -1247,12 +1254,15 @@ class KmScopeSync {
 
   /// Seals and sends [writes] in batches, and puts what the server stored in [work]. Returns whether any
   /// went.
-  Future<bool> _send(KmCache work, List<_Write> writes, int now) async {
+  /// Seals and sends [writes] in batches, and puts what the server stored in [work]. With [taken], a new entry whose id the
+  /// server holds for another owner is left out and noted there; without it, the refusal is thrown. Returns whether any went.
+  Future<bool> _send(KmCache work, List<_Write> writes, int now, {KmTakenIds? taken}) async {
     if (writes.isEmpty) return false;
     final byId = {for (final write in writes) write.id: write};
     final matching = _matching;
     final all = [for (final write in writes) await _seal(write)];
-    for (final sealed in kmWriteBatches(all, signed: crypto is KmWriteSigning)) {
+    var wrote = false;
+    Future<void> send(List<KmWrite> sealed) async {
       final chunk = [for (final write in sealed) byId[write.item.id]!];
       final sentById = {for (final entry in sealed) entry.item.id: entry.item};
       // Only a login's `cred` tags go beside its write, and none while matching is off; a write with none clears the
@@ -1311,8 +1321,23 @@ class KmScopeSync {
           work.items[sent.id] = work.items[sent.id]!.withTags(matching.version);
         }
       }
+      wrote = true;
     }
-    return true;
+
+    for (final sealed in kmWriteBatches(all, signed: crypto is KmWriteSigning)) {
+      if (taken == null) {
+        await send(sealed);
+      } else {
+        await taken.send(
+          sealed,
+          itemId: (write) => write.item.id,
+          // Only an item new on the server can sit on another owner's id: one this run holds a revision of is this vault's
+          entryOf: (write) => write.expected == null ? byId[write.item.id]!.json?['id'] as String? : null,
+          send: send,
+        );
+      }
+    }
+    return wrote;
   }
 
   Future<KmWrite> _seal(_Write write) async {

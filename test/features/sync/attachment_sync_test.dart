@@ -452,7 +452,7 @@ void main() {
         local: local,
         state: const ScopeState(known: []),
         now: 1000,
-        server: (lists, state) async => (doc: listsAsDoc(lists), known: const <String>[], state: const <String, Object?>{}, skipped: 0),
+        server: (lists, state) async => (doc: listsAsDoc(lists), known: const <String>[], state: const <String, Object?>{}, skipped: 0, takenIds: const <String>[]),
         files: sync,
       );
 
