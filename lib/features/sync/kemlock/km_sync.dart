@@ -53,7 +53,7 @@ import '../../../crypto/account/encoding.dart';
 import '../../../crypto/account/kem1.dart';
 import '../../../crypto/account/manifest.dart';
 import '../../../crypto/account/manifest_compare.dart';
-import '../../../models/json.dart' show asInt;
+import '../../../models/json.dart' show asInt, jsonEquals;
 import '../../spaces/space_head_store.dart' show SpaceAnchors;
 import '../removal_guard.dart';
 import '../sync.dart';
@@ -202,6 +202,7 @@ class KmScopeSync {
     required this.crypto,
     required this.loadCache,
     required this.saveCache,
+    this.saveSent,
     this.files,
     this.anchors,
     this.dedup,
@@ -225,6 +226,9 @@ class KmScopeSync {
 
   /// Stores the cache, sealed.
   final Future<void> Function(KmCache cache) saveCache;
+
+  /// Notes what a batch is about to send in a value of its own ([KmCacheStore.writeSent]). Null: it goes into the cache.
+  final Future<void> Function(Map<String, List<KmSent>> sent)? saveSent;
 
   /// The vault's attached files, synced beside their notes' items; without them, notes sync without their files.
   final KmFiles? files;
@@ -544,7 +548,7 @@ class KmScopeSync {
     work.extra.remove(kmRestoredDeletionsKey);
     if (crypto is KmWriteSigning) work.extra[kmJudgedKey] = true;
     // Sealing the whole cache is a stall worth saving on the runs that found nothing
-    if (jsonEncode(work.toJson()) != jsonEncode(stored.toJson())) await saveCache(work);
+    if (!jsonEquals(work.toJson(), stored.toJson())) await saveCache(work);
     // Only once the writes are listed and what this phone had of each item is stored: a resolve that fails is made again from there
     await _resolve(joined.resolve, plan.writes);
     // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
@@ -1097,6 +1101,8 @@ class KmScopeSync {
         hash: item.deleted ? '' : b64urlEncode(hash.sha256.convert(item.ciphertext!).bytes),
       ));
     }
+    final saveSent = this.saveSent;
+    if (saveSent != null) return saveSent(work.sent);
     final kept = await loadCache();
     kept.sent.addAll(work.sent);
     await saveCache(kept);

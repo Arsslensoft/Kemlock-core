@@ -55,12 +55,15 @@ abstract interface class KmVaultValues {
   void remove(String key);
 }
 
+/// Forgets the account's cache and what a run cut short had noted beside it.
+void kmForgetCache(KmVaultValues values) => [keyKemlockCache, kmSentKey(keyKemlockCache)].forEach(values.remove);
+
 /// Seals a finished sign-in: the session, and the account when the sign-in opened it. A different
 /// account than the one stored drops the old cache, which belongs to another account's items.
 Future<void> kmKeepSignIn(KmVaultValues values, KmSignedIn signedIn) async {
   final stored = await values.load(keyKemlockAccount);
   final storedId = stored is Map<String, Object?> ? stored['accountId'] : null;
-  if (storedId != null && storedId != signedIn.session.userId) values.remove(keyKemlockCache);
+  if (storedId != null && storedId != signedIn.session.userId) kmForgetCache(values);
   await values.save(keyKemlockSession, signedIn.session.toJson());
   final account = signedIn.account;
   if (account != null) await values.save(keyKemlockAccount, account.toJson());
@@ -328,7 +331,7 @@ class KmHost implements KemlockBackend {
     if (scope != kemlockScope) throw ArgumentError.value(scope, 'scope', 'not the vault’s own');
     final kept = KmCache.fromJson(await values.load(keyKemlockCache)).forRestored(clock().millisecondsSinceEpoch);
     if (kept == null) {
-      values.remove(keyKemlockCache);
+      kmForgetCache(values);
     } else {
       await values.save(keyKemlockCache, kept.toJson());
     }
@@ -402,6 +405,7 @@ class KmHost implements KemlockBackend {
               onSettings: onHome ? onMatching : null,
             )
           : null;
+      final cache = KmCacheStore(keyKemlockCache, load: values.load, save: values.save);
       final scope = KmScopeSync(
         connection: connection,
         server: url,
@@ -409,8 +413,9 @@ class KmHost implements KemlockBackend {
         dedup: dedup,
         files: fileStore == null ? null : KmFiles(store: fileStore!, connection: connection, server: url, fetchMissing: fetchMissing),
         anchors: anchors,
-        loadCache: () async => KmCache.fromJson(await values.load(keyKemlockCache)),
-        saveCache: (cache) => values.save(keyKemlockCache, cache.toJson()),
+        loadCache: cache.read,
+        saveCache: cache.write,
+        saveSent: cache.writeSent,
         clock: clock,
       );
       try {

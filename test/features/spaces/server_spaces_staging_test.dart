@@ -471,7 +471,10 @@ class _SpaceRig {
       account: account,
       space: space,
       loadCache: () async => KmCache.fromJson(storedCache == null ? null : jsonDecode(jsonEncode(storedCache))),
-      saveCache: (cache) async => storedCache = jsonDecode(jsonEncode(cache.toJson())),
+      saveCache: (cache) async {
+        storedCache = jsonDecode(jsonEncode(cache.toJson()));
+        cacheWrites++;
+      },
       loadAnchor: (_) async => anchor,
       loadCompared: (_) async => compared,
       saveAnchor: (_, next, {bool afterFence = false, bool compared = false}) async {
@@ -510,6 +513,7 @@ class _SpaceRig {
   late final KmSpaceSync sync;
 
   Object? storedCache;
+  int cacheWrites = 0;
   ChainAnchor? anchor;
   bool compared = false;
   List<ChainRestore> restores = [];
@@ -649,6 +653,24 @@ void main() {
     await rig.trustSpace();
     return rig;
   }
+
+  test('a run that found nothing new does not store the cache again', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x101);
+    final itemId = kmItemId(entryId, rig.owner);
+    final good = _login(entryId, name: 'Bank', password: 'good-password', updatedAt: 1000);
+    final rev1 = await rig.sealLogin(good, revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: rev1);
+    rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: rev1.ciphertext)]);
+
+    await rig.runSync();
+    await rig.runSync();
+    final writes = rig.cacheWrites;
+
+    await rig.runSync();
+
+    expect(rig.cacheWrites, writes);
+  });
 
   test('newer revision on an unmarked key that is unlisted keeps the old accepted entry in cache', () async {
     final rig = await newRig();

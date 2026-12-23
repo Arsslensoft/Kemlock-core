@@ -238,17 +238,8 @@ class KmCache {
     try {
       final items = json['items'];
       final manifest = json['manifest'];
-      final sent = json['sent'];
       return KmCache(
-        sent: {
-          if (sent is Map<String, Object?>)
-            for (final MapEntry(:key, :value) in sent.entries)
-              if (value is List<Object?>)
-                key: [
-                  for (final pair in value)
-                    if (pair case [final int revision, final String hash]) (revision: revision, hash: hash),
-                ],
-        },
+        sent: _sentFrom(json['sent']),
         cursor: asOptionalString(json['cursor']),
         items: {
           if (items is Map<String, Object?>)
@@ -410,15 +401,58 @@ class KmCache {
         for (final run in lost) [run.at, run.count],
       ],
     'knew': ?knew,
-    if (sent.isNotEmpty)
-      'sent': {
-        for (final MapEntry(:key, :value) in sent.entries)
-          key: [
-            for (final write in value) [write.revision, write.hash],
-          ],
-      },
+    if (sent.isNotEmpty) 'sent': _sentJson(sent),
     ...extra,
   };
+}
+
+Map<String, List<KmSent>> _sentFrom(Object? json) => {
+  if (json is Map<String, Object?>)
+    for (final MapEntry(:key, :value) in json.entries)
+      if (value is List<Object?>)
+        key: [
+          for (final pair in value)
+            if (pair case [final int revision, final String hash]) (revision: revision, hash: hash),
+        ],
+};
+
+Map<String, Object?> _sentJson(Map<String, List<KmSent>> sent) => {
+  for (final MapEntry(:key, :value) in sent.entries)
+    key: [
+      for (final write in value) [write.revision, write.hash],
+    ],
+};
+
+/// The key of the note a run makes before each batch ([KmCacheStore.writeSent]), beside the cache kept under [cacheKey].
+String kmSentKey(String cacheKey) => cacheKey.replaceFirst('_kemlock_', '_kemlock_sent_');
+
+/// One scope's cache in the vault's sealed values. What a run is about to send ([KmCache.sent]) is noted in a small value of
+/// its own: the cache holds every item, and writing it again before each batch stalls the screen of a large vault.
+class KmCacheStore {
+  const KmCacheStore(this.key, {required this.load, required this.save});
+
+  final String key;
+  final Future<Object?> Function(String key) load;
+  final Future<void> Function(String key, Object? value) save;
+
+  /// The cache, with what a run that was cut short had noted.
+  Future<KmCache> read() async {
+    final cache = KmCache.fromJson(await load(key));
+    for (final MapEntry(:key, :value) in _sentFrom(await load(kmSentKey(key))).entries) {
+      final held = cache.sent[key] ??= [];
+      held.addAll(value.where((write) => !held.contains(write)).toList());
+    }
+    return cache;
+  }
+
+  /// Stores [cache], which holds what was noted, and then drops the note.
+  Future<void> write(KmCache cache) async {
+    await save(key, cache.toJson());
+    if (await load(kmSentKey(key)) != null) await save(kmSentKey(key), null);
+  }
+
+  /// Notes what is about to be sent: all of [sent], as it is in the run's own cache.
+  Future<void> writeSent(Map<String, List<KmSent>> sent) => save(kmSentKey(key), _sentJson(sent));
 }
 
 List<LostRun> _lost(Object? value) => [

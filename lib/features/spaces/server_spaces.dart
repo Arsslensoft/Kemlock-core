@@ -64,7 +64,7 @@ import '../../crypto/account/manifest.dart';
 import '../../crypto/account/manifest_compare.dart';
 import '../../crypto/account/sig2.dart' show SigSuite;
 import '../../crypto/bytes.dart' show constantTimeEquals;
-import '../../models/json.dart' show asInt;
+import '../../models/json.dart' show asInt, jsonEquals;
 import '../sync/kemlock/km_account.dart';
 import '../sync/kemlock/km_api.dart';
 import '../sync/kemlock/km_cache.dart';
@@ -343,6 +343,7 @@ class KmSpaceSync {
     required this.space,
     required this.loadCache,
     required this.saveCache,
+    this.saveSent,
     required this.loadAnchor,
     required this.loadCompared,
     required this.saveAnchor,
@@ -377,6 +378,9 @@ class KmSpaceSync {
   final Owner owner;
   final Future<KmCache> Function() loadCache;
   final Future<void> Function(KmCache cache) saveCache;
+
+  /// Notes what a batch is about to send in a value of its own ([KmCacheStore.writeSent]). Null: it goes into the cache.
+  final Future<void> Function(Map<String, List<KmSent>> sent)? saveSent;
 
   /// The anchor of the chain this device accepted for the space (the epoch and the link of every record), and where it
   /// keeps the next. [saveAnchor] is told when a fence replaced records the device had accepted, and `compared` when the
@@ -709,7 +713,7 @@ class KmSpaceSync {
         work.extra[kmRestoredDeletionsKey] = waiting;
       }
       work.extra[_chainStateKey] = chain.toJson();
-      await saveCache(work);
+      if (!_unchanged(work, stored)) await saveCache(work);
       // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
       await files?.download(doc, itemIdOf: (id) => kmItemId(id, owner));
 
@@ -1058,7 +1062,7 @@ class KmSpaceSync {
       // A replacement the app didn't live to see the end of leaves the report settings under a key nobody holds
       final reportClosed = resealReport == null && await _reportClosed(chain, keyring);
       work.extra[_chainStateKey] = chain.toJson();
-      await saveCache(work);
+      if (!_unchanged(work, stored)) await saveCache(work);
       return (
         rotated: rotated,
         rewritten: rewritten,
@@ -1956,11 +1960,18 @@ class KmSpaceSync {
   /// takes a first one.
   Future<KmCache> _cacheSinceRestore() async {
     final cache = await loadCache();
-    if (await _ranSinceRestores()) {
+    _madeSinceRestore = !await _ranSinceRestores();
+    if (!_madeSinceRestore) {
       return cache;
     }
     return spaceCacheForRestored(cache, now: clock().millisecondsSinceEpoch)..extra[_restoresSeenKey] = await _restoreKeys();
   }
+
+  /// Whether the cache the run began with was made here after a restore, and so isn't stored yet.
+  var _madeSinceRestore = false;
+
+  /// Whether [work] is what is stored already: sealing the whole cache is a stall worth saving on a run that found nothing.
+  bool _unchanged(KmCache work, KmCache stored) => !_madeSinceRestore && jsonEquals(work.toJson(), stored.toJson());
 
   /// The chain of a space this device has no anchor for, read and verified for the first-contact screen: the state, the
   /// records that verified and the anchor they make, **none of it stored**. A person who taps "Not now", or whose digits
@@ -2694,6 +2705,8 @@ class KmSpaceSync {
         hash: item.deleted ? '' : b64urlEncode(hash.sha256.convert(item.ciphertext!).bytes),
       ));
     }
+    final saveSent = this.saveSent;
+    if (saveSent != null) return saveSent(work.sent);
     final kept = await loadCache();
     kept.sent.addAll(work.sent);
     await saveCache(kept);
