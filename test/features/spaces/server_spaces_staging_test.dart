@@ -1655,4 +1655,35 @@ void main() {
     expect(outcome.rewritten, 2);
     expect((await rig.openServerItem(rig.server.items[unlisted]!, key: everyoneKeyV2))['password'], 'pw-new');
   });
+
+  test('a replacement does not take what only a removed writer\'s manifest vouches for', () async {
+    final rig = await newRig();
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.edit);
+    final good = kmItemId(uuid(0x14d), rig.owner);
+    final forged = kmItemId(uuid(0x14e), rig.owner);
+    final a = await rig.sealLogin(_login(uuid(0x14d), name: 'Mail', password: 'pw-1'), revision: 1);
+    final b = await rig.sealLogin(_login(uuid(0x14e), name: 'Bank', password: 'planted'), revision: 1);
+    rig.server.putSealed(id: good, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
+    rig.server.putSealed(id: forged, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: b);
+    await signStored(rig, good, alice, aliceSig1Priv);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    // After the removal, with the keys they kept
+    await signStored(rig, forged, bob, bobSig1Priv);
+    rig.server.setManifest(bob, 2, [
+      ServerItemState.live(itemId: uuidBytes(good), revision: 1, ciphertext: a.ciphertext),
+      ServerItemState.live(itemId: uuidBytes(forged), revision: 1, ciphertext: b.ciphertext),
+    ]);
+
+    await expectLater(
+      rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys),
+      throwsA(isA<KeyReplacementError>().having((e) => e.items, 'items', {forged})),
+    );
+    expect(rig.server.appended, isEmpty);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys, holdUnreadable: {forged});
+
+    expect(rig.server.appended.single['held'], [forged]);
+    expect(outcome.rewritten, 1);
+    expect(rig.server.items[forged]!.keyVersion, 1);
+  });
 }

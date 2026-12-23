@@ -181,8 +181,9 @@ Owner _spaceOwner(String id) {
 /// unknown to the chain; its `keyVersion` isn't the collection's current one, older or newer; or the collection's key,
 /// or the space key, is marked and the revision is newer than the one already accepted ([acceptedRevision], null when
 /// none is), or is at [acceptedRevision] with a ciphertext hash ([wireHash]) that differs from [acceptedHash], until
-/// the `keys` record that replaces the marked key. So a removed member's write under a key they kept is never accepted,
-/// and the member who replaces the key re-wraps only what was accepted.
+/// the `keys` record that replaces the marked key. So a removed member's write under a key they kept is not accepted
+/// here. The member who replaces the key re-wraps what was accepted, what the manifest lists and what a member who may
+/// write signed; a manifest a former writer signed vouches for nothing this phone doesn't hold ([_formerManifestKey]).
 String? itemRefusal({
   required SpaceState chain,
   required String? collection,
@@ -964,7 +965,8 @@ class KmSpaceSync {
 
   /// Before a `keys` record: opens, with the keys it replaces, every copy of an item of the collections [replaced] that
   /// [work] doesn't hold as accepted, and takes it into [work] when the verified manifest lists it as [served] has it, or
-  /// when it is a newer write than the manifest's, signed by a member who may make it now. Whatever is left out would be
+  /// when it is a newer write than the manifest's, signed by a member who may make it now. A former writer's manifest
+  /// vouches for nothing this phone doesn't hold, so what only it lists needs that signature too. Whatever is left out would be
   /// closed to everyone once the key is replaced, so it throws a [KeyReplacementError] of
   /// [KeyReplacementProblem.unreadable] naming them, unless [holdUnreadable] does: those are returned, to be named held.
   Future<List<String>> _openListed(
@@ -976,6 +978,7 @@ class KmSpaceSync {
     Set<String> holdUnreadable,
   ) async {
     final listed = _record(work)?.manifest;
+    final byFormer = work.extra[_formerManifestKey] == true;
     final held = <String>[];
     final leftOut = <String>[];
     for (final wire in served.values) {
@@ -994,15 +997,21 @@ class KmSpaceSync {
         continue;
       }
       final entry = listed?.entryFor(uuidBytes(wire.id));
-      final vouched = entry != null && !entry.deleted && entry.revision == wire.revision && b64urlEncode(entry.ciphertextHash) == sum;
+      final accepted = _acceptedItem(item);
+      final holds = accepted != null && accepted.revision == wire.revision && accepted.hash == sum;
+      final vouched =
+          entry != null &&
+          !entry.deleted &&
+          entry.revision == wire.revision &&
+          b64urlEncode(entry.ciphertextHash) == sum &&
+          (!byFormer || holds);
       // A write no manifest lists yet (its writer didn't get to signing one, or the marked key kept the server from
       // taking it) is a good one all the same: nothing behind what this phone saw, listed or saw deleted
-      final accepted = _acceptedItem(item);
       final signed =
           !vouched &&
-          (entry == null || entry.revision < wire.revision) &&
+          (byFormer || entry == null || entry.revision < wire.revision) &&
           (work.deleted.revisionOf(uuidBytes(wire.id)) ?? 0) < wire.revision &&
-          (accepted == null || accepted.revision < wire.revision || (accepted.revision == wire.revision && accepted.hash == sum)) &&
+          (accepted == null || accepted.revision < wire.revision || holds) &&
           await _signedByWriter(chain, wire, accepted);
       final opened = (vouched || signed) && wire.keyVersion == crypto.keyring.currentVersion(collection)
           ? await _openToReseal(crypto, wire, sum, collection)
