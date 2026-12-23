@@ -223,10 +223,11 @@ void main() {
     await expectLater(rig.host.acceptRestored('a-space'), throwsArgumentError);
   });
 
-  test('after a restore is accepted, what was deleted since the backup is deleted again', () async {
+  test('after a restore is accepted, what was deleted since the backup is deleted again, and what was added is sent', () async {
     final rig = await _rig();
     final kept = acct('6f9619ff-8b86-4d01-b42d-00c04fc964ff');
     final gone = acct('6f9619ff-8b86-4d01-b42d-00c04fc964aa');
+    final added = acct('6f9619ff-8b86-4d01-b42d-00c04fc964bb');
     final now = DateTime.utc(2026, 11, 22).millisecondsSinceEpoch;
     final first = await rig.host.sync(kmTarget, Lists(accounts: [kept, gone]), const ScopeState(known: []), now: now);
     final backup = {
@@ -234,10 +235,11 @@ void main() {
     };
     final second = await rig.host.sync(
       kmTarget,
-      Lists(accounts: [kept]),
+      Lists(accounts: [kept, added]),
       ScopeState(known: first.known, lastSyncAt: now),
       now: now + 1000,
     );
+    rig.server.items.removeWhere((id, _) => !backup.containsKey(id));
     for (final item in rig.server.items.values) {
       final (revision, ciphertext, itemKey) = backup[item.id]!;
       item
@@ -257,7 +259,8 @@ void main() {
     await rig.host.acceptRestored();
     final third = await rig.host.sync(kmTarget, second.doc, state, now: now + 3000);
 
-    expect(third.doc.accounts.map((account) => account.id), [kept.id]);
+    expect(third.doc.accounts.map((account) => account.id), unorderedEquals([kept.id, added.id]));
+    expect(rig.server.items[added.id]!.deleted, isFalse, reason: 'sent again');
     expect(rig.server.items.values.where((item) => item.deleted), hasLength(1), reason: 'deleted there again');
   });
 
