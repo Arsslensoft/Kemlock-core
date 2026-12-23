@@ -186,6 +186,17 @@ void main() {
       synced = SyncedSpaceAnchorStore(vaultStore, syncs: () => true);
     });
 
+    test('a save that comes after a lock writes nothing over what the vault holds', () async {
+      final space = uuid(1);
+      await synced.remember(space, _anchor(3, 1), session, compared: true);
+      session.wipe();
+
+      await synced.save(SpaceAnchors(), session);
+
+      final again = await vaultStore.unlockVault('pw');
+      expect((await synced.load(again)).of(space), _anchor(3, 1));
+    });
+
     test('save after forgetting removes the anchor from both device and carried synced copy', () async {
       final spaceA = uuid(1);
       final spaceB = uuid(2);

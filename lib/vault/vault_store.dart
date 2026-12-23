@@ -161,6 +161,9 @@ class VaultSession {
 
   /// Zeroes the in-memory private key. Call when locking the vault or discarding the session.
   void wipe() => secretKey.fillRange(0, secretKey.length, 0);
+
+  /// Whether [wipe] ran: nothing is opened with this session any more, and nothing is to be saved with it.
+  bool get wiped => secretKey.every((byte) => byte == 0);
 }
 
 /// A Recovery Kit's key and how it was split.
