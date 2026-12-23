@@ -20,6 +20,7 @@ import 'package:kemlock_core/features/spaces/space_chain.dart';
 import 'package:kemlock_core/features/spaces/space_keys.dart';
 import 'package:kemlock_core/features/spaces/space_manifest.dart';
 import 'package:kemlock_core/features/spaces/space_replace.dart';
+import 'package:kemlock_core/features/spaces/space_restore.dart';
 import 'package:kemlock_core/features/spaces/space_scope.dart';
 import 'package:kemlock_core/features/spaces/space_seals.dart';
 import 'package:kemlock_core/features/spaces/space_state.dart';
@@ -396,6 +397,14 @@ class _SpaceRig {
           this.compared = true;
         }
       },
+      loadRestores: (_) async => restores,
+      saveRestore: (_, restore) async {
+        restores = ChainRestore.merge(restores, [restore]);
+        if (anchor case final held? when restore.drops(held)) {
+          anchor = null;
+          compared = false;
+        }
+      },
       chainCrypto: const FakeChainCrypto(),
       manifestCrypto: _FakeSpaceManifestCrypto({b64urlEncode(aliceSig1Private): alice.bundle.sig1PublicKey}),
       signRecord: (entry, _) async => SignedChainEntry(entry, fakeSignature(alice.bundle.sig1PublicKey, 'space-chain', entry.bytes)),
@@ -420,6 +429,7 @@ class _SpaceRig {
   Object? storedCache;
   ChainAnchor? anchor;
   bool compared = false;
+  List<ChainRestore> restores = [];
   int nowMs = DateTime.utc(2026, 12, 1, 12).millisecondsSinceEpoch;
   Lists local = const Lists();
   ScopeState state = const ScopeState(known: []);
@@ -1744,5 +1754,37 @@ void main() {
     expect(rig.server.items[itemId]!.revision, 2);
     expect(rig.server.items[itemId]!.collectionId, everyone);
     expect(spaceCollectionsOf(rig.state.extra)[entryId], everyone);
+  });
+
+  test('a restored server that lost a removal waits for the person, the comparison and the removed member', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x153));
+    await rig.runSync();
+    final restoredTo = rig.chain.entries.length;
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    await rig.runSync();
+    // The server is restored from a backup made before the removal
+    rig.chain.entries.removeRange(restoredTo, rig.chain.entries.length);
+
+    await expectLater(rig.runSync(), throwsA(isA<SpaceSyncError>().having((e) => e.issue, 'issue', SpaceSyncIssue.rolledBack)));
+    final preview = await rig.sync.restorePreview();
+    expect(preview.complete, isTrue);
+    expect(preview.returning, {bob.id});
+
+    await rig.sync.acceptRestoredChain(preview);
+
+    expect(rig.anchor!.seq, restoredTo - 1);
+    expect(rig.compared, isFalse);
+    await expectLater(
+      rig.sync.rememberAnchor(rig.anchor!),
+      throwsA(isA<SpaceRestoreError>().having((e) => e.problem, 'problem', SpaceRestoreProblem.compareAgain)),
+    );
+    await rig.sync.rememberAnchor((await rig.sync.chainForContact()).anchor!, comparedAfterRestore: true);
+    await expectLater(rig.runSync(), throwsA(isA<SpaceSyncError>().having((e) => e.members, 'members', {bob.id})));
+
+    await rig.sync.keepReturned({bob.id});
+    final result = await rig.runSync();
+
+    expect(result.doc.logins, hasLength(1));
   });
 }
