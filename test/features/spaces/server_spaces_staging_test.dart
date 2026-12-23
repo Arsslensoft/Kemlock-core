@@ -129,6 +129,9 @@ class _FakeSpaceServer {
   /// Set while the server fails every manifest sent to it.
   bool failManifests = false;
 
+  /// The most records this server puts in one page of the chain, or null for a server without pages.
+  int? chainPage;
+
   /// Another member's write, done once between a read of the items and the read of the manifest.
   Future<void> Function()? beforeManifest;
 
@@ -170,7 +173,13 @@ class _FakeSpaceServer {
     final path = request.url.path;
     final spacePrefix = '/kem/v1/spaces/$space';
     if (request.method == 'GET' && path == '$spacePrefix/chain') {
-      return _json([for (final entry in chain.entries) entry.toJson()]);
+      final from = int.parse(request.url.queryParameters['from'] ?? '0');
+      final records = [
+        for (final entry in chain.entries)
+          if (entry.entry.seq >= from) entry.toJson(),
+      ];
+      final size = chainPage;
+      return _json(size == null ? records : {'records': records.take(size).toList(), 'more': records.length > size});
     }
     if (request.method == 'POST' && path == '$spacePrefix/chain') {
       final body = jsonDecode(request.body) as Map<String, Object?>;
@@ -1200,5 +1209,17 @@ void main() {
 
     expect(result.doc.logins.single.password, 'pw-theirs');
     expect(rig.cache.items[itemId]!.revision, 2);
+  });
+
+  test('a chain served in pages is read to its end', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x139));
+    rig.server.chainPage = 2;
+
+    final result = await rig.runSync();
+
+    expect(rig.chain.entries.length, greaterThan(2));
+    expect(result.chain.headSeq, rig.chain.state.headSeq);
+    expect(result.doc.logins.single.password, 'pw-1');
   });
 }
