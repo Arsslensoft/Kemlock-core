@@ -516,7 +516,14 @@ class KmSpaceSync {
       );
 
       final collections = spaceCollectionsOf(state.extra);
-      final plan = _plan(work, local, mergedDoc, chain, keyring, me.id, collections);
+      final seen = spaceSeenCollectionsOf(state.extra);
+      // The entries a host put in another collection since the last run
+      final moved = {
+        if (seen != null)
+          for (final MapEntry(:key, :value) in collections.entries)
+            if (seen[key] != value) key,
+      };
+      final plan = _plan(work, local, mergedDoc, chain, keyring, me.id, collections, moved);
       final guard = checkRemovals(
         removals: plan.removals,
         removedHere: plan.removedHere,
@@ -555,7 +562,7 @@ class KmSpaceSync {
           final before = kmFileIdsOf(doc, itemIdOf: (id) => kmItemId(id, owner));
           doc = stamped;
           try {
-            final again = _plan(work, local, doc, chain, keyring, me.id, {...collections, ...plan.collections});
+            final again = _plan(work, local, doc, chain, keyring, me.id, {...collections, ...plan.collections}, moved);
             wrote = await _send(work, again.writes, crypto, keyring, now) || wrote;
           } catch (_) {
             // The items don't name the files just uploaded (another device wrote one: the run is made again): remove them
@@ -586,9 +593,23 @@ class KmSpaceSync {
       // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
       await files?.download(doc, itemIdOf: (id) => kmItemId(id, owner));
 
+      // Where the server has each entry now, and where each goes: the same, but for a move that waits to be written
+      final places = {...collections, ...plan.collections};
+      final found = {...places};
+      for (final item in work.items.values) {
+        final id = item.entryId;
+        final collection = item.extra[_collectionKey];
+        if (id != null && !item.deleted && collection is String) {
+          found[id] = collection;
+          if (!moved.contains(id)) {
+            places[id] = collection;
+          }
+        }
+      }
+
       // The collection of each entry, with the chain this run verified, tells which logins hide their password
-      onChain?.call(space, account.accountId, chain, collections: {...collections, ...plan.collections});
-      final next = withBridgeSignal(withSpaceCollections(base, {...collections, ...plan.collections}), bridge?.signal, bridge?.reason);
+      onChain?.call(space, account.accountId, chain, collections: places);
+      final next = withBridgeSignal(withSpaceCollections(base, places, seen: found), bridge?.signal, bridge?.reason);
       return (
         doc: doc,
         known: merged.known,
@@ -2011,6 +2032,7 @@ class KmSpaceSync {
     SpaceKeyring keyring,
     String me,
     Map<String, String> collections,
+    Set<String> moved,
   ) {
     final puts = <_Write>[];
     final deletes = <_Write>[];
@@ -2036,12 +2058,15 @@ class KmSpaceSync {
       if (cached != null && (cached.opaque || cached.heldSince != null || _refusedNewer(cached))) {
         continue;
       }
-      final collection = collections[id] ?? (cached?.extra[_collectionKey] as String?) ?? fallback;
+      // Where the accepted copy is, so another device's move is followed; the scope state says where only for an entry the
+      // server doesn't hold, and for one moved here
+      final kept = cached != null && !cached.deleted ? cached.extra[_collectionKey] as String? : null;
+      final collection = (moved.contains(id) ? collections[id] : kept) ?? collections[id] ?? (cached?.extra[_collectionKey] as String?) ?? fallback;
       if (collection == null) {
         continue;
       }
       chosen[id] = collection;
-      if (cached != null && cached.applied && canonical(cached.entry) == canonical(entry.json)) {
+      if (cached != null && cached.applied && collection == kept && canonical(cached.entry) == canonical(entry.json)) {
         continue;
       }
       // Not granted edit on it, or no key of its current version: left as it is, never written under another

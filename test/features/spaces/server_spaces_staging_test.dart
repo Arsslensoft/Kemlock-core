@@ -18,6 +18,7 @@ import 'package:kemlock_core/features/spaces/space_chain.dart';
 import 'package:kemlock_core/features/spaces/space_keys.dart';
 import 'package:kemlock_core/features/spaces/space_manifest.dart';
 import 'package:kemlock_core/features/spaces/space_replace.dart';
+import 'package:kemlock_core/features/spaces/space_scope.dart';
 import 'package:kemlock_core/features/spaces/space_seals.dart';
 import 'package:kemlock_core/features/spaces/space_state.dart';
 import 'package:kemlock_core/features/spaces/space_verify.dart';
@@ -1118,5 +1119,51 @@ void main() {
     expect(outcome.rewritten, 1);
     expect(rig.server.items[itemId]!.keyVersion, 2);
     expect(await rig.sync.itemsUnderOldKey(await rig.sync.chainState()), 0);
+  });
+
+  test('an item another device moved to another collection is not written back by a later edit', () async {
+    final rig = await newRig();
+    rig.chain.collection(alice, finance);
+    final entryId = uuid(0x136);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    final there = await rig.sealLogin(
+      _login(entryId, name: 'Mail', password: 'pw-1', updatedAt: 2000),
+      revision: 2,
+      key: financeKey,
+      into: finance,
+    );
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: finance, revision: 2, sealed: there);
+    rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 2, ciphertext: there.ciphertext)]);
+    await rig.runSync();
+
+    final login = rig.local.logins.single;
+    rig.local = Lists(logins: [login.withPassword('pw-2', rig.nowMs).stamped(rig.nowMs)]);
+    await rig.runSync();
+
+    expect(rig.server.items[itemId]!.revision, 3);
+    expect(rig.server.items[itemId]!.collectionId, finance);
+    expect(spaceCollectionsOf(rig.state.extra)[entryId], finance);
+  });
+
+  test('a move made on this device is written, and then the server says where the item is', () async {
+    final rig = await newRig();
+    rig.chain.collection(alice, finance);
+    final entryId = uuid(0x137);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    rig.state = ScopeState(
+      known: rig.state.known,
+      lastSyncAt: rig.state.lastSyncAt,
+      extra: withSpaceCollections(rig.state.extra, {...spaceCollectionsOf(rig.state.extra), entryId: finance}),
+    );
+    rig.local = Lists(logins: [rig.local.logins.single.stamped(rig.nowMs)]);
+    await rig.runSync();
+
+    expect(rig.server.items[itemId]!.collectionId, finance);
+    expect(spaceCollectionsOf(rig.state.extra)[entryId], finance);
+    expect(spaceSeenCollectionsOf(rig.state.extra)![entryId], finance);
   });
 }
