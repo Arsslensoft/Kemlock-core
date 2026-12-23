@@ -287,6 +287,13 @@ Map<String, Object?> kmWithUnsentFiles(Map<String, Object?> extra, Set<String> u
 bool _refusesFile(KmError e) =>
     e.problem == KmProblem.tooLarge || (e.problem == KmProblem.auth && e.status == 403) || e.status == 404 || e.status == 422;
 
+/// Whether [error], thrown by a write, means the server certainly stored nothing, so the files it was to name may be
+/// removed. An answer that never came, or one that couldn't be used, says nothing: the write may have been stored.
+bool kmWriteRefused(Object error) {
+  final status = error is KmError ? error.status : null;
+  return status != null && status >= 400 && status < 500;
+}
+
 /// [doc] with [notes] and [files] in place of its own.
 SyncDoc _withItems(SyncDoc doc, List<SecureNote> notes, List<VaultFile> files) => SyncDoc(
   accounts: doc.accounts,

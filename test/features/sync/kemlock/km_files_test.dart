@@ -177,6 +177,32 @@ void main() {
     });
   }
 
+  test('when the answer to the write that names a file is lost, the file stays on the server', () async {
+    final w = _world();
+    var batches = 0;
+    w.server.respond = (request) async {
+      final answer = await w.server.handle(request);
+      final named = request.method == 'POST' && request.url.path.endsWith('/items:batch') && ++batches == 2;
+      return named ? w.server.problem(502, 'internal') : answer;
+    };
+    final photo = _attachment('photo-1', 1000);
+    final one = KmPhone(
+      w.server,
+      clock: w.clock,
+      fileStore: FakeFileStore()..files['photo-1'] = photo.sealed,
+      lists: Lists(
+        notes: [
+          _noteWith([photo.file]),
+        ],
+      ),
+    );
+
+    await expectLater(one.run(), throwsA(anything));
+
+    expect(w.server.items[_note]!.revision, 2, reason: 'the write was stored');
+    expect(w.server.files.values.single.bytes, photo.sealed);
+  });
+
   test('a file that is not the size its note says is not sent', () async {
     final w = _world();
     final photo = _attachment('photo-1', 1000);

@@ -471,10 +471,14 @@ class KmScopeSync {
         doc = stamped;
         try {
           wrote = await _send(work, _plan(work, local, doc).writes, now) || wrote;
-        } catch (_) {
-          // The items don't name the files just uploaded (another device wrote one: the run is made again, and uploads them
-          // again): remove them, and never a file an item already named
-          await files.discard(kmNewFileIds(before, kmFileIdsOf(stamped, itemIdOf: (id) => kmItemId(id, owner))));
+        } catch (error) {
+          // A refused write (another device wrote an item: the run is made again, and uploads them again) names none of
+          // the files just uploaded: remove them, and never a file an item already named or one an earlier batch of this
+          // write stored. After a lost answer the items may name them, so they stay
+          if (kmWriteRefused(error)) {
+            final uploaded = kmNewFileIds(before, kmFileIdsOf(stamped, itemIdOf: (id) => kmItemId(id, owner)));
+            await files.discard(kmNewFileIds(kmCachedFileIds(work), uploaded));
+          }
           rethrow;
         }
       }
