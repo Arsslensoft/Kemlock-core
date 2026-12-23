@@ -17,9 +17,12 @@ import 'package:kemlock_core/crypto/account/sig1.dart';
 import 'package:kemlock_core/crypto/attachment_format.dart';
 import 'package:kemlock_core/crypto/bytes.dart' show constantTimeEquals;
 import 'package:kemlock_core/features/spaces/server_spaces.dart';
+import 'package:kemlock_core/features/spaces/space_bridge.dart';
 import 'package:kemlock_core/features/spaces/space_chain.dart';
 import 'package:kemlock_core/features/spaces/space_keys.dart';
 import 'package:kemlock_core/features/spaces/space_manifest.dart';
+import 'package:kemlock_core/features/spaces/space_move.dart';
+import 'package:kemlock_core/features/spaces/space_mover.dart';
 import 'package:kemlock_core/features/spaces/space_replace.dart';
 import 'package:kemlock_core/features/spaces/space_restore.dart';
 import 'package:kemlock_core/features/spaces/space_scope.dart';
@@ -32,10 +35,13 @@ import 'package:kemlock_core/features/sync/kemlock/km_cache.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_files.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_item_signer.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_kinds.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_move.dart' show kmMovedId;
 import 'package:kemlock_core/features/sync/kemlock/km_session.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
+import 'package:kemlock_core/features/sync/webdav.dart';
 import 'package:kemlock_core/models/item_history.dart';
+import 'package:kemlock_core/models/item_link.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/secure_note.dart';
 import 'package:kemlock_core/vault/item_links.dart';
@@ -2172,4 +2178,66 @@ void main() {
       expect(phone.ids, unorderedEquals([other, home]));
     });
   }
+
+  group('moving a WebDAV space whose entry has an id another owner holds', () {
+    final old = uuid(0x701);
+    final other = uuid(0x702);
+
+    Lists held() => Lists(
+      logins: [
+        _login(old, name: 'Bank', password: 'pw').inSpace(space),
+        _login(other, name: 'Mail', password: 'pw').withLinks([ItemLink(old)]).inSpace(space),
+      ],
+    );
+
+    Future<Space> move(_SpaceRig rig, {required Lists Function() lists, required Future<void> Function(Map<String, String>) rename}) =>
+        moveWebDavSpace(
+          space: Space(
+            id: space,
+            name: 'Family',
+            target: SyncTarget(
+              dav: const DavAccount(url: 'https://dav.example.com/', username: 'u', password: 'p'),
+              file: 'backmycodes-space-$space.json',
+              key: 'key',
+            ),
+            joinedAt: 0,
+          ),
+          mover: KmSpaceMover(
+            run: <T>(action) => action(rig.sync.connection, rig.sync.account),
+            syncOf: (_, _, _) => rig.sync,
+            listedState: (_, _) async => 'confirmed',
+            clock: () => DateTime.fromMillisecondsSinceEpoch(rig.nowMs),
+          ),
+          applyNewIds: rename,
+          currentLists: lists,
+          save: (_) async {},
+          now: () => rig.nowMs,
+        );
+
+    test('gives it a new one, stores the vault and finishes', () async {
+      final rig = await newRig();
+      rig.server.heldElsewhere = (id) => id == old;
+      var vault = held();
+
+      final moved = await move(rig, lists: () => vault, rename: (ids) async => vault = withNewIds(vault, ids));
+
+      final id = kmMovedId(old, rig.owner);
+      expect(moved.onServer!.state, SpaceCopy.bridged);
+      expect(vault.logins.map((login) => login.id), unorderedEquals([id, other]));
+      expect(vault.logins.firstWhere((login) => login.id == other).links.ids, {id});
+      expect(rig.server.items.keys, containsAll([id, other]));
+      expect(rig.server.items.keys, isNot(contains(old)));
+    });
+
+    test('stops as moving when the vault cannot be stored, and gives the same id the next time', () async {
+      final rig = await newRig();
+      rig.server.heldElsewhere = (id) => id == old;
+      var vault = held();
+
+      await expectLater(move(rig, lists: () => vault, rename: (_) async => throw StateError('not stored')), throwsStateError);
+      await move(rig, lists: () => vault, rename: (ids) async => vault = withNewIds(vault, ids));
+
+      expect(vault.logins.map((login) => login.id), unorderedEquals([kmMovedId(old, rig.owner), other]));
+    });
+  });
 }
