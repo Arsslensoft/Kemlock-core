@@ -184,6 +184,13 @@ class KmApproved extends KmApprovalOutcome {
   final KmApprovalCompare compare;
 }
 
+/// How many groups of the fingerprint's twelve the new device asks to have typed. Whoever makes up keys can search for
+/// ones whose fingerprint shares some groups with the account's, about 16.6 bits of work a group, and then passes only
+/// when every asked group is among them. With four asked, no attempt passes unless at least four groups match (about
+/// 2^57 tries, and then 1 attempt in 495); five matching take about 2^73 tries for 1 in 99, six about 2^90 for 3 in 99.
+/// Every new sign-in is another attempt. Comparing all twelve leaves no such chance, so screens ask the person to.
+const kmApprovalGroups = 4;
+
 /// An account opened by an approval, before anything of it is kept. The person reads the fingerprint on the approving
 /// device and types the groups [asked] names here; nothing is saved or synced until [confirm] returned.
 class KmApprovalCompare {
@@ -195,18 +202,17 @@ class KmApprovalCompare {
   final KmSession _session;
   final KmAccount _account;
 
-  /// The fingerprint of the keys this device was given: 12 groups of 5 digits, separated by spaces. It is not shown on
-  /// this device: the person reads the approving one.
+  /// The fingerprint of the keys this device was given: 12 groups of 5 digits, separated by spaces. A screen may show the
+  /// groups that aren't asked, to compare, and never the [asked] ones: those are read from the approving device.
   final String fingerprint;
 
-  /// The two groups to type, numbered from 1, in ascending order. Picked here, after the keys arrived: whoever made up
-  /// keys could not have matched groups it did not know yet.
+  /// The [kmApprovalGroups] groups to type, numbered from 1, distinct and in ascending order. Picked here, after the keys
+  /// arrived: whoever made up keys could not know which to match.
   final List<int> asked;
 
   static List<int> _pick(Random random) {
-    final first = random.nextInt(12);
-    final second = (first + 1 + random.nextInt(11)) % 12;
-    return List.unmodifiable([first + 1, second + 1]..sort());
+    final groups = [for (var group = 1; group <= 12; group++) group]..shuffle(random);
+    return List.unmodifiable(groups.take(kmApprovalGroups).toList()..sort());
   }
 
   var _done = false;
