@@ -160,6 +160,10 @@ void _secureNote(ImportSink sink, String title, String extra, List<String>? tags
         fields: rest({'Name on Card', 'Type', 'Number', 'Security Code', 'Expiration Date', 'Start Date'}),
       );
     case 'Address':
+      // Only what is taken is left out of the fields: the other phone numbers, and a date that didn't read, stay as fields
+      final phone = const ['Phone', 'Mobile Phone', 'Evening Phone'].where((label) => value(label) != null).firstOrNull;
+      final region = value('State') != null ? 'State' : 'County';
+      final birthDate = _date(value('Birthday'));
       sink.addIdentity(
         name: title,
         title: value('Title'),
@@ -168,13 +172,13 @@ void _secureNote(ImportSink sink, String title, String extra, List<String>? tags
         familyName: value('Last Name'),
         company: value('Company'),
         email: value('Email Address'),
-        phone: value('Phone') ?? value('Mobile Phone') ?? value('Evening Phone'),
+        phone: phone == null ? null : value(phone),
         username: value('Username'),
-        birthDate: _date(value('Birthday')),
+        birthDate: birthDate,
         address: addressOf(
           [value('Address 1'), value('Address 2'), value('Address 3')],
           city: value('City / Town'),
-          region: value('State') ?? value('County'),
+          region: value(region),
           postalCode: value('Zip / Postal Code'),
           country: value('Country'),
         ),
@@ -188,12 +192,10 @@ void _secureNote(ImportSink sink, String title, String extra, List<String>? tags
           'Last Name',
           'Company',
           'Email Address',
-          'Phone',
-          'Mobile Phone',
-          'Evening Phone',
+          ?phone,
           'Username',
-          'Birthday', //
-          'Address 1', 'Address 2', 'Address 3', 'City / Town', 'State', 'County', 'Zip / Postal Code', 'Country',
+          if (birthDate != null) 'Birthday',
+          'Address 1', 'Address 2', 'Address 3', 'City / Town', region, 'Zip / Postal Code', 'Country',
         }),
       );
     case "Driver's License":

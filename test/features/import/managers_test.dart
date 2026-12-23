@@ -30,6 +30,44 @@ Matcher _throwsCode(ImportErrorCode code) => throwsA(isA<ImportError>().having((
 List<(String, String, String)> _fields(List<CustomField> fields) => [for (final f in fields) (f.name, f.value, f.kind)];
 
 void main() {
+  test('a 1Password identity keeps its second phone number and a birth date before 1970', () async {
+    Map<String, Object?> field(String id, String title, String kind, Object value) => {'id': id, 'title': title, 'value': {kind: value}};
+    final file = {
+      'accounts': [
+        {
+          'attrs': <String, Object?>{},
+          'vaults': [
+            {
+              'attrs': {'name': 'Personal'},
+              'items': [
+                {
+                  'categoryUuid': '004',
+                  'overview': {'title': 'Me'},
+                  'details': {
+                    'sections': [
+                      {
+                        'fields': [
+                          field('birthdate', 'birth date', 'date', -157766400),
+                          field('cellphone', 'cell', 'phone', '+1 555 0100'),
+                          field('homephone', 'home', 'phone', '+1 555 0199'),
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    final me = (await _read(ImportSource.onePassword, jsonEncode(file))).identities.single;
+
+    expect((me.birthDate, me.phone), ('1965-01-01', '+1 555 0100'));
+    expect(me.fields.map((f) => f.value), contains('+1 555 0199'));
+  });
+
   group('Bitwarden JSON', () {
     late ForeignImport result;
     setUpAll(() async => result = await _read(ImportSource.bitwarden, _fixture('bitwarden.json')));

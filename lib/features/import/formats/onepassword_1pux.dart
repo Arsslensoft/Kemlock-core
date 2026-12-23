@@ -183,19 +183,14 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
         updatedAt: updatedAt,
       );
     case '004':
+      // Only what is taken is left out of the fields: the other phone numbers, and a value that didn't read, stay as fields
+      final phone = const ['defphone', 'cellphone', 'homephone', 'busphone'].where((id) => text(id) != null).firstOrNull;
+      final address = _address(byId('address'));
       final used = {
-        'firstname',
-        'initial',
-        'lastname',
-        'birthdate',
-        'company',
-        'email',
-        'username',
-        'address',
-        'defphone',
-        'cellphone',
-        'homephone',
-        'busphone',
+        for (final id in const ['firstname', 'initial', 'lastname', 'birthdate', 'company', 'email', 'username'])
+          if (text(id) != null) id,
+        if (address != null) 'address',
+        ?phone,
       };
       sink.addIdentity(
         name: title,
@@ -204,10 +199,10 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
         familyName: text('lastname'),
         company: text('company'),
         email: text('email'),
-        phone: text('defphone') ?? text('cellphone') ?? text('homephone') ?? text('busphone'),
+        phone: phone == null ? null : text(phone),
         username: text('username'),
         birthDate: text('birthdate'),
-        address: _address(byId('address')),
+        address: address,
         note: note,
         tags: tags,
         pinned: pinned,
