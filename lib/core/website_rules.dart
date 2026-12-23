@@ -927,7 +927,8 @@ List<String> phoneDomains(
           found = [rule.match == null && kind == WebsiteKind.account ? host : base];
         }
       default:
-        found = ['=$host'];
+        // The host as the saved address has it: `www.` tells two hosts apart here, which `rule.host` leaves off
+        found = ['=${_Address.parse(rule.uri)?.host ?? host}'];
     }
     for (final domain in found) {
       if (!domains.contains(domain)) domains.add(domain);

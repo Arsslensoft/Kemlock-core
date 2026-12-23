@@ -48,11 +48,14 @@ String? _canonicalAddress(String typed) {
   final parts = _split(typed);
   if (normaliseWebsite(parts.authority) == null) return null;
   final port = _portOf(parts.authority);
-  var host = parts.authority.substring(0, parts.authority.length - port.length);
+  return '${parts.scheme == null ? '' : '${parts.scheme}://'}${_asciiHost(parts.authority)}$port${parts.rest}';
+}
+
+/// The host of [authority], which holds one, in its ASCII form and without its port or a last dot.
+String _asciiHost(String authority) {
+  var host = authority.substring(0, authority.length - _portOf(authority).length);
   if (host.endsWith('.')) host = host.substring(0, host.length - 1);
-  final ascii = [for (final label in host.split('.')) label.runes.every((c) => c < 0x80) ? label : 'xn--${punycodeEncode(label)}']
-      .join('.');
-  return '${parts.scheme == null ? '' : '${parts.scheme}://'}$ascii$port${parts.rest}';
+  return [for (final label in host.split('.')) label.runes.every((c) => c < 0x80) ? label : 'xn--${punycodeEncode(label)}'].join('.');
 }
 
 /// What [text], typed for a website on the rule [match] (a [WebsiteMatch]
@@ -60,7 +63,7 @@ String? _canonicalAddress(String typed) {
 ///
 /// - Default, Base domain, Never and a rule this version doesn't know: the host,
 ///   as [normaliseWebsite] gives it;
-/// - Host: the host, with its port if one was typed;
+/// - Host: the host as typed, with its `www.` and its port, since the rule compares both;
 /// - Starts with and Exact: the address, with its scheme and host in lowercase
 ///   and the host in ASCII form;
 /// - Regular expression: the pattern as typed, unless [patternRefusal] refuses it.
@@ -75,9 +78,9 @@ WebsiteInput websiteInput(int? match, String text) {
     case WebsiteMatch.startsWith || WebsiteMatch.exact:
       return (uri: _canonicalAddress(text.trim()), refusal: null);
     case WebsiteMatch.host:
-      final host = normaliseWebsite(text);
-      if (host == null) return (uri: null, refusal: null);
-      return (uri: '$host${_portOf(_split(text.trim()).authority)}', refusal: null);
+      if (normaliseWebsite(text) == null) return (uri: null, refusal: null);
+      final authority = _split(text.trim()).authority;
+      return (uri: '${_asciiHost(authority)}${_portOf(authority)}', refusal: null);
     default:
       return (uri: normaliseWebsite(text), refusal: null);
   }

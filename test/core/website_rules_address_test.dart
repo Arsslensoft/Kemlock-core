@@ -64,4 +64,11 @@ void main() {
       expect(phoneDomains(const [rule], kind, registrable: registrable), ['=pythonanywhere.example', '=www.pythonanywhere.example']);
     }
   });
+
+  test('phones get the host of a Host, Starts with or Exact rule as the address has it', () {
+    for (final match in [WebsiteMatch.host, WebsiteMatch.startsWith, WebsiteMatch.exact]) {
+      final rule = WebsiteRule('https://www.bank.example/', match: match);
+      expect(phoneDomains([rule], WebsiteKind.login), ['=www.bank.example'], reason: '$match');
+    }
+  });
 }
