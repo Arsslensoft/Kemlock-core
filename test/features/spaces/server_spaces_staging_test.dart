@@ -1534,4 +1534,34 @@ void main() {
     expect(kmUnsentFilesOf(sent.state), isEmpty);
     expect(sent.state.containsKey(kmUnsentFilesKey), isFalse);
   });
+
+  /// Puts a tombstone of [itemId] at [revision] on the server, in [everyone].
+  void tombstone(_SpaceRig rig, String itemId, int revision) => rig.server.items[itemId] = _StoredSpaceItem(
+    id: itemId,
+    owner: rig.owner.toWire(),
+    kind: KmKind.login,
+    collectionId: everyone,
+    revision: revision,
+    keyVersion: 1,
+    seq: rig.server.nextSeq(),
+  );
+
+  test('a deleted item written again before its manifest is signed does not stop the space', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x146);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+    tombstone(rig, itemId, 2);
+    rig.server.setManifest(alice, 2, [ServerItemState.tombstone(itemId: uuidBytes(itemId), revision: 2)]);
+    await rig.runSync();
+
+    final again = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-back', updatedAt: rig.nowMs + 60000), revision: 3);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 3, sealed: again);
+    await signStored(rig, itemId, alice, aliceSig1Priv);
+
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.single.password, 'pw-back');
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 3);
+  });
 }

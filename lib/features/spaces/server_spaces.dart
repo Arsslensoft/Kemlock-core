@@ -1931,19 +1931,24 @@ class KmSpaceSync {
       throw SpaceSyncError(SpaceSyncIssue.older, manifest: check.problem, detail: check.detail);
     }
     // Before anything of [work] changes, so that it can be read again and checked as it was
+    final verdicts = <String, ItemVerdict>{};
     for (final finding in check.findings) {
       final id = uuidText(finding.itemId);
       final existing = work.items[id];
+      var verdict = finding.verdict;
+      // A live item above the revision this phone saw deleted was written after the deletion, and no manifest says so
+      // yet: it is taken or held as any unlisted one is, and is no reason to stop the space
+      if (verdict == ItemVerdict.resurrected && finding.revision! > stored.deleted.revisionOf(finding.itemId)!) {
+        verdict = ItemVerdict.unlisted;
+      }
+      verdicts[id] = verdict;
       final refusedCopy =
-          finding.verdict == ItemVerdict.rolledBack &&
+          verdict == ItemVerdict.rolledBack &&
           work.staged[id] == null &&
           existing != null &&
           _listsRefused(check.manifest.entryFor(finding.itemId), existing);
-      if (!refusedCopy &&
-          (finding.verdict == ItemVerdict.rolledBack ||
-              finding.verdict == ItemVerdict.missing ||
-              finding.verdict == ItemVerdict.resurrected)) {
-        throw SpaceSyncError(SpaceSyncIssue.older, detail: '${finding.verdict.name} item $id');
+      if (!refusedCopy && (verdict == ItemVerdict.rolledBack || verdict == ItemVerdict.missing || verdict == ItemVerdict.resurrected)) {
+        throw SpaceSyncError(SpaceSyncIssue.older, detail: '${verdict.name} item $id');
       }
     }
     if (check.newer && fetched != null) {
@@ -1955,7 +1960,7 @@ class KmSpaceSync {
       final id = uuidText(finding.itemId);
       final staged = work.staged[id];
       var existing = work.items[id];
-      var verdict = finding.verdict;
+      var verdict = verdicts[id]!;
       // The manifest may list the copy this phone refused: the server is not behind it, and the accepted copy stays cached
       if (staged == null && existing != null) {
         final listed = _listsRefused(check.manifest.entryFor(finding.itemId), existing);
