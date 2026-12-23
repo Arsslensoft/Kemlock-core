@@ -1,20 +1,80 @@
 @TestOn('vm')
 library;
 
+import 'dart:convert';
+
 import 'package:kemlock_core/crypto/account/encoding.dart' show Owner;
 import 'package:kemlock_core/features/spaces/space_scope.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_move.dart' show kmMovedId, kmRefusedIds;
 import 'package:kemlock_core/features/sync/sync_merge.dart';
+import 'package:kemlock_core/models/backup_service.dart';
+import 'package:kemlock_core/models/contact.dart';
 import 'package:kemlock_core/models/health_ignore.dart';
-import 'package:kemlock_core/models/item_history.dart' show versionsOf;
+import 'package:kemlock_core/models/identity.dart';
+import 'package:kemlock_core/models/item_history.dart' show contentOf, versionsOf;
 import 'package:kemlock_core/models/item_link.dart';
+import 'package:kemlock_core/models/key_account.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
+import 'package:kemlock_core/models/passkey.dart';
+import 'package:kemlock_core/models/payment_card.dart';
 import 'package:kemlock_core/models/secure_note.dart';
+import 'package:kemlock_core/models/vault_entry.dart';
+import 'package:kemlock_core/models/vault_file.dart';
+import 'package:kemlock_core/models/vault_key.dart';
 import 'package:kemlock_core/vault/item_links.dart';
 import 'package:test/test.dart';
 
 String _id(int n) => '00000000-0000-4000-8000-${n.toRadixString(16).padLeft(12, '0')}';
+
+/// An entry of one kind under [id], saying [said], changed [at].
+typedef _Make = VaultEntry<Object?> Function(String id, String said, int at);
+
+NoteAttachment _file(String id) => NoteAttachment(id: id, name: 'scan.pdf', size: 3, key: 'key-$id', addedAt: 1);
+
+final Map<String, _Make> _unversioned = {
+  'a one-time code': (id, said, at) =>
+      OtpAccount(id: id, issuer: 'Bank', label: said, secret: 'JBSWY3DPEHPK3PXP', addedAt: 1, updatedAt: at),
+  'a passkey': (id, said, at) => Passkey(
+    id: id,
+    credentialId: 'credential',
+    rpId: 'example.com',
+    userHandle: 'dXNlcg',
+    userName: said,
+    privateKey: 'private',
+    addedAt: 1,
+    updatedAt: at,
+  ),
+  'backup codes': (id, said, at) => BackupService(id: id, serviceName: 'Bank', codes: [BackupCode(code: said)], addedAt: 1, updatedAt: at),
+  'a key': (id, said, at) =>
+      VaultKey(id: id, name: 'Server', kind: KeyKind.ssh, algorithm: 'ed25519', privateKey: said, origin: 'generated', addedAt: 1, updatedAt: at),
+  'a key account': (id, said, at) => KeyAccount(id: id, device: '123', name: 'Bank', label: said, addedAt: 1, updatedAt: at),
+};
+
+final Map<String, _Make> _versioned = {
+  'a login': (id, said, at) => Login(id: id, name: 'Bank', password: said, addedAt: 1, updatedAt: at),
+  'a note': (id, said, at) => SecureNote(id: id, title: 'Note', text: said, attachments: [_file('a')], addedAt: 1, updatedAt: at),
+  'a card': (id, said, at) => PaymentCard(id: id, name: 'Card', note: said, addedAt: 1, updatedAt: at),
+  'an identity': (id, said, at) => Identity(id: id, name: 'Me', note: said, addedAt: 1, updatedAt: at),
+  'a contact': (id, said, at) => Contact(id: id, name: 'Ada', source: 'typed', note: said, addedAt: 1, updatedAt: at),
+  'a File item': (id, said, at) => VaultFile(id: id, name: said, file: _file('a'), addedAt: 1, updatedAt: at),
+};
+
+Lists _listsOf(List<VaultEntry<Object?>> entries) => Lists(
+  accounts: entries.whereType<OtpAccount>().toList(),
+  backupServices: entries.whereType<BackupService>().toList(),
+  keys: entries.whereType<VaultKey>().toList(),
+  notes: entries.whereType<SecureNote>().toList(),
+  passkeys: entries.whereType<Passkey>().toList(),
+  keyAccounts: entries.whereType<KeyAccount>().toList(),
+  contacts: entries.whereType<Contact>().toList(),
+  logins: entries.whereType<Login>().toList(),
+  cards: entries.whereType<PaymentCard>().toList(),
+  identities: entries.whereType<Identity>().toList(),
+  files: entries.whereType<VaultFile>().toList(),
+);
+
+String _bodies(Lists lists) => jsonEncode([for (final entry in entriesOf(lists)) entry.toJson()]);
 
 void main() {
   group('a new id', () {
@@ -54,7 +114,9 @@ void main() {
       expect(bank.accountId, _id(9));
       expect(bank.links.ids, {_id(3)});
       expect(bank.toJson()['history'], history);
-      expect(bank.updatedAt, 1000);
+      // A rename is no edit; an entry that names it is written just after its own time
+      expect(bank.updatedAt, isNull);
+      expect(mail.updatedAt, 2);
       expect(out.accounts.single.id, _id(9));
       expect(out.accounts.single.linkedLoginId, _id(8));
       expect(mail.links.single.id, _id(8));
@@ -159,6 +221,117 @@ void main() {
 
         expect(spaceCollectionsOf(spaceExtraWithNewIds(extra, {_id(1): _id(8)})), {_id(8): _id(0xf2)});
       });
+    });
+  });
+
+  group('two copies under one refused id', () {
+    final owner = Owner.space(_id(0xaa));
+    final old = _id(1);
+    final moved = kmMovedId(old, owner);
+    final random = _id(0x77);
+    Map<String, String> refused(Lists lists) => kmRefusedIds(lists, [old], owner, random: () => random);
+
+    for (final MapEntry(key: kind, value: make) in _unversioned.entries) {
+      test('both stay where they differ: $kind', () {
+        final lists = _listsOf([make(old, 'edited offline', 20), make(moved, 'as renamed', 10)]);
+
+        expect(renamesMade(lists, {old: moved}), isEmpty);
+        expect(withNewIds(lists, {old: moved}), lists);
+        expect(refused(lists), {old: random});
+
+        final out = withNewIds(lists, refused(lists));
+        expect([for (final entry in entriesOf(out)) entry.id], unorderedEquals([moved, random]));
+        expect(_bodies(out), allOf(contains('edited offline'), contains('as renamed')));
+      });
+
+      test('become one where they say the same, with the links of both: $kind', () {
+        final lists = _listsOf([
+          make(old, 'same', 1).withLinks([ItemLink(_id(3))]) as VaultEntry<Object?>,
+          make(moved, 'same', 10).withLinks([ItemLink(_id(4))]) as VaultEntry<Object?>,
+        ]);
+
+        expect(refused(lists), {old: moved});
+        final one = entriesOf(withNewIds(lists, refused(lists))).single;
+        expect(one.id, moved);
+        expect(one.links.ids, {_id(3), _id(4)});
+      });
+    }
+
+    for (final MapEntry(key: kind, value: make) in _versioned.entries) {
+      test('become one that holds both where they differ: $kind', () {
+        // The copy under the made id is the unedited one: its rename left its time alone
+        final lists = _listsOf([make(old, 'edited offline', 20), make(moved, 'as renamed', 10)]);
+
+        expect(refused(lists), {old: moved});
+        final one = entriesOf(withNewIds(lists, refused(lists))).single;
+        expect(one.id, moved);
+        expect(jsonEncode(contentOf(one.toJson())), contains('edited offline'));
+        expect(jsonEncode([for (final version in versionsOf(one)) version.data]), contains('as renamed'));
+        expect(versionsOf(one).single.at, 10);
+      });
+    }
+
+    test('both stay where an attachment differs, whatever the history holds', () {
+      for (final lists in [
+        Lists(
+          notes: [
+            SecureNote(id: old, title: 'Note', attachments: [_file('a'), _file('b')], addedAt: 1, updatedAt: 20),
+            SecureNote(id: moved, title: 'Note', attachments: [_file('a')], addedAt: 1, updatedAt: 10),
+          ],
+        ),
+        Lists(
+          files: [
+            VaultFile(id: old, name: 'Scan', file: _file('b'), addedAt: 1, updatedAt: 20),
+            VaultFile(id: moved, name: 'Scan', file: _file('a'), addedAt: 1, updatedAt: 10),
+          ],
+        ),
+      ]) {
+        expect(refused(lists), {old: random});
+        expect(entriesOf(withNewIds(lists, refused(lists))), hasLength(2));
+      }
+    });
+
+    test('both stay where the history can\u2019t take the other\u2019s content', () {
+      final big = 'x' * 70000;
+      final lists = Lists(
+        notes: [
+          SecureNote(id: old, title: 'Note', text: 'newer', addedAt: 1, updatedAt: 20),
+          SecureNote(id: moved, title: 'Note', text: big, addedAt: 1, updatedAt: 10),
+        ],
+      );
+
+      expect(refused(lists), {old: random});
+    });
+
+    test('a code and the login it names are joined together', () {
+      final (code, login) = (_id(1), _id(2));
+      final (movedCode, movedLogin) = (kmMovedId(code, owner), kmMovedId(login, owner));
+      OtpAccount named(String id, String by) =>
+          OtpAccount(id: id, issuer: 'Bank', label: '', secret: 'JBSWY3DPEHPK3PXP', addedAt: 1, linkedLoginId: by);
+      final lists = Lists(
+        accounts: [named(code, login), named(movedCode, movedLogin)],
+        logins: [
+          Login(id: login, name: 'Bank', addedAt: 1),
+          Login(id: movedLogin, name: 'Bank', addedAt: 1),
+        ],
+      );
+
+      final ids = kmRefusedIds(lists, [code, login], owner, random: () => random);
+
+      expect(ids, {code: movedCode, login: movedLogin});
+      final out = withNewIds(lists, ids);
+      expect(out.accounts.single.linkedLoginId, movedLogin);
+      expect(out.logins.single.id, movedLogin);
+    });
+
+    test('a rename is no edit: a deletion made since the entry was last changed still wins', () {
+      final lists = Lists(logins: [Login(id: old, name: 'Bank', addedAt: 1, updatedAt: 10)]);
+
+      final renamed = withNewIds(lists, {old: moved}, now: 1000);
+
+      expect(renamed.logins.single.updatedAt, 10);
+      final merged = mergeScope(renamed, const [], SyncDoc(deleted: [Tombstone(id: moved, at: 15)]), now: 1000);
+      expect(merged.doc.logins, isEmpty);
     });
   });
 

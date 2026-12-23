@@ -24,6 +24,7 @@ import '../../models/backup_service.dart';
 import '../../models/contact.dart';
 import '../../models/identity.dart';
 import '../../models/item_history.dart';
+import '../../models/item_link.dart';
 import '../../models/json.dart';
 import '../../models/key_account.dart';
 import '../../models/login.dart';
@@ -38,6 +39,7 @@ import '../../models/vault_file.dart';
 import '../../models/vault_key.dart';
 import '../keys/key_bridge.dart' show grownPgpKey, keyIdentity;
 import '../spaces/space_head_store.dart' show SpaceAnchors;
+import 'kemlock/km_files.dart' show kmUnnamedFile;
 
 const _dayMs = 24 * 60 * 60 * 1000;
 
@@ -742,23 +744,104 @@ Login _keepLosingPassword(Login winner, Login other) {
   return lost == null ? merged : merged.keepingPrevious(lost, other.changedAt);
 }
 
-/// [winner] and [loser], two copies of one entry made one outside a merge run (`withNewIds`): [winner], holding what a merge
-/// never drops of the other. That is a login's password, the higher HOTP or passkey counter, a contact's keys, and, for a
-/// kind with a history, the loser's earlier versions and its content as a conflict version. [winner] itself when that adds
-/// nothing. Both are of one kind.
-VaultEntry<Object?> joinedCopies(VaultEntry<Object?> winner, VaultEntry<Object?> loser) => switch ((winner, loser)) {
-  (final Login a, final Login b) => _withVersionsOf<Login>(_keepLosingPassword(a, b), b),
-  (final SecureNote a, final SecureNote b) => _withVersionsOf<SecureNote>(a, b),
-  (final PaymentCard a, final PaymentCard b) => _withVersionsOf<PaymentCard>(a, b),
-  (final Identity a, final Identity b) => _withVersionsOf<Identity>(a, b),
-  (final Contact a, final Contact b) => _withVersionsOf<Contact>(_withBothKeys(a, b), b),
-  (final VaultFile a, final VaultFile b) => _withVersionsOf<VaultFile>(a, b),
-  (final OtpAccount a, final OtpAccount b) => _keepCounter(a, b),
-  (final Passkey a, final Passkey b) => _keepSignCount(a, b),
-  _ => winner,
-};
+/// [winner] and [loser], two copies of one entry about to be one outside a merge run (`withNewIds`), both under its id:
+/// [winner], holding what the other had besides. Null where that can't be done without losing something, and the two stay apart.
+///
+/// For a kind with a history (a login, note, card, identity, contact or File item) the loser's content must be among the
+/// versions the result keeps, and no file or attachment may differ. Two copies of any other kind must say the same, a counter,
+/// links and what only arranges them aside. A login's passwords, the higher HOTP or passkey counter, a contact's keys and the
+/// links of both are kept.
+VaultEntry<Object?>? joinedCopies(VaultEntry<Object?> winner, VaultEntry<Object?> loser) {
+  if (winner.runtimeType != loser.runtimeType) return null;
+  final versioned = historyKindOf(winner) != null;
+  final same = versioned
+      ? jsonEquals(_filesOf(winner), _filesOf(loser))
+      : jsonEquals(_saidBy(winner, loser), _saidBy(loser, winner));
+  if (!same) return null;
+  final VaultEntry<Object?> joined = switch ((winner, loser)) {
+    (final Login a, final Login b) => _withVersionsOf<Login>(_withPasswordsOf(a, b), b),
+    (final SecureNote a, final SecureNote b) => _withVersionsOf<SecureNote>(a, b),
+    (final PaymentCard a, final PaymentCard b) => _withVersionsOf<PaymentCard>(a, b),
+    (final Identity a, final Identity b) => _withVersionsOf<Identity>(a, b),
+    (final Contact a, final Contact b) => _withVersionsOf<Contact>(_withBothKeys(a, b), b),
+    (final VaultFile a, final VaultFile b) => _withVersionsOf<VaultFile>(a, b),
+    (final OtpAccount a, final OtpAccount b) => _keepCounter(a, b),
+    (final Passkey a, final Passkey b) => _keepSignCount(a, b),
+    _ => winner,
+  };
+  // The history may be too full, or the content too big, to have taken the loser's
+  if (versioned) {
+    final lost = contentOf(loser.toJson());
+    final kept = jsonEquals(lost, contentOf(joined.toJson())) || versionsOf(joined).any((version) => jsonEquals(version.data, lost));
+    if (!kept) return null;
+  }
+  return _withLinksOf(joined, loser);
+}
 
-T _withVersionsOf<T extends VaultEntry<T>>(T winner, T loser) => keepingConflict(unitingHistory(winner, loser), loser);
+T _withVersionsOf<T extends VaultEntry<T>>(T winner, T loser) => keepingConflict<T>(unitingHistory<T>(winner, loser), loser);
+
+/// [winner] holding the password of [loser] and every one it had before among its own previous passwords.
+Login _withPasswordsOf(Login winner, Login loser) {
+  final merged = _keepLosingPassword(winner, loser);
+  final all = [...?merged.previousPasswords];
+  final held = all.length;
+  for (final previous in loser.previousPasswords ?? const <PreviousPassword>[]) {
+    if (previous.password != merged.password && !all.any((kept) => kept.password == previous.password)) all.add(previous);
+  }
+  if (all.length == held) return merged;
+  all.sort((a, b) => b.until.compareTo(a.until));
+  return merged.copyWith(previousPasswords: all.take(previousPasswordsKept).toList());
+}
+
+/// The files [entry] holds, as two copies of them are compared: without the server file each names, which says where it was
+/// sent, and without a digest, which one copy may hold and the other not.
+List<Object?> _filesOf(VaultEntry<Object?> entry) {
+  final body = entry.toJson();
+  final files = switch (entry) {
+    SecureNote() => body['attachments'],
+    VaultFile() => [body['file']],
+    _ => null,
+  };
+  if (files is! List<Object?>) return const [];
+  return [
+    for (final file in files)
+      if (file is Map<String, Object?>) (kmUnnamedFile(NoteAttachment.fromJson(file)).toJson()..remove('sha256')) else file,
+  ];
+}
+
+/// What tells two copies of one entry apart without being something they say: its id and times, its links, its place and marks
+/// in a list, and dismissed findings.
+const _notSaid = {'id', 'updatedAt', 'trashedAt', 'links', 'pinned', 'favorite', 'order', 'healthIgnore', 'breachesDismissed'};
+
+/// What [entry], of a kind with no history, says, to compare with [other]: its body without [_notSaid], a counter that is
+/// joined, and a login named by one of the two alone.
+Map<String, Object?> _saidBy(VaultEntry<Object?> entry, VaultEntry<Object?> other) {
+  final theirs = other.toJson();
+  return entry.toJson()..removeWhere(
+    (key, _) =>
+        _notSaid.contains(key) ||
+        (key == 'counter' && entry is OtpAccount) ||
+        (key == 'signCount' && entry is Passkey) ||
+        (key == 'linkedLoginId' && theirs[key] == null),
+  );
+}
+
+/// [joined] linked to what [loser] was linked to as well, and naming the code or login [loser] named where it names none.
+VaultEntry<Object?> _withLinksOf(VaultEntry<Object?> joined, VaultEntry<Object?> loser) {
+  VaultEntry<Object?> out = switch ((joined, loser)) {
+    (final OtpAccount a, final OtpAccount b) when a.linkedLoginId == null && b.linkedLoginId != null => a.copyWith(
+      linkedLoginId: b.linkedLoginId,
+    ),
+    (final Login a, final Login b) when a.accountId == null && b.accountId != null => a.copyWith(accountId: b.accountId),
+    _ => joined,
+  };
+  final more = [
+    for (final link in loser.links)
+      if (link.isReadable ? link.key != out.id.toLowerCase() && !out.links.names(link.key) : !out.links.contains(link)) link,
+  ];
+  if (more.isNotEmpty) out = out.withLinks(normaliseLinks([...out.links, ...more], ownIds: [out.id])) as VaultEntry<Object?>;
+  return out;
+}
 
 /// The two copies of the account's settings, field by field: a setting changed on one phone isn't lost to another setting changed on
 /// another ([ReportSettings.merge]).

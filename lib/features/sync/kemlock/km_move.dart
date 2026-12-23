@@ -23,7 +23,7 @@ library;
 
 import '../../../core/ids.dart';
 import '../../../crypto/account/encoding.dart' show Owner;
-import '../../../vault/item_links.dart' show canBeOne, entriesOf, withNewIds;
+import '../../../vault/item_links.dart' show entriesOf, renamesMade, withNewIds;
 import '../removal_guard.dart';
 import '../sync.dart';
 import '../sync_merge.dart';
@@ -71,21 +71,31 @@ String kmMovedId(String entryId, Owner owner) => kmItemId('taken:$entryId', owne
 
 /// The new ids, old to new, of the entries [refused]: those whose ids the server of [owner]'s scope refused as another owner's.
 /// [held] is the whole vault. The new id is [kmMovedId], which every device that sees the refusal makes alike, so none makes
-/// a second copy. Where [held] has that id already in the refused entry's scope, `withNewIds` joins the two. Where it has it
-/// in another scope (or as another kind of entry), or it is the entry's id already, the new id is a [random] one.
+/// a second copy. Where [held] has that id already, `withNewIds` joins the two if that loses nothing. Where it would (the two
+/// differ and the kind keeps no history, or a file differs), where the id is held in another scope (or as another kind of
+/// entry), or it is the entry's id already, the new id is a [random] one, and both stay: `withNewIds` makes every rename
+/// answered here.
 ///
 /// For ids a server refused only: a move a person makes takes random ids.
 Map<String, String> kmRefusedIds(Lists held, Iterable<String> refused, Owner owner, {String Function() random = newUuid}) {
-  final byId = {for (final entry in entriesOf(held)) entry.id: entry};
-  String next(String id) {
-    final moved = kmMovedId(id, owner);
-    final there = byId[moved];
-    final entry = byId[id];
-    final free = there == null || (entry != null && canBeOne(there, entry));
-    return moved != id && free ? moved : random();
+  final ids = {for (final entry in entriesOf(held)) entry.id};
+  final derived = {for (final id in refused) id: kmMovedId(id, owner)};
+  final out = {
+    // Not held here, with the made id held: nothing to join it from
+    for (final MapEntry(:key, :value) in derived.entries) key: !ids.contains(key) && ids.contains(value) ? random() : value,
+  };
+  // What `withNewIds` would not make gets a random one; then again, since what an entry names changed with it
+  for (;;) {
+    final made = renamesMade(held, out);
+    final left = [
+      for (final id in out.keys)
+        if (out[id] == derived[id] && made[id] != out[id]) id,
+    ];
+    if (left.isEmpty) return out;
+    for (final id in left) {
+      out[id] = random();
+    }
   }
-
-  return {for (final id in refused) id: next(id)};
 }
 
 /// Runs a move.
