@@ -12,17 +12,21 @@ import 'package:kemlock_core/crypto/account/kem1.dart';
 import 'package:kemlock_core/crypto/account/kx1.dart';
 import 'package:kemlock_core/crypto/account/manifest.dart';
 import 'package:kemlock_core/crypto/account/manifest_compare.dart';
+import 'package:kemlock_core/crypto/account/sig1.dart';
 import 'package:kemlock_core/crypto/bytes.dart' show constantTimeEquals;
 import 'package:kemlock_core/features/spaces/server_spaces.dart';
 import 'package:kemlock_core/features/spaces/space_chain.dart';
 import 'package:kemlock_core/features/spaces/space_keys.dart';
 import 'package:kemlock_core/features/spaces/space_manifest.dart';
+import 'package:kemlock_core/features/spaces/space_replace.dart';
+import 'package:kemlock_core/features/spaces/space_scope.dart';
 import 'package:kemlock_core/features/spaces/space_seals.dart';
 import 'package:kemlock_core/features/spaces/space_state.dart';
 import 'package:kemlock_core/features/spaces/space_verify.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_account.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_cache.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_item_signer.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_kinds.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_session.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
@@ -80,6 +84,9 @@ class _StoredSpaceItem {
   Uint8List? itemKey;
   bool held;
 
+  /// The write signature's three members, as the writer sent them.
+  Map<String, Object?> signature = const {};
+
   bool get deleted => ciphertext == null;
 
   String get ciphertextHashB64 => deleted ? '' : b64urlEncode(sha256.convert(ciphertext!).bytes);
@@ -96,6 +103,7 @@ class _StoredSpaceItem {
     if (itemKey != null) 'itemKey': b64urlEncode(itemKey!),
     'collectionId': collectionId,
     'held': held,
+    ...signature,
   };
 }
 
@@ -127,7 +135,22 @@ class _FakeSpaceServer {
   /// Set while the server fails every manifest sent to it.
   bool failManifests = false;
 
+  /// How many times the report data was asked for, which this server always fails.
+  int reportReads = 0;
+
+  /// The `from` of each read of the chain.
+  final chainReads = <String?>[];
+
+  /// The most records this server puts in one page of the chain, or null for a server without pages.
+  int? chainPage;
+
+  /// Another member's write, done once between a read of the items and the read of the manifest.
+  Future<void> Function()? beforeManifest;
+
   int nextSeq() => ++_seqCounter;
+
+  /// The bodies of the records appended to the chain.
+  final appended = <Map<String, Object?>>[];
 
   _StoredSpaceItem putSealed({
     required String id,
@@ -162,7 +185,21 @@ class _FakeSpaceServer {
     final path = request.url.path;
     final spacePrefix = '/kem/v1/spaces/$space';
     if (request.method == 'GET' && path == '$spacePrefix/chain') {
-      return _json([for (final entry in chain.entries) entry.toJson()]);
+      chainReads.add(request.url.queryParameters['from']);
+      final from = int.parse(request.url.queryParameters['from'] ?? '0');
+      final records = [
+        for (final entry in chain.entries)
+          if (entry.entry.seq >= from) entry.toJson(),
+      ];
+      final size = chainPage;
+      return _json(size == null ? records : {'records': records.take(size).toList(), 'more': records.length > size});
+    }
+    if (request.method == 'POST' && path == '$spacePrefix/chain') {
+      final body = jsonDecode(request.body) as Map<String, Object?>;
+      appended.add(body);
+      final signed = SignedChainEntry.fromJson((body['records']! as List<Object?>).single);
+      chain.append(signed);
+      return _json({'link': b64urlEncode(signed.entry.hashed), 'seq': signed.entry.seq});
     }
     if (request.method == 'GET' && path.startsWith('$spacePrefix/chain/') && path.endsWith('/seals')) {
       final parts = path.split('/');
@@ -192,6 +229,10 @@ class _FakeSpaceServer {
             },
         ],
       });
+    }
+    if (request.method == 'GET' && path == '$spacePrefix/report-meta') {
+      reportReads++;
+      return http.Response('{}', 500);
     }
     if (request.method == 'GET' && path == '/kem/v1/sync') {
       final since = int.tryParse(request.url.queryParameters['since'] ?? '');
@@ -235,7 +276,9 @@ class _FakeSpaceServer {
           ciphertext: deleted ? null : b64urlDecode(raw['ciphertext']! as String),
           itemKey: deleted ? null : b64urlDecode(raw['itemKey']! as String),
           held: false,
-        );
+        )..signature = {
+          for (final name in const ['writer', 'writerKeyVersion', 'writeSignature']) name: ?raw[name],
+        };
         items[id] = next;
         stored.add(next);
         batchWrites.add(write);
@@ -245,6 +288,9 @@ class _FakeSpaceServer {
       });
     }
     if (request.method == 'GET' && path == '/kem/v1/manifests/${owner.toWire()}') {
+      final write = beforeManifest;
+      beforeManifest = null;
+      await write?.call();
       final current = manifest;
       if (current == null) {
         return http.Response('', 404);
@@ -364,7 +410,7 @@ class _SpaceRig {
     return result;
   }
 
-  SpaceItemCrypto _itemCrypto({int keyVersion = 1, Uint8List? key}) => SpaceItemCrypto(
+  SpaceItemCrypto _itemCrypto({int keyVersion = 1, Uint8List? key, String? into}) => SpaceItemCrypto(
     space: space,
     keyring: SpaceKeyring.fromKeys(
       space: space,
@@ -372,28 +418,39 @@ class _SpaceRig {
       spaceKeyVersion: keyVersion,
       spaceKey: Uint8List.fromList(spaceKey),
       collectionKeys: {
-        collection: {keyVersion: Uint8List.fromList(key ?? collectionKey)},
+        into ?? collection: {keyVersion: Uint8List.fromList(key ?? collectionKey)},
       },
     ),
   );
 
-  Future<SpaceSealedItem> sealLogin(Login login, {required int revision, int keyVersion = 1, Uint8List? key}) async {
-    final crypto = _itemCrypto(keyVersion: keyVersion, key: key);
+  Future<SpaceSealedItem> sealLogin(Login login, {required int revision, int keyVersion = 1, Uint8List? key, String? into}) =>
+      sealJson(KmKind.login, login.toJson(), revision: revision, keyVersion: keyVersion, key: key, into: into);
+
+  /// [json] sealed as the item of [kind] whose entry id is its `id`, as another client wrote it.
+  Future<SpaceSealedItem> sealJson(
+    String kind,
+    Map<String, Object?> json, {
+    required int revision,
+    int keyVersion = 1,
+    Uint8List? key,
+    String? into,
+  }) async {
+    final crypto = _itemCrypto(keyVersion: keyVersion, key: key, into: into);
     try {
       return await crypto.sealItem(
-        itemId: kmItemId(login.id, owner),
+        itemId: kmItemId(json['id']! as String, owner),
         revision: revision,
-        kind: KmKind.login,
-        collection: collection,
-        plaintext: Uint8List.fromList(utf8.encode(jsonEncode(login.toJson()))),
+        kind: kind,
+        collection: into ?? collection,
+        plaintext: Uint8List.fromList(utf8.encode(jsonEncode(json))),
       );
     } finally {
       crypto.keyring.dispose();
     }
   }
 
-  Future<Map<String, Object?>> openServerItem(_StoredSpaceItem stored) async {
-    final crypto = _itemCrypto();
+  Future<Map<String, Object?>> openServerItem(_StoredSpaceItem stored, {Uint8List? key}) async {
+    final crypto = _itemCrypto(keyVersion: stored.keyVersion, key: key, into: stored.collectionId);
     try {
       final item = Kem1Item(
         id: stored.id,
@@ -421,24 +478,34 @@ void main() {
   final spaceKeyV2 = _seq(32, 12);
   final everyoneKey = _seq(32, 42);
   final everyoneKeyV2 = _seq(32, 43);
+  final finance = uuid(0xf1);
+  final financeKey = _seq(32, 77);
   late Person alice;
   late Person bob;
   late Uint8List aliceKx1Priv;
   late Uint8List aliceSig1Priv;
+  late Uint8List bobSig1Priv;
   late SealRegistry seals;
 
   setUpAll(() async {
     aliceKx1Priv = _seq(96, 17);
     final bobKx1Priv = _seq(96, 29);
     aliceSig1Priv = _seq(64, 53);
-    alice = Person(1, kx1PublicKey: await Kx1.publicKeyOf(aliceKx1Priv));
-    bob = Person(2, kx1PublicKey: await Kx1.publicKeyOf(bobKx1Priv));
+    bobSig1Priv = _seq(64, 71);
+    alice = Person(1, kx1PublicKey: await Kx1.publicKeyOf(aliceKx1Priv), sig1PublicKey: await Sig1.publicKeyOf(aliceSig1Priv));
+    bob = Person(2, kx1PublicKey: await Kx1.publicKeyOf(bobKx1Priv), sig1PublicKey: await Sig1.publicKeyOf(bobSig1Priv));
     seals = SealRegistry(
       space,
-      keyOf: (ref, version) =>
-          Uint8List.fromList(ref.isSpace ? (version == 1 ? spaceKey : spaceKeyV2) : (version == 1 ? everyoneKey : everyoneKeyV2)),
+      keyOf: (ref, version) => Uint8List.fromList(
+        ref.isSpace
+            ? (version == 1 ? spaceKey : spaceKeyV2)
+            : ref.collection == finance
+            ? financeKey
+            : (version == 1 ? everyoneKey : everyoneKeyV2),
+      ),
     );
     await seals.prepare(keys: [const KeyRef.space(), KeyRef.collection(everyone)], versions: [1, 2], people: [alice, bob]);
+    await seals.prepare(keys: [KeyRef.collection(finance)], versions: [1], people: [alice, bob]);
   });
 
   Future<_SpaceRig> newRig() async {
@@ -484,9 +551,21 @@ void main() {
     expect(cached.heldSince, isNotNull);
     expect(second.doc.logins.single.password, 'good-password');
 
-    // Past 24 hours unlisted, the space sync still fails as older data
+    // Past 24 hours unlisted it is still held, shown among the held items, and no reason to fail the space
     final pastLimit = rig.nowMs + const Duration(hours: 25).inMilliseconds;
-    await expectLater(rig.runSync(at: pastLimit), throwsA(isA<SpaceSyncError>().having((e) => e.issue, 'issue', SpaceSyncIssue.older)));
+    final later = await rig.runSync(at: pastLimit);
+    expect(later.doc.logins.single.password, 'good-password');
+    final held = await rig.sync.heldItems(now: pastLimit);
+    expect(held.single.id, itemId);
+    expect(held.single.revision, 2);
+    expect(held.single.canKeep, isTrue);
+
+    // Keeping it writes the accepted copy over the unlisted one
+    await rig.sync.keepHeld(itemId, now: pastLimit);
+    final kept = rig.server.items[itemId]!;
+    expect(kept.revision, 3);
+    expect((await rig.openServerItem(kept))['password'], 'good-password');
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 3);
   });
 
   test('unflagged same-revision swap, then flagged held, then keepHeld re-signs the last listed copy at revision+1', () async {
@@ -1012,5 +1091,354 @@ void main() {
             .having((e) => e.manifest, 'manifest', SpaceManifestProblem.rolledBack),
       ),
     );
+  });
+
+  Uint8List newKeys(KeyRef key, int version) => Uint8List.fromList(key.isSpace ? spaceKeyV2 : everyoneKeyV2);
+
+  Future<Map<NameTarget, String>> names(SpaceState state, SpaceKeyring keyring) async => {
+    const NameTarget.space(): 'Space',
+    for (final id in state.collections.keys) NameTarget.collection(id): 'Collection',
+  };
+
+  /// One listed item of [everyone] on the server, at revision 1.
+  Future<String> listedLogin(_SpaceRig rig, String entryId, {Uint8List? sealedUnder}) async {
+    final itemId = kmItemId(entryId, rig.owner);
+    final sealed = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-1'), revision: 1, key: sealedUnder);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: sealed);
+    rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: sealed.ciphertext)]);
+    return itemId;
+  }
+
+  test('replacing keys on a device that never synced seals the listed items again and holds none', () async {
+    final rig = await newRig();
+    final itemId = await listedLogin(rig, uuid(0x131));
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+
+    expect(rig.server.appended.single['held'], isNull);
+    expect(outcome.held, 0);
+    expect(outcome.rewritten, 1);
+    expect(outcome.left, isEmpty);
+    final stored = rig.server.items[itemId]!;
+    expect(stored.keyVersion, 2);
+    expect((await rig.openServerItem(stored, key: everyoneKeyV2))['password'], 'pw-1');
+  });
+
+  test('a listed item that does not open stops the replacement before anything is sent', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x132), sealedUnder: everyoneKeyV2);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    await expectLater(
+      rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys),
+      throwsA(isA<KeyReplacementError>().having((e) => e.problem, 'problem', KeyReplacementProblem.unreadable)),
+    );
+    expect(rig.server.appended, isEmpty);
+  });
+
+  test('a key of a collection this account may only view is left for someone who may write its items', () async {
+    final rig = await newRig();
+    rig.chain
+      ..collection(alice, finance, grants: {'user:${bob.id}': CollectionPermission.view})
+      ..grant(alice, finance, 'user:${alice.id}', CollectionPermission.view);
+    final everyoneItem = kmItemId(uuid(0x133), rig.owner);
+    final financeItem = kmItemId(uuid(0x134), rig.owner);
+    final a = await rig.sealLogin(_login(uuid(0x133), name: 'A', password: 'a'), revision: 1);
+    final b = await rig.sealLogin(_login(uuid(0x134), name: 'B', password: 'b'), revision: 1, key: financeKey, into: finance);
+    rig.server.putSealed(id: everyoneItem, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
+    rig.server.putSealed(id: financeItem, kind: KmKind.login, collectionId: finance, revision: 1, sealed: b);
+    rig.server.setManifest(alice, 1, [
+      ServerItemState.live(itemId: uuidBytes(everyoneItem), revision: 1, ciphertext: a.ciphertext),
+      ServerItemState.live(itemId: uuidBytes(financeItem), revision: 1, ciphertext: b.ciphertext),
+    ]);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone), KeyRef.collection(finance)]);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+
+    expect(outcome.rotated, {const KeyRef.space(), KeyRef.collection(everyone)});
+    expect(outcome.left, {KeyRef.collection(finance)});
+    expect(rig.server.items[everyoneItem]!.keyVersion, 2);
+    expect(rig.server.items[financeItem]!.keyVersion, 1);
+    expect(rig.server.items[financeItem]!.revision, 1);
+  });
+
+  test('items a replacement left under an old key are counted, and a second call seals them again', () async {
+    final rig = await newRig();
+    final itemId = await listedLogin(rig, uuid(0x135));
+    await rig.runSync();
+    rig.chain
+      ..remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)])
+      ..keys(alice, [const KeyRef.space(), KeyRef.collection(everyone)]);
+    expect(await rig.sync.itemsUnderOldKey(await rig.sync.chainState()), 1);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names);
+
+    expect(outcome.rotated, isEmpty);
+    expect(outcome.rewritten, 1);
+    expect(rig.server.items[itemId]!.keyVersion, 2);
+    expect(await rig.sync.itemsUnderOldKey(await rig.sync.chainState()), 0);
+  });
+
+  test('an item another device moved to another collection is not written back by a later edit', () async {
+    final rig = await newRig();
+    rig.chain.collection(alice, finance);
+    final entryId = uuid(0x136);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    final there = await rig.sealLogin(
+      _login(entryId, name: 'Mail', password: 'pw-1', updatedAt: 2000),
+      revision: 2,
+      key: financeKey,
+      into: finance,
+    );
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: finance, revision: 2, sealed: there);
+    rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 2, ciphertext: there.ciphertext)]);
+    await rig.runSync();
+
+    final login = rig.local.logins.single;
+    rig.local = Lists(logins: [login.withPassword('pw-2', rig.nowMs).stamped(rig.nowMs)]);
+    await rig.runSync();
+
+    expect(rig.server.items[itemId]!.revision, 3);
+    expect(rig.server.items[itemId]!.collectionId, finance);
+    expect(spaceCollectionsOf(rig.state.extra)[entryId], finance);
+  });
+
+  test('a move made on this device is written, and then the server says where the item is', () async {
+    final rig = await newRig();
+    rig.chain.collection(alice, finance);
+    final entryId = uuid(0x137);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    rig.state = ScopeState(
+      known: rig.state.known,
+      lastSyncAt: rig.state.lastSyncAt,
+      extra: withSpaceCollections(rig.state.extra, {...spaceCollectionsOf(rig.state.extra), entryId: finance}),
+    );
+    rig.local = Lists(logins: [rig.local.logins.single.stamped(rig.nowMs)]);
+    await rig.runSync();
+
+    expect(rig.server.items[itemId]!.collectionId, finance);
+    expect(spaceCollectionsOf(rig.state.extra)[entryId], finance);
+    expect(spaceSeenCollectionsOf(rig.state.extra)![entryId], finance);
+  });
+
+  test('what another member writes between the items and the manifest is read, not taken for older data', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x138);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    final theirs = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-theirs', updatedAt: 2000), revision: 2);
+    rig.server.beforeManifest = () async {
+      rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: theirs);
+      rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 2, ciphertext: theirs.ciphertext)]);
+    };
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.single.password, 'pw-theirs');
+    expect(rig.cache.items[itemId]!.revision, 2);
+  });
+
+  test('a chain served in pages is read to its end', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x139));
+    rig.server.chainPage = 2;
+
+    final result = await rig.runSync();
+
+    expect(rig.chain.entries.length, greaterThan(2));
+    expect(result.chain.headSeq, rig.chain.state.headSeq);
+    expect(result.doc.logins.single.password, 'pw-1');
+  });
+
+  /// Signs the server's copy of [itemId] as a write of [writer]'s, whose private key is [privateKey].
+  Future<void> signStored(_SpaceRig rig, String itemId, Person writer, Uint8List privateKey) async {
+    final stored = rig.server.items[itemId]!;
+    final signed = await KmItemSigner(accountId: writer.id, keyVersion: writer.keyVersion, privateKey: privateKey).signed(
+      KmWireItem.fromJson(stored.toJson()),
+      owner: rig.owner.toWire(),
+      collectionId: stored.collectionId,
+    );
+    stored.signature = {
+      'writer': signed.writer,
+      'writerKeyVersion': signed.writerKeyVersion,
+      'writeSignature': b64urlEncode(signed.writeSignature!),
+    };
+  }
+
+  test('every item a run writes carries a write signature of this account', () async {
+    final rig = await newRig();
+    rig.local = Lists(logins: [_login(uuid(0x13a), name: 'Mail', password: 'pw-1')]);
+
+    await rig.runSync();
+
+    final wire = KmWireItem.fromJson(rig.server.items.values.single.toJson());
+    expect(wire.writer, alice.id);
+    expect(await kmVerifyItemWrite(wire, publicKey: alice.bundle.sig1PublicKey), isTrue);
+  });
+
+  test('an unlisted write signed by a member who may write is taken and listed', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x13b);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    final theirs = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-2', updatedAt: 2000), revision: 2);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: theirs);
+    await signStored(rig, itemId, alice, aliceSig1Priv);
+
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.single.password, 'pw-2');
+    expect(rig.cache.items[itemId]!.heldSince, isNull);
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 2);
+  });
+
+  test('an unlisted write signed by a member who may only view is held', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x13c);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    final theirs = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'poisoned', updatedAt: 2000), revision: 2);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: theirs);
+    await signStored(rig, itemId, bob, bobSig1Priv);
+
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.single.password, 'pw-1');
+    expect(rig.cache.items[itemId]!.revision, 1);
+    expect(rig.cache.items[itemId]!.heldSince, isNotNull);
+    expect(rig.server.manifest!.entryFor(uuidBytes(itemId))!.revision, 1);
+  });
+
+  /// Puts the entries [entries], each of its kind, on the server at revision 1, all listed.
+  Future<void> listed(_SpaceRig rig, List<(String, Map<String, Object?>)> entries) async {
+    final states = <ServerItemState>[];
+    for (final (kind, json) in entries) {
+      final itemId = kmItemId(json['id']! as String, rig.owner);
+      final sealed = await rig.sealJson(kind, json, revision: 1);
+      rig.server.putSealed(id: itemId, kind: kind, collectionId: everyone, revision: 1, sealed: sealed);
+      states.add(ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: sealed.ciphertext));
+    }
+    rig.server.setManifest(alice, 1, states);
+  }
+
+  test('a note another client wrote without the members this one adds is not written again', () async {
+    final rig = await newRig();
+    final noteId = uuid(0x13d);
+    await listed(rig, [(KmKind.note, {'id': noteId, 'text': 'from the web'})]);
+
+    final first = await rig.runSync();
+    rig.local = Lists(notes: first.doc.notes);
+    await rig.runSync();
+
+    expect(rig.server.batchWrites, isEmpty);
+    expect(rig.server.items[kmItemId(noteId, rig.owner)]!.revision, 1);
+  });
+
+  test('an item with a value the model cannot take leaves the rest of the space syncing', () async {
+    final rig = await newRig();
+    await listed(rig, [
+      (KmKind.login, {..._login(uuid(0x13e), name: 'Bad', password: 'x').toJson(), 'trashedAt': 9000000000000000}),
+      (KmKind.login, _login(uuid(0x13f), name: 'Good', password: 'pw-1').toJson()),
+    ]);
+
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.map((login) => login.name), contains('Good'));
+  });
+
+  test('a report list that could not be sealed under the new space key is tried once more, and said', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x140));
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+
+    expect(rig.server.reportReads, 2);
+    expect(outcome.reportStale, isTrue);
+  });
+
+  test('a later run reads only the chain after the state it kept, and all of it when that state does not fit', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x141));
+    await rig.runSync();
+    final head = rig.chain.state.headSeq;
+    rig.server.chainReads.clear();
+
+    final again = await rig.runSync();
+
+    expect(rig.server.chainReads, ['$head']);
+    expect(again.chain.headSeq, head);
+    expect(again.doc.logins.single.password, 'pw-1');
+
+    final stored = rig.storedCache! as Map<String, Object?>;
+    (stored['chainState']! as Map<String, Object?>)['headHash'] = b64urlEncode(Uint8List(32));
+    rig.server.chainReads.clear();
+
+    final after = await rig.runSync();
+
+    expect(rig.server.chainReads, [null]);
+    expect(after.chain.headSeq, head);
+  });
+
+  /// A listed item of [everyone] nobody can open, and one that opens, after [bob], an editor who wrote the first, was removed.
+  Future<(String, String)> garbageFromARemovedEditor(_SpaceRig rig) async {
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.edit);
+    final good = kmItemId(uuid(0x142), rig.owner);
+    final garbage = kmItemId(uuid(0x143), rig.owner);
+    final a = await rig.sealLogin(_login(uuid(0x142), name: 'Mail', password: 'pw-1'), revision: 1);
+    final b = await rig.sealLogin(_login(uuid(0x143), name: 'Junk', password: 'junk'), revision: 1, key: everyoneKeyV2);
+    rig.server.putSealed(id: good, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
+    rig.server.putSealed(id: garbage, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: b);
+    rig.server.setManifest(bob, 1, [
+      ServerItemState.live(itemId: uuidBytes(good), revision: 1, ciphertext: a.ciphertext),
+      ServerItemState.live(itemId: uuidBytes(garbage), revision: 1, ciphertext: b.ciphertext),
+    ]);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    return (good, garbage);
+  }
+
+  test('garbage a removed editor wrote no longer blocks the replacement once it is named', () async {
+    final rig = await newRig();
+    final (good, garbage) = await garbageFromARemovedEditor(rig);
+    Set<String> unreadable = const {};
+    try {
+      await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+    } on KeyReplacementError catch (e) {
+      unreadable = e.items;
+    }
+    expect(unreadable, {garbage});
+    expect(rig.server.appended, isEmpty);
+
+    // Naming the item that opens as well doesn't hold it
+    final outcome = await rig.sync.replaceKeys(
+      now: rig.nowMs,
+      readNames: names,
+      makeKey: newKeys,
+      holdUnreadable: {...unreadable, good},
+    );
+
+    expect(rig.server.appended.single['held'], [garbage]);
+    expect(outcome.held, 1);
+    expect(outcome.rewritten, 1);
+    expect(rig.server.items[good]!.keyVersion, 2);
+    expect(rig.server.items[garbage]!.keyVersion, 1);
+  });
+
+  test('an item that does not open and was not named still refuses the replacement', () async {
+    final rig = await newRig();
+    final (good, garbage) = await garbageFromARemovedEditor(rig);
+
+    await expectLater(
+      rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys, holdUnreadable: {good}),
+      throwsA(isA<KeyReplacementError>().having((e) => e.items, 'items', {garbage})),
+    );
+    expect(rig.server.appended, isEmpty);
   });
 }

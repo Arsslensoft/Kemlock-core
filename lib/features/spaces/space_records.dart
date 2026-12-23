@@ -14,6 +14,7 @@ library;
 
 import 'dart:typed_data';
 
+import '../../crypto/account/sig2.dart' show SigSuite;
 import 'space_chain.dart';
 import 'space_state.dart';
 
@@ -117,7 +118,7 @@ SpaceChainEntry buildGroupMembers({
   return _entry(state, by, ChainKind.groupMembers, body(state.keysLostBy(probe)), at);
 }
 
-/// The `sig1` signing of a record by the account's private key, which a screen passes where a record is to be signed
+/// The signing of a record by the account's private key of [suite], which a screen passes where a record is to be signed
 /// (a test passes a cheap signature instead).
-Future<SignedChainEntry> Function(SpaceChainEntry) signerWith(Uint8List sig1PrivateKey) =>
-    (entry) => signChainEntry(entry, sig1PrivateKey);
+Future<SignedChainEntry> Function(SpaceChainEntry) signerWith(Uint8List sig1PrivateKey, {SigSuite suite = SigSuite.sig1}) =>
+    (entry) => signChainEntry(entry, sig1PrivateKey, suite: suite);

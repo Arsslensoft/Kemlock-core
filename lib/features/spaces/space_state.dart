@@ -61,6 +61,8 @@ final class SpaceMember {
     this.bundleSignature,
     this.confirmation,
     this.rekeySeq,
+    this.formerBundle,
+    this.formerWriter = false,
   });
 
   /// The account id.
@@ -84,6 +86,15 @@ final class SpaceMember {
   /// fingerprint, the old key vouched for it.
   final int? rekeySeq;
 
+  /// The bundle the chain recorded for them before they were last removed, kept through a later invitation. It verifies
+  /// only what they signed while they were a member: no record of the chain, no seal and no new write ([bundle] is what
+  /// those go by, and it is null for a removed member).
+  final KeyBundle? formerBundle;
+
+  /// Whether they had edit on a collection when they were removed, and so may have signed the manifest the space was left
+  /// with.
+  final bool formerWriter;
+
   bool get isConfirmed => status == MemberStatus.confirmed;
 
   /// Invited or confirmed.
@@ -99,6 +110,8 @@ final class SpaceMember {
     bundleSignature: bundleSignature,
     confirmation: confirmation,
     rekeySeq: rekeySeq,
+    formerBundle: formerBundle,
+    formerWriter: formerWriter,
   );
 }
 
@@ -184,6 +197,12 @@ const maxSpaceCollections = 1000;
 const maxSpaceGroups = 1000;
 const maxCollectionGrants = 1000;
 
+/// The version of a stored state ([SpaceState.toJson]) and of the rules that derive one. Bump it with any change to what
+/// [SpaceState] holds, to [SpaceState.apply], or to the authority and signature checks of `space_verify.dart`: a state stored
+/// under another version isn't used, and its chain is verified from the first record again (docs/crypto.md, "Incremental
+/// verification").
+const spaceStateVersion = 1;
+
 Never _invalid(String why) => throw ChainRefusal(ChainProblem.invalid, why);
 
 /// What a space's chain says, up to its last accepted record.
@@ -225,6 +244,199 @@ final class SpaceState {
       _flagSince = other._flagSince,
       _recoveryKey = other._recoveryKey,
       _recoveryKeySeq = other._recoveryKeySeq;
+
+  /// Everything this state holds, for a device to keep beside its anchor and go on from. It is only as trustworthy as
+  /// where it is kept: store it sealed, as the anchor is.
+  Map<String, Object?> toJson() => {
+    'v': spaceStateVersion,
+    'space': space,
+    'headSeq': _headSeq,
+    'headHash': _text(_headHash),
+    'epoch': _epoch,
+    'chainBytes': _chainBytes,
+    'home': _home,
+    'promotion': _text(_promotion),
+    'nameHash': _text(_nameHash),
+    'nameVersion': _nameVersion,
+    'spaceKeyVersion': _spaceKeyVersion,
+    'spaceKeyMarked': _spaceKeyMarked,
+    'members': [
+      for (final member in _members.values)
+        {
+          'id': member.id,
+          'role': member.role.wire,
+          'custom': [for (final permission in member.custom) permission.wire],
+          'status': member.status.name,
+          'invitedBy': member.invitedBy,
+          'bundle': _text(member.bundle?.bytes),
+          'bundleSignature': _text(member.bundleSignature),
+          'confirmation': member.confirmation == null
+              ? null
+              : {
+                  'by': member.confirmation!.by,
+                  'statement': _text(member.confirmation!.statement),
+                  'signature': _text(member.confirmation!.signature),
+                  'seq': member.confirmation!.seq,
+                },
+          'rekeySeq': member.rekeySeq,
+          'formerBundle': _text(member.formerBundle?.bytes),
+          'formerWriter': member.formerWriter,
+        },
+    ],
+    'collections': [
+      for (final collection in _collections.values)
+        {
+          'id': collection.id,
+          'parent': collection.parent,
+          'nameHash': _text(collection.nameHash),
+          'nameVersion': collection.nameVersion,
+          'keyVersion': collection.keyVersion,
+          'marked': collection.marked,
+        },
+    ],
+    'groups': [
+      for (final group in _groups.values)
+        {'id': group.id, 'nameHash': _text(group.nameHash), 'nameVersion': group.nameVersion, 'members': group.members.toList()},
+    ],
+    'grants': {
+      for (final MapEntry(:key, :value) in _grants.entries)
+        key: {for (final grant in value.entries) grant.key: grant.value.wire},
+    },
+    'checks': {for (final MapEntry(:key, :value) in _checks.entries) key: _text(value)},
+    'seals': {
+      for (final MapEntry(:key, :value) in _seals.entries)
+        key: {
+          for (final seal in value.entries) seal.key: [seal.value.bundleVersion, seal.value.seq],
+        },
+    },
+    'commitments': {
+      for (final MapEntry(:key, :value) in _commitments.entries)
+        key: [
+          for (final record in value)
+            {'seq': record.seq, 'count': record.count, 'digest': _text(record.digest), 'recipients': record.recipients},
+        ],
+    },
+    'retired': _retired.toList(),
+    'policies': _policies,
+    'flagSince': _flagSince,
+    'recoveryKey': _text(_recoveryKey),
+    'recoveryKeySeq': _recoveryKeySeq,
+  };
+
+  static String? _text(List<int>? bytes) => bytes == null ? null : b64urlEncode(bytes);
+
+  /// The state as [toJson] wrote it, or null for anything else and for one of another [spaceStateVersion].
+  static SpaceState? tryFromJson(Object? json) {
+    if (json is! Map<String, Object?> || json['v'] != spaceStateVersion) {
+      return null;
+    }
+    try {
+      return _read(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static SpaceState _read(Map<String, Object?> json) {
+    Uint8List bytes(Object? value) => b64urlDecode(value! as String);
+    Uint8List? maybe(Object? value) => value == null ? null : bytes(value);
+    KeyBundle? bundle(Object? value) => value == null ? null : KeyBundle.parse(bytes(value));
+    Map<String, Object?> map(Object? value) => value! as Map<String, Object?>;
+    Iterable<Map<String, Object?>> maps(Object? value) => (value! as List<Object?>).map(map);
+
+    MemberConfirmation? confirmation(Object? value) {
+      if (value == null) {
+        return null;
+      }
+      final read = map(value);
+      return MemberConfirmation(
+        by: read['by']! as String,
+        statement: bytes(read['statement']),
+        signature: bytes(read['signature']),
+        seq: read['seq']! as int,
+      );
+    }
+
+    return SpaceState.empty(json['space']! as String)
+      .._headSeq = json['headSeq']! as int
+      .._headHash = bytes(json['headHash'])
+      .._epoch = json['epoch']! as int
+      .._chainBytes = json['chainBytes']! as int
+      .._home = json['home'] as String?
+      .._promotion = maybe(json['promotion'])
+      .._nameHash = maybe(json['nameHash'])
+      .._nameVersion = json['nameVersion']! as int
+      .._spaceKeyVersion = json['spaceKeyVersion']! as int
+      .._spaceKeyMarked = json['spaceKeyMarked']! as bool
+      .._members = {
+        for (final member in maps(json['members']))
+          member['id']! as String: SpaceMember(
+            id: member['id']! as String,
+            role: SpaceRole.fromWire(member['role']! as String)!,
+            custom: {for (final wire in member['custom']! as List<Object?>) CustomPermission.fromWire(wire! as String)!},
+            status: MemberStatus.values.byName(member['status']! as String),
+            invitedBy: member['invitedBy']! as String,
+            bundle: bundle(member['bundle']),
+            bundleSignature: maybe(member['bundleSignature']),
+            confirmation: confirmation(member['confirmation']),
+            rekeySeq: member['rekeySeq'] as int?,
+            formerBundle: bundle(member['formerBundle']),
+            formerWriter: member['formerWriter']! as bool,
+          ),
+      }
+      .._collections = {
+        for (final collection in maps(json['collections']))
+          collection['id']! as String: CollectionInfo(
+            id: collection['id']! as String,
+            parent: collection['parent'] as String?,
+            nameHash: bytes(collection['nameHash']),
+            nameVersion: collection['nameVersion']! as int,
+            keyVersion: collection['keyVersion']! as int,
+            marked: collection['marked']! as bool,
+          ),
+      }
+      .._groups = {
+        for (final group in maps(json['groups']))
+          group['id']! as String: SpaceGroup(
+            id: group['id']! as String,
+            nameHash: bytes(group['nameHash']),
+            nameVersion: group['nameVersion']! as int,
+            members: {for (final member in group['members']! as List<Object?>) member! as String},
+          ),
+      }
+      .._grants = {
+        for (final MapEntry(:key, :value) in map(json['grants']).entries)
+          key: {for (final grant in map(value).entries) grant.key: CollectionPermission.fromWire(grant.value! as String)!},
+      }
+      .._checks = {for (final MapEntry(:key, :value) in map(json['checks']).entries) key: bytes(value)}
+      .._seals = {
+        for (final MapEntry(:key, :value) in map(json['seals']).entries)
+          key: {
+            for (final seal in map(value).entries)
+              seal.key: SealEntry(
+                bundleVersion: (seal.value! as List<Object?>)[0]! as int,
+                seq: (seal.value! as List<Object?>)[1]! as int,
+              ),
+          },
+      }
+      .._commitments = {
+        for (final MapEntry(:key, :value) in map(json['commitments']).entries)
+          key: [
+            for (final record in maps(value))
+              CommitRecord(
+                seq: record['seq']! as int,
+                count: record['count']! as int,
+                digest: bytes(record['digest']),
+                recipients: {for (final entry in map(record['recipients']).entries) entry.key: entry.value! as int},
+              ),
+          ],
+      }
+      .._retired = {for (final id in json['retired']! as List<Object?>) id! as String}
+      .._policies = map(json['policies'])
+      .._flagSince = {for (final entry in map(json['flagSince']).entries) entry.key: entry.value! as int}
+      .._recoveryKey = maybe(json['recoveryKey'])
+      .._recoveryKeySeq = json['recoveryKeySeq'] as int?;
+  }
 
   /// The space's UUID.
   final String space;
@@ -699,6 +911,8 @@ final class SpaceState {
         status: MemberStatus.invited,
         invitedBy: entry.by,
         custom: Set.unmodifiable(body.custom),
+        formerBundle: existing?.formerBundle,
+        formerWriter: existing?.formerWriter ?? false,
       ),
     };
     for (final grant in body.grants) {
@@ -745,6 +959,8 @@ final class SpaceState {
         bundle: bundle,
         bundleSignature: body.bundleSignature,
         confirmation: MemberConfirmation(by: entry.by, statement: body.statement, signature: body.statementSignature, seq: entry.seq),
+        formerBundle: target.formerBundle,
+        formerWriter: target.formerWriter,
       ),
     };
   }
@@ -773,6 +989,8 @@ final class SpaceState {
         bundle: bundle,
         bundleSignature: body.bundleSignature,
         rekeySeq: entry.seq,
+        formerBundle: me.formerBundle,
+        formerWriter: me.formerWriter,
       ),
     };
   }
@@ -800,10 +1018,20 @@ final class SpaceState {
     if (target == null || !target.inSpace) {
       _invalid('${body.member} is not in the space');
     }
-    // The record keeps nothing else of them: no role, no bundle, no grant and no group
+    // The record keeps nothing else of them: no role, no grant and no group, and no bundle but the former one, which only
+    // verifies what they signed before. What they could write is read before their grants go
+    final last = target.bundle;
+    final wrote = _collections.keys.any((collection) => accessOf(body.member, collection)?.edit ?? false);
     _members = {
       ..._members,
-      body.member: SpaceMember(id: target.id, role: SpaceRole.member, status: MemberStatus.removed, invitedBy: target.invitedBy),
+      body.member: SpaceMember(
+        id: target.id,
+        role: SpaceRole.member,
+        status: MemberStatus.removed,
+        invitedBy: target.invitedBy,
+        formerBundle: last ?? target.formerBundle,
+        formerWriter: last == null ? target.formerWriter : wrote,
+      ),
     };
     final user = Grantee.user(body.member).wire;
     _grants = {

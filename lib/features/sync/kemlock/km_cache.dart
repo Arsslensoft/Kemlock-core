@@ -315,7 +315,7 @@ class KmCache {
     deleted: DeletedItems.fromJson(deleted.toJson()),
     lost: [...lost],
     knew: knew,
-    extra: extra,
+    extra: {...extra},
   );
 
   /// The ids of the live items this version reads ([knows]) that the cache holds as opaque because the version that stored it
