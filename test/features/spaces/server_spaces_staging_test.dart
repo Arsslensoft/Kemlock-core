@@ -135,6 +135,9 @@ class _FakeSpaceServer {
   /// Set while the server fails every manifest sent to it.
   bool failManifests = false;
 
+  /// How many times the report data was asked for, which this server always fails.
+  int reportReads = 0;
+
   /// The most records this server puts in one page of the chain, or null for a server without pages.
   int? chainPage;
 
@@ -222,6 +225,10 @@ class _FakeSpaceServer {
             },
         ],
       });
+    }
+    if (request.method == 'GET' && path == '$spacePrefix/report-meta') {
+      reportReads++;
+      return http.Response('{}', 500);
     }
     if (request.method == 'GET' && path == '/kem/v1/sync') {
       final since = int.tryParse(request.url.queryParameters['since'] ?? '');
@@ -1340,5 +1347,16 @@ void main() {
     final result = await rig.runSync();
 
     expect(result.doc.logins.map((login) => login.name), contains('Good'));
+  });
+
+  test('a report list that could not be sealed under the new space key is tried once more, and said', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x140));
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+
+    expect(rig.server.reportReads, 2);
+    expect(outcome.reportStale, isTrue);
   });
 }
