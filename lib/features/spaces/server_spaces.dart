@@ -1925,7 +1925,6 @@ class KmSpaceSync {
       deleted: stored.deleted,
       answer: answer,
       crypto: manifestCrypto,
-      replacing: work.items.values.any((item) => item.applied && _staleUnder(chain, item)),
     );
     if (check.problem != null) {
       throw SpaceSyncError(SpaceSyncIssue.older, manifest: check.problem, detail: check.detail);

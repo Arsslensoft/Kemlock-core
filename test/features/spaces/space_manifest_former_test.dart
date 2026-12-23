@@ -31,6 +31,7 @@ void main() {
   final everyone = uuid(0xe0);
   final alice = Person(1);
   final bob = Person(2);
+  final carol = Person(3);
   final owner = Owner.space(space);
   final keys = [const KeyRef.space(), KeyRef.collection(everyone)];
 
@@ -42,7 +43,7 @@ void main() {
 
   ManifestRecord record(int counter) => ManifestRecord(buildSpaceManifest(owner: owner, counter: counter, items: const []));
 
-  Future<SpaceManifestCheck> check(SpaceState state, Person signer, int counter, {ManifestRecord? held, bool replacing = false}) async {
+  Future<SpaceManifestCheck> check(SpaceState state, Person signer, int counter, {ManifestRecord? held}) async {
     final manifest = buildSpaceManifest(owner: owner, counter: counter, items: const []);
     return checkSpaceManifest(
       state: state,
@@ -78,17 +79,23 @@ void main() {
   });
 
   test('once the keys are replaced a removed member signs nothing new, and what was verified still stands', () async {
-    final state =
-        (withBob(CollectionPermission.edit)
-              ..remove(alice, bob, replace: keys)
-              ..keys(alice, keys))
-            .state;
+    final chain = withBob(CollectionPermission.edit)
+      ..remove(alice, bob, replace: keys)
+      ..keys(alice, keys);
+    final state = chain.state;
 
     expect((await check(state, bob, 3, held: record(2))).problem, SpaceManifestProblem.signerNotAllowed);
     expect((await check(state, bob, 2, held: record(2))).problem, isNull);
-    // A replacement that stopped, and a device that holds no manifest, still take it
-    expect((await check(state, bob, 3, held: record(2), replacing: true)).problem, isNull);
+    // A device that holds no manifest has nothing else to go by after a replacement that stopped
     expect((await check(state, bob, 3)).problem, isNull);
+
+    // Keys marked again by a later removal don't bring the signature back
+    chain
+      ..invite(alice, carol, grants: {everyone: CollectionPermission.view})
+      ..confirm(alice, carol)
+      ..remove(alice, carol, replace: keys);
+    expect(chain.state.spaceKeyMarked, isTrue);
+    expect((await check(chain.state, bob, 3, held: record(2))).problem, SpaceManifestProblem.signerNotAllowed);
   });
 
   test('a removed member who could only view signs nothing', () async {

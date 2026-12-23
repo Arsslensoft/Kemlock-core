@@ -63,6 +63,7 @@ final class SpaceMember {
     this.rekeySeq,
     this.formerBundle,
     this.formerWriter = false,
+    this.formerReplaced = false,
   });
 
   /// The account id.
@@ -95,6 +96,11 @@ final class SpaceMember {
   /// with.
   final bool formerWriter;
 
+  /// Whether the space key was replaced since that removal. The server takes a manifest again from then on, so
+  /// [formerBundle] vouches for none that a device doesn't hold yet, and a later removal marking the keys again changes
+  /// nothing of that.
+  final bool formerReplaced;
+
   bool get isConfirmed => status == MemberStatus.confirmed;
 
   /// Invited or confirmed.
@@ -112,6 +118,22 @@ final class SpaceMember {
     rekeySeq: rekeySeq,
     formerBundle: formerBundle,
     formerWriter: formerWriter,
+    formerReplaced: formerReplaced,
+  );
+
+  SpaceMember _afterSpaceKeyReplaced() => SpaceMember(
+    id: id,
+    role: role,
+    status: status,
+    invitedBy: invitedBy,
+    custom: custom,
+    bundle: bundle,
+    bundleSignature: bundleSignature,
+    confirmation: confirmation,
+    rekeySeq: rekeySeq,
+    formerBundle: formerBundle,
+    formerWriter: formerWriter,
+    formerReplaced: true,
   );
 }
 
@@ -281,6 +303,7 @@ final class SpaceState {
           'rekeySeq': member.rekeySeq,
           'formerBundle': _text(member.formerBundle?.bytes),
           'formerWriter': member.formerWriter,
+          'formerReplaced': member.formerReplaced,
         },
     ],
     'collections': [
@@ -381,6 +404,7 @@ final class SpaceState {
             rekeySeq: member['rekeySeq'] as int?,
             formerBundle: bundle(member['formerBundle']),
             formerWriter: member['formerWriter']! as bool,
+            formerReplaced: member['formerReplaced']! as bool,
           ),
       }
       .._collections = {
@@ -909,6 +933,7 @@ final class SpaceState {
         custom: Set.unmodifiable(body.custom),
         formerBundle: existing?.formerBundle,
         formerWriter: existing?.formerWriter ?? false,
+        formerReplaced: existing?.formerReplaced ?? false,
       ),
     };
     for (final grant in body.grants) {
@@ -957,6 +982,7 @@ final class SpaceState {
         confirmation: MemberConfirmation(by: entry.by, statement: body.statement, signature: body.statementSignature, seq: entry.seq),
         formerBundle: target.formerBundle,
         formerWriter: target.formerWriter,
+        formerReplaced: target.formerReplaced,
       ),
     };
   }
@@ -987,6 +1013,7 @@ final class SpaceState {
         rekeySeq: entry.seq,
         formerBundle: me.formerBundle,
         formerWriter: me.formerWriter,
+        formerReplaced: me.formerReplaced,
       ),
     };
   }
@@ -1027,6 +1054,7 @@ final class SpaceState {
         invitedBy: target.invitedBy,
         formerBundle: last ?? target.formerBundle,
         formerWriter: last == null ? target.formerWriter : wrote,
+        formerReplaced: last == null && target.formerReplaced,
       ),
     };
     final user = Grantee.user(body.member).wire;
@@ -1298,6 +1326,9 @@ final class SpaceState {
       if (key.isSpace) {
         _spaceKeyVersion = commitment.version;
         _spaceKeyMarked = false;
+        _members = {
+          for (final MapEntry(:key, :value) in _members.entries) key: value.formerBundle == null ? value : value._afterSpaceKeyReplaced(),
+        };
       } else {
         _collections = {
           ..._collections,
