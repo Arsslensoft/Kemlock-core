@@ -236,6 +236,33 @@ void main() {
     });
   });
 
+  test('another device writing between the pages and the manifest is read once more, not taken for an older copy', () async {
+    final w = _world();
+    final one = KmPhone(
+      w.server,
+      clock: w.clock,
+      lists: Lists(accounts: [acct(_a)]),
+    );
+    await one.run();
+    final two = one.another();
+    await two.run();
+    two.lists = Lists(
+      accounts: [acct(_a, label: 'from two', updatedAt: w.clock.ms + 1)],
+    );
+    var wrote = false;
+    w.server.respond = (request) async {
+      if (!wrote && request.method == 'GET' && request.url.path.contains('/manifests/')) {
+        wrote = true;
+        await two.run();
+      }
+      return w.server.handle(request);
+    };
+
+    await one.run();
+
+    expect(one.lists.accounts.single.label, 'from two');
+  });
+
   group('a phone away until the server dropped a deletion', () {
     Future<http.Response> Function(http.Request) expired(FakeKemlockServer server) => (request) async =>
         request.url.path.endsWith('/sync') && request.url.queryParameters['since'] != null

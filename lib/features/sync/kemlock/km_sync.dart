@@ -271,9 +271,7 @@ class KmScopeSync {
     }
     final stored = await loadCache();
     final work = stored.copy();
-    final pulled = <String, KmWireItem>{};
-    await _pull(work, min(now, lastSyncAt ?? now), now, pulled);
-    await _checkManifest(work, stored, now, pulled);
+    await _readAndCheck(work, stored, min(now, lastSyncAt ?? now), now);
 
     final itemId = kmItemId(kmEntryId(entry), crypto.owner);
     final cached = work.items[itemId];
@@ -367,9 +365,7 @@ class KmScopeSync {
     try {
       final stored = await loadCache();
       final work = stored.copy();
-      final pulled = <String, KmWireItem>{};
-      await _pull(work, min(now, lastSyncAt ?? now), now, pulled);
-      await _checkManifest(work, stored, now, pulled);
+      await _readAndCheck(work, stored, min(now, lastSyncAt ?? now), now);
       final item = work.items[id];
       if (item == null || item.heldSince == null) throw const KmHeldError(KmHeldProblem.notHeld);
       final copy = keep ? _keepable(item) ?? (throw const KmHeldError(KmHeldProblem.cantKeep)) : null;
@@ -399,11 +395,9 @@ class KmScopeSync {
     final work = stored.copy();
     // A deletion first seen now happened after the last sync that didn't see it
     final seenAt = min(now, state.lastSyncAt ?? now);
-    final pulled = <String, KmWireItem>{};
-    final siblings = await _pull(work, seenAt, now, pulled);
-    // Writes of this account's that no manifest lists yet (a run cut short): listed now, so this run signs a manifest
-    // whatever else it does
-    final healed = await _checkManifest(work, stored, now, pulled);
+    // Healed: writes of this account's that no manifest lists yet (a run cut short) are listed now, so this run signs a
+    // manifest whatever else it does
+    final (:siblings, :healed) = await _readAndCheck(work, stored, seenAt, now);
     final joined = await _mergeSiblings(work, stored, siblings, now);
 
     final owner = crypto.owner;
@@ -583,6 +577,20 @@ class KmScopeSync {
   }
 
   // ─── Step 2: the delta ─────────────────────────────────────────────────
+
+  /// [_pull] and [_checkManifest]. Another device's batch and manifest can both be stored between the two, and the
+  /// newer manifest then lists what the pages lacked, so what looks like an older copy is read and judged once more.
+  Future<({List<KmSiblingSet> siblings, bool healed})> _readAndCheck(KmCache work, KmCache stored, int seenAt, int now) async {
+    final pulled = <String, KmWireItem>{};
+    var siblings = await _pull(work, seenAt, now, pulled);
+    try {
+      return (siblings: siblings, healed: await _checkManifest(work, stored, now, pulled));
+    } on KmSyncError {
+      final again = await _pull(work, seenAt, now, pulled);
+      if (again.isNotEmpty) siblings = again;
+      return (siblings: siblings, healed: await _checkManifest(work, stored, now, pulled));
+    }
+  }
 
   /// Reads every page since the cursor into [work], and each item as served into [pulled]; returns the sets of
   /// siblings the last page listed.
