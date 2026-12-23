@@ -129,6 +129,9 @@ class _FakeSpaceServer {
   /// Set while the server fails every manifest sent to it.
   bool failManifests = false;
 
+  /// Another member's write, done once between a read of the items and the read of the manifest.
+  Future<void> Function()? beforeManifest;
+
   int nextSeq() => ++_seqCounter;
 
   /// The bodies of the records appended to the chain.
@@ -257,6 +260,9 @@ class _FakeSpaceServer {
       });
     }
     if (request.method == 'GET' && path == '/kem/v1/manifests/${owner.toWire()}') {
+      final write = beforeManifest;
+      beforeManifest = null;
+      await write?.call();
       final current = manifest;
       if (current == null) {
         return http.Response('', 404);
@@ -1177,5 +1183,22 @@ void main() {
     expect(rig.server.items[itemId]!.collectionId, finance);
     expect(spaceCollectionsOf(rig.state.extra)[entryId], finance);
     expect(spaceSeenCollectionsOf(rig.state.extra)![entryId], finance);
+  });
+
+  test('what another member writes between the items and the manifest is read, not taken for older data', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x138);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+
+    final theirs = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-theirs', updatedAt: 2000), revision: 2);
+    rig.server.beforeManifest = () async {
+      rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: theirs);
+      rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 2, ciphertext: theirs.ciphertext)]);
+    };
+    final result = await rig.runSync();
+
+    expect(result.doc.logins.single.password, 'pw-theirs');
+    expect(rig.cache.items[itemId]!.revision, 2);
   });
 }

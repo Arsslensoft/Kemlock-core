@@ -472,7 +472,7 @@ class KmSpaceSync {
       final seenAt = min(now, state.lastSyncAt ?? now);
       await _pull(work, crypto, chain, seenAt);
       // Writes of this phone's that a run cut short never listed: listed now, so this run signs a manifest whatever else it does
-      final healed = await _checkManifest(work, stored, chain, now);
+      final healed = await _checkPulled(work, stored, crypto, chain, seenAt, now);
       // What the space says of its WebDAV copy: closed by the chain or by the Owner, or the move marker
       final bridge = bridgeSignalOf(chain, work.items, owner);
       if (joining && bridge == null) {
@@ -685,8 +685,9 @@ class KmSpaceSync {
         work.cursor = null;
       }
       final served = <String, KmWireItem>{};
-      await _pull(work, SpaceItemCrypto(space: space, keyring: old), chain, now, served: served);
-      final healed = await _checkManifest(work, stored, chain, now);
+      final reading = SpaceItemCrypto(space: space, keyring: old);
+      await _pull(work, reading, chain, now, served: served);
+      final healed = await _checkPulled(work, stored, reading, chain, now, now, served: served);
       var baseline = work.copy();
 
       var rotated = <KeyRef>{};
@@ -838,7 +839,7 @@ class KmSpaceSync {
                     work.items[id]!.extra[_heldKey] != true)
                   id,
             };
-            await _checkManifest(work, baseline, chain, now);
+            await _checkPulled(work, baseline, crypto, chain, now, now);
             for (final id in unchangedOwn) {
               final item = work.items[id];
               final own = ownWrites[id]!;
@@ -1064,17 +1065,29 @@ class KmSpaceSync {
         continue;
       }
       final seen = check.staged[key] ?? check.items[key];
+      // A later revision is another member's write over ours
       if (seen == null ||
           seen.extra[_heldKey] == true ||
-          seen.revision != value.revision ||
-          seen.keyVersion != value.keyVersion ||
-          seen.hash != value.hash) {
+          seen.revision < value.revision ||
+          (seen.revision == value.revision && (seen.keyVersion != value.keyVersion || seen.hash != value.hash))) {
         problems.add(key);
       }
     }
     final manifest = await _fetchManifest();
     if (work.manifest != null && manifest != null && !_same(manifest.manifest, work.manifest!)) {
-      problems.add('manifest');
+      // Another member may have signed since: theirs is taken when it verifies and counts no less
+      final later = await checkSpaceManifest(
+        state: chain,
+        owner: owner,
+        fetched: manifest,
+        record: _record(work),
+        deleted: work.deleted,
+        answer: const [],
+        crypto: manifestCrypto,
+      );
+      if (later.problem != null) {
+        problems.add('manifest');
+      }
     }
     if (problems.isNotEmpty) {
       throw KeyReplacementError(KeyReplacementProblem.readBack, problems.join(', '));
@@ -1099,8 +1112,9 @@ class KmSpaceSync {
     try {
       final stored = await loadCache();
       final work = stored.copy();
-      await _pull(work, SpaceItemCrypto(space: space, keyring: keyring), chain, now);
-      await _checkManifest(work, stored, chain, now);
+      final crypto = SpaceItemCrypto(space: space, keyring: keyring);
+      await _pull(work, crypto, chain, now);
+      await _checkPulled(work, stored, crypto, chain, now, now);
       if (bridgeSignalOf(chain, work.items, owner) == null) {
         return null;
       }
@@ -1129,7 +1143,7 @@ class KmSpaceSync {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
       final check = KmCache();
       await _pull(check, crypto, chain, now);
-      await _checkManifest(check, KmCache(), chain, now);
+      await _checkPulled(check, KmCache(), crypto, chain, now, now);
       bool matches(KmCachedItem? item, String sum) => item != null && item.applied && kmEntryHash(item.entry!) == sum;
       return [
         for (final MapEntry(key: entryId, value: sum) in sent.entries)
@@ -1166,7 +1180,7 @@ class KmSpaceSync {
       final stored = await loadCache();
       final work = stored.copy();
       await _pull(work, crypto, chain, now);
-      final healed = await _checkManifest(work, stored, chain, now);
+      final healed = await _checkPulled(work, stored, crypto, chain, now, now);
       final entryId = closed ? kmBridgeClosedId : kmBridgeOpenId;
       final id = kmItemId(entryId, owner);
       final existing = work.items[id];
@@ -1232,8 +1246,9 @@ class KmSpaceSync {
       final stored = await loadCache();
       final work = stored.copy()..cursor = null;
       final served = <String, KmWireItem>{};
-      await _pull(work, SpaceItemCrypto(space: space, keyring: keyring), chain, now, served: served);
-      await _checkManifest(work, stored, chain, now);
+      final crypto = SpaceItemCrypto(space: space, keyring: keyring);
+      await _pull(work, crypto, chain, now, served: served);
+      await _checkPulled(work, stored, crypto, chain, now, now, served: served);
       final found = <HeldSpaceItem>[];
       for (final wire in served.values) {
         final accepted = _acceptedItem(work.items[wire.id]);
@@ -1299,7 +1314,7 @@ class KmSpaceSync {
       final work = stored.copy()..cursor = null;
       final served = <String, KmWireItem>{};
       await _pull(work, crypto, chain, now, served: served);
-      await _checkManifest(work, stored, chain, now);
+      await _checkPulled(work, stored, crypto, chain, now, now, served: served);
       final serverHeld = served[id];
       final accepted = _acceptedItem(work.items[id]);
       final collection = accepted?.extra[_collectionKey] ?? serverHeld?.collectionId;
@@ -1847,6 +1862,22 @@ class KmSpaceSync {
     if (check.problem != null) {
       throw SpaceSyncError(SpaceSyncIssue.older, manifest: check.problem, detail: check.detail);
     }
+    // Before anything of [work] changes, so that it can be read again and checked as it was
+    for (final finding in check.findings) {
+      final id = uuidText(finding.itemId);
+      final existing = work.items[id];
+      final refusedCopy =
+          finding.verdict == ItemVerdict.rolledBack &&
+          work.staged[id] == null &&
+          existing != null &&
+          _listsRefused(check.manifest.entryFor(finding.itemId), existing);
+      if (!refusedCopy &&
+          (finding.verdict == ItemVerdict.rolledBack ||
+              finding.verdict == ItemVerdict.missing ||
+              finding.verdict == ItemVerdict.resurrected)) {
+        throw SpaceSyncError(SpaceSyncIssue.older, detail: '${finding.verdict.name} item $id');
+      }
+    }
     if (check.newer && fetched != null) {
       work.manifest = fetched.manifest;
       work.manifestSignature = fetched.signature;
@@ -1875,7 +1906,8 @@ class KmSpaceSync {
       }
       switch (verdict) {
         case ItemVerdict.rolledBack || ItemVerdict.missing || ItemVerdict.resurrected:
-          throw SpaceSyncError(SpaceSyncIssue.older, detail: '${verdict.name} item $id');
+          // Refused above
+          break;
         case ItemVerdict.unlisted:
           // A server-held item needs no second read: its release is a new revision, which the server sends
           if (!serverHeld) {
@@ -1898,6 +1930,29 @@ class KmSpaceSync {
       work.cursor = stored.cursor;
     }
     return healed;
+  }
+
+  /// [_checkManifest] of what [_pull] just read. The items and the manifest are two reads: what another member writes and
+  /// lists between them looks withheld, so an item's failure is read once more, from where the first read ended, before it
+  /// counts. A refused manifest is not read again.
+  Future<bool> _checkPulled(
+    KmCache work,
+    KmCache stored,
+    SpaceItemCrypto crypto,
+    SpaceState chain,
+    int seenAt,
+    int now, {
+    Map<String, KmWireItem>? served,
+  }) async {
+    try {
+      return await _checkManifest(work, stored, chain, now);
+    } on SpaceSyncError catch (e) {
+      if (e.manifest != null) {
+        rethrow;
+      }
+      await _pull(work, crypto, chain, seenAt, served: served);
+      return _checkManifest(work, stored, chain, now);
+    }
   }
 
   /// Stores what is about to be sent ([KmCache.sent]) beside what the last run stored, and only that: a run cut short after
