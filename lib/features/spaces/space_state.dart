@@ -61,6 +61,8 @@ final class SpaceMember {
     this.bundleSignature,
     this.confirmation,
     this.rekeySeq,
+    this.formerBundle,
+    this.formerWriter = false,
   });
 
   /// The account id.
@@ -84,6 +86,15 @@ final class SpaceMember {
   /// fingerprint, the old key vouched for it.
   final int? rekeySeq;
 
+  /// The bundle the chain recorded for them before they were last removed, kept through a later invitation. It verifies
+  /// only what they signed while they were a member: no record of the chain, no seal and no new write ([bundle] is what
+  /// those go by, and it is null for a removed member).
+  final KeyBundle? formerBundle;
+
+  /// Whether they had edit on a collection when they were removed, and so may have signed the manifest the space was left
+  /// with.
+  final bool formerWriter;
+
   bool get isConfirmed => status == MemberStatus.confirmed;
 
   /// Invited or confirmed.
@@ -99,6 +110,8 @@ final class SpaceMember {
     bundleSignature: bundleSignature,
     confirmation: confirmation,
     rekeySeq: rekeySeq,
+    formerBundle: formerBundle,
+    formerWriter: formerWriter,
   );
 }
 
@@ -699,6 +712,8 @@ final class SpaceState {
         status: MemberStatus.invited,
         invitedBy: entry.by,
         custom: Set.unmodifiable(body.custom),
+        formerBundle: existing?.formerBundle,
+        formerWriter: existing?.formerWriter ?? false,
       ),
     };
     for (final grant in body.grants) {
@@ -745,6 +760,8 @@ final class SpaceState {
         bundle: bundle,
         bundleSignature: body.bundleSignature,
         confirmation: MemberConfirmation(by: entry.by, statement: body.statement, signature: body.statementSignature, seq: entry.seq),
+        formerBundle: target.formerBundle,
+        formerWriter: target.formerWriter,
       ),
     };
   }
@@ -773,6 +790,8 @@ final class SpaceState {
         bundle: bundle,
         bundleSignature: body.bundleSignature,
         rekeySeq: entry.seq,
+        formerBundle: me.formerBundle,
+        formerWriter: me.formerWriter,
       ),
     };
   }
@@ -800,10 +819,20 @@ final class SpaceState {
     if (target == null || !target.inSpace) {
       _invalid('${body.member} is not in the space');
     }
-    // The record keeps nothing else of them: no role, no bundle, no grant and no group
+    // The record keeps nothing else of them: no role, no grant and no group, and no bundle but the former one, which only
+    // verifies what they signed before. What they could write is read before their grants go
+    final last = target.bundle;
+    final wrote = _collections.keys.any((collection) => accessOf(body.member, collection)?.edit ?? false);
     _members = {
       ..._members,
-      body.member: SpaceMember(id: target.id, role: SpaceRole.member, status: MemberStatus.removed, invitedBy: target.invitedBy),
+      body.member: SpaceMember(
+        id: target.id,
+        role: SpaceRole.member,
+        status: MemberStatus.removed,
+        invitedBy: target.invitedBy,
+        formerBundle: last ?? target.formerBundle,
+        formerWriter: last == null ? target.formerWriter : wrote,
+      ),
     };
     final user = Grantee.user(body.member).wire;
     _grants = {
