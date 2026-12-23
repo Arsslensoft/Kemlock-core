@@ -31,13 +31,14 @@ class VaultFile implements Trashable<VaultFile> {
     id: asString(json['id']),
     name: asString(json['name']),
     notes: asOptionalString(json['notes']),
-    favorite: asBool(json['favorite']),
+    favorite: json['pinned'] == true ? true : asBool(json['favorite']),
     file: switch (json['file']) {
       final Map<String, Object?> file => NoteAttachment.fromJson(file),
       _ => NoteAttachment.fromJson(const {}),
     },
     tags: asStrings(json['tags']),
-    pinned: asBool(json['pinned']),
+    // A file keeps `favorite`: a `pinned` another client wrote is read as it
+    pinned: json['pinned'] == true ? null : asBool(json['pinned']),
     spaceId: asOptionalString(json['spaceId']),
     links: readLinks(json['links']),
     addedAt: asInt(json['addedAt']) ?? 0,
@@ -81,7 +82,7 @@ class VaultFile implements Trashable<VaultFile> {
   /// Keys this version doesn't know, kept as they were.
   final Map<String, Object?> extra;
 
-  bool get isPinned => pinned ?? false;
+  bool get isPinned => (pinned ?? false) || (favorite ?? false);
 
   @override
   int get changedAt => updatedAt ?? addedAt;

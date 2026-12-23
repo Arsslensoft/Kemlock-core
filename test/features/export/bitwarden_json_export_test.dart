@@ -93,6 +93,24 @@ void main() {
     });
   });
 
+  test('the code a login is tied to by `linkedLoginId` alone goes into its row and its item', () async {
+    const plain = Login(id: 'l2', name: 'Larkspur', username: 'me', password: 'pw', addedAt: 1);
+    final tied = OtpAccount(id: 'c2', issuer: '', label: 'me', secret: 'JBSWY3DPEHPK3PXP', linkedLoginId: 'l2', addedAt: 1);
+
+    expect(exportLoginsCsv([plain], [tied]), contains('otpauth://totp/'));
+    final export = await exportBitwardenJson(logins: [plain], accounts: [tied]);
+    expect(export.text, contains('otpauth://totp/'));
+    expect(export.skipped, 0);
+  });
+
+  test('a counter-based code, which a login cannot carry, is counted as left out', () async {
+    final counted = OtpAccount(id: 'c1', type: OtpType.hotp, issuer: 'Larkspur', label: 'me', secret: 'JBSWY3DPEHPK3PXP', addedAt: 1);
+
+    final export = await exportBitwardenJson(logins: [login], accounts: [counted]);
+
+    expect(export.skipped, 1);
+  });
+
   group('exportCodeLinks', () {
     test('writes one otpauth link a line', () {
       final links = exportCodeLinks([account]);

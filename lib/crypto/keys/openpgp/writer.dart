@@ -629,9 +629,31 @@ const _gnuStub = [0xff, 0x00, 0x65, 0x00, 0x47, 0x4e, 0x55];
 /// by [cardAid], its 16-byte application identifier; any other gets the
 /// stub that says it has no secret here. User IDs and signatures are
 /// copied as they are, and every packet keeps its header format.
-Uint8List cardStubKey(Uint8List transferablePublicKey, {required List<int> cardAid, required List<List<int>> onCard}) {
+///
+/// Moving a key to a card passes [keepSecretsOf], the transferable secret
+/// key that was moved: each of its secret packets whose key is not among
+/// [onCard] stays as it was, protection and all, so that no secret is lost
+/// which the card does not hold. Without it, only the stubs are written,
+/// which is right for a key that is added from a card. Throws an
+/// [ArgumentError] when a secret to keep has no packet in
+/// [transferablePublicKey] to stand at.
+Uint8List cardStubKey(
+  Uint8List transferablePublicKey, {
+  required List<int> cardAid,
+  required List<List<int>> onCard,
+  Uint8List? keepSecretsOf,
+}) {
   if (cardAid.isEmpty || cardAid.length > 16) throw ArgumentError.value(cardAid.length, 'cardAid', 'must be 1 to 16 bytes');
   bool held(Uint8List fingerprint) => onCard.any((f) => f.length == fingerprint.length && _equal(f, fingerprint));
+  // By fingerprint, the secret packets that stay: those of keys not on the card
+  final kept = <String, PgpPacket>{};
+  if (keepSecretsOf != null) {
+    for (final packet in readPackets(keepSecretsOf)) {
+      if (packet.tag != PgpTag.secretKey && packet.tag != PgpTag.secretSubkey) continue;
+      final key = parseKeyPacket(packet);
+      if (!held(key.fingerprint)) kept[_hex(key.fingerprint)] = packet;
+    }
+  }
   final out = BytesBuilder(copy: false);
   for (final packet in readPackets(transferablePublicKey)) {
     final tag = switch (packet.tag) {
@@ -645,11 +667,19 @@ Uint8List cardStubKey(Uint8List transferablePublicKey, {required List<int> cardA
       continue;
     }
     final key = parseKeyPacket(packet);
+    final secret = kept.remove(_hex(key.fingerprint));
+    if (secret != null) {
+      out.add(secret.encoded);
+      continue;
+    }
     final stub = held(key.fingerprint) ? [..._gnuStub, 0x02, cardAid.length, ...cardAid] : [..._gnuStub, 0x01];
     out.add(writePacket(tag, [...key.publicBody, ...stub], oldFormat: packet.oldFormat));
   }
+  if (kept.isNotEmpty) throw ArgumentError.value(kept.length, 'keepSecretsOf', 'holds secrets of keys the public key lacks');
   return out.toBytes();
 }
+
+String _hex(List<int> bytes) => [for (final b in bytes) b.toRadixString(16).padLeft(2, '0')].join().toUpperCase();
 
 /// The serial a card stub names for each of its secret key packets that
 /// is on a card, by the packet's fingerprint in upper-case hexadecimal;
@@ -670,9 +700,7 @@ Map<String, Uint8List> cardStubSerials(Uint8List transferableKey) {
     if (!divert) continue;
     final length = rest[8];
     if (rest.length < 9 + length) continue;
-    out[[for (final b in key.fingerprint) b.toRadixString(16).padLeft(2, '0')].join().toUpperCase()] = Uint8List.fromList(
-      rest.sublist(9, 9 + length),
-    );
+    out[_hex(key.fingerprint)] = Uint8List.fromList(rest.sublist(9, 9 + length));
   }
   return out;
 }

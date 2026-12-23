@@ -38,7 +38,11 @@ void main() {
     final read = KmWireItem.fromJson(jsonDecode(jsonEncode(signed.toJson())));
     expect(read.writeSignature, signed.writeSignature);
     expect(await kmVerifyItemWrite(read, publicKey: keys.publicKey, collectionId: _collection), isTrue);
-    expect(await kmVerifyItemWrite(read, publicKey: keys.publicKey, collectionId: _space), isFalse, reason: 'another collection');
+    expect(
+      await kmVerifyItemWrite(read, publicKey: keys.publicKey, collectionId: _space),
+      isFalse,
+      reason: 'another collection',
+    );
     expect(signed.toKem1().revision, 2);
   });
 

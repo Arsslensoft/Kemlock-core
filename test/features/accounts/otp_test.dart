@@ -49,6 +49,15 @@ List<Json> cases(Json fixture, String key) => (fixture[key]! as List<Object?>).c
 String hex(List<int> bytes) => bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
 
 void main() {
+  test('a type this version does not know makes no code and is written back', () {
+    final account = OtpAccount.fromJson({'id': 'a', 'type': 'yandex', 'issuer': 'x', 'label': 'y', 'secret': 'JBSWY3DPEHPK3PXP'});
+
+    expect(codeAt(account, 59), '------');
+    expect(account.toJson()['type'], 'yandex');
+    expect(account.copyWith(name: 'n').toJson()['type'], 'yandex');
+    expect(account.copyWith(type: OtpType.totp).toJson()['type'], 'totp');
+  });
+
   group('otp type', () {
     test('treats accounts saved before typed accounts as TOTP', () {
       expect(account().kind, OtpType.totp);

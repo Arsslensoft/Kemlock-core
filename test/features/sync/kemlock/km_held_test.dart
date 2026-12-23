@@ -14,6 +14,7 @@ import 'package:kemlock_core/features/sync/kemlock/km_sync.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:test/test.dart';
 
+import 'fake_kemlock_accounts.dart';
 import 'fake_kemlock_server.dart';
 import 'km_sync_kit.dart';
 import 'real_km_crypto.dart';

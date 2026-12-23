@@ -130,12 +130,16 @@ ReportInput _liveReportInput({
       loginByName.putIfAbsent(name, () => login);
     }
   }
-  final codeNames = <String, Set<String>>{
-    for (final code in accounts) code.id: {linkIdOf(code, account: account).toLowerCase(), code.id.toLowerCase()},
+  // Built once: every link of every login is looked up in them
+  final codeNames = <String>{
+    for (final code in accounts) ...[linkIdOf(code, account: account).toLowerCase(), code.id.toLowerCase()],
   };
-  final passkeyNames = <String, Set<String>>{
-    for (final passkey in passkeys) passkey.id: {linkIdOf(passkey, account: account).toLowerCase(), passkey.id.toLowerCase()},
-  };
+  final passkeysNamed = <String, Set<String>>{};
+  for (final passkey in passkeys) {
+    for (final name in [linkIdOf(passkey, account: account).toLowerCase(), passkey.id.toLowerCase()]) {
+      (passkeysNamed[name] ??= {}).add(passkey.id);
+    }
+  }
 
   final withCode = <String>{
     for (final login in logins)
@@ -156,10 +160,8 @@ ReportInput _liveReportInput({
   }
   for (final login in logins) {
     for (final link in login.links.readable) {
-      if (codeNames.values.any((names) => names.contains(link.key))) withCode.add(login.id);
-      for (final MapEntry(:key, :value) in passkeyNames.entries) {
-        if (value.contains(link.key)) (passkeysOf[login.id] ??= {}).add(key);
-      }
+      if (codeNames.contains(link.key)) withCode.add(login.id);
+      if (passkeysNamed[link.key] case final named?) (passkeysOf[login.id] ??= {}).addAll(named);
     }
   }
 

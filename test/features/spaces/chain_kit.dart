@@ -63,13 +63,13 @@ class FakeChainCrypto implements ChainCrypto {
 class Person {
   /// [kx1PublicKey] is a real key when the test seals to the account; the chain tests don't open anything and use a
   /// filler of the right length.
-  Person(int n, {this.keyVersion = 1, Uint8List? kx1PublicKey})
+  Person(int n, {this.keyVersion = 1, Uint8List? kx1PublicKey, Uint8List? sig1PublicKey})
     : id = uuid(n),
       bundle = KeyBundle(
         accountId: uuidBytes(uuid(n)),
         keyVersion: keyVersion,
         kx1PublicKey: kx1PublicKey ?? _fill(Kx1.publicKeyLength, n * 10 + keyVersion),
-        sig1PublicKey: _fill(Sig1.publicKeyLength, n * 10 + keyVersion + 5000),
+        sig1PublicKey: sig1PublicKey ?? _fill(Sig1.publicKeyLength, n * 10 + keyVersion + 5000),
       );
 
   final String id;

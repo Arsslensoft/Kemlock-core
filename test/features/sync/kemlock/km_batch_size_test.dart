@@ -59,10 +59,13 @@ void main() {
 
   test('a page too large to read is asked for again with fewer items', () async {
     final w = _world();
-    final one = KmPhone(w.server, clock: w.clock, lists: Lists(accounts: [acct('3f2c9a71-e4b0-4856-8a00-0000000000a1')]));
+    final one = KmPhone(
+      w.server,
+      clock: w.clock,
+      lists: Lists(accounts: [acct('3f2c9a71-e4b0-4856-8a00-0000000000a1')]),
+    );
     await one.run();
-    w.server.respond = (request) async =>
-        request.url.path.endsWith('/sync') && request.url.queryParameters['limit'] == '500'
+    w.server.respond = (request) async => request.url.path.endsWith('/sync') && request.url.queryParameters['limit'] == '500'
         ? w.server.problem(413, 'too-large')
         : w.server.handle(request);
     final two = one.another();

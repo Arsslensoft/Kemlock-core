@@ -48,6 +48,20 @@ List<String>? asStrings(Object? value) => value is List ? value.whereType<String
 
 String? asOptionalString(Object? value) => value is String ? value : null;
 
+/// Whether an item is pinned: `pinned`, or the `favorite` the web vault wrote for it. A model that reads it writes `pinned`
+/// and keeps no `favorite` that is a yes or a no.
+bool? readPinned(Map<String, Object?> json) => json['favorite'] == true ? true : asBool(json['pinned']);
+
+/// An item's note: `note`, or the `notes` the web vault's import wrote for it; both, one after the other, when they say
+/// different things. A model that reads it writes `note` and keeps no `notes` that is a text.
+String? readNote(Map<String, Object?> json) {
+  final note = asOptionalString(json['note']);
+  final notes = asOptionalString(json['notes']);
+  if (notes == null || notes.isEmpty) return note;
+  if (note == null || note.isEmpty) return notes;
+  return note.contains(notes) ? note : '$note\n\n$notes';
+}
+
 /// [extra] without its `links` or `fields` member when a copy sets that one ([links], [fields]). A model holds a member of that name among
 /// the keys it doesn't know only when it isn't a list; written after the model's own, as the unknown keys are, it would overwrite
 /// the list the copy sets. When nothing is set, or there is no such member, [extra] comes back as it is.

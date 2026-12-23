@@ -451,7 +451,9 @@ void main() {
       await expectLater(
         api.refresh(_server, 'r'),
         throwsA(
-          isA<KmError>().having((e) => e.problem, 'problem', KmProblem.sessionEnded).having((e) => e.reason, 'reason', 'refresh-token-reuse'),
+          isA<KmError>()
+              .having((e) => e.problem, 'problem', KmProblem.sessionEnded)
+              .having((e) => e.reason, 'reason', 'refresh-token-reuse'),
         ),
       );
     });

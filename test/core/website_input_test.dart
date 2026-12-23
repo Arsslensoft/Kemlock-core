@@ -23,6 +23,11 @@ void main() {
     expect(uri(WebsiteMatch.host, '10.0.0.20:8080'), '10.0.0.20:8080');
   });
 
+  test('Host keeps a www. that was typed, which tells two hosts apart', () {
+    expect(uri(WebsiteMatch.host, 'https://WWW.bank.example/login'), 'www.bank.example');
+    expect(uri(WebsiteMatch.host, 'user@www.bank.example:8443'), 'www.bank.example:8443');
+  });
+
   test('Starts with and Exact keep the address, with its scheme and host in lowercase and the rest as written', () {
     for (final match in [WebsiteMatch.startsWith, WebsiteMatch.exact]) {
       expect(uri(match, 'HTTPS://Intranet.Example.co/Login?Next=/Home'), 'https://intranet.example.co/Login?Next=/Home', reason: '$match');

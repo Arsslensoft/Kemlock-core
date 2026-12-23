@@ -56,14 +56,14 @@ class Passkey implements Trashable<Passkey> {
     algorithm: asInt(json['algorithm']) ?? coseEs256,
     signCount: _readSignCount(json['signCount']),
     label: asOptionalString(json['label']),
-    note: asOptionalString(json['note']),
+    note: readNote(json),
     tags: json['tags'] is List ? (json['tags']! as List<Object?>).whereType<String>().toList() : null,
     spaceId: asOptionalString(json['spaceId']),
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
     trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
     links: readLinks(json['links']),
-    extra: extraKeysOfBody(json, _keys, fields: false),
+    extra: extraKeysOfBody(json, {..._keys, if (json['notes'] is String) 'notes'}, fields: false),
   );
 
   static const _keys = {

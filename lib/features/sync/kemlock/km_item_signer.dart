@@ -105,13 +105,7 @@ class KmItemSigner {
     for (final item in items) {
       if (item.owner != owner) throw ArgumentError.value(owner, 'owner', 'not the item’s owner');
       statements.add(
-        kmWriteStatement(
-          item,
-          owner: owner,
-          writer: accountId,
-          writerKeyVersion: keyVersion,
-          collectionId: collectionIds[item.id],
-        ).bytes,
+        kmWriteStatement(item, owner: owner, writer: accountId, writerKeyVersion: keyVersion, collectionId: collectionIds[item.id]).bytes,
       );
     }
     final signatures = await signItemWrites(statements, _privateKey, suite: suite);

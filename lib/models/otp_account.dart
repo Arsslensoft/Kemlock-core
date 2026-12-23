@@ -62,10 +62,10 @@ class OtpAccount implements Trashable<OtpAccount> {
     digits: asInt(json['digits']) ?? 6,
     period: asInt(json['period']) ?? 30,
     counter: asInt(json['counter']),
-    pinned: asBool(json['pinned']),
+    pinned: readPinned(json),
     tags: asStrings(json['tags']),
     order: asInt(json['order']),
-    note: asOptionalString(json['note']),
+    note: readNote(json),
     noBackupCodes: asBool(json['noBackupCodes']),
     spaceId: asOptionalString(json['spaceId']),
     addedAt: asInt(json['addedAt']) ?? 0,
@@ -77,7 +77,13 @@ class OtpAccount implements Trashable<OtpAccount> {
     linkedLoginId: asOptionalString(json['linkedLoginId']),
     links: readLinks(json['links']),
     fields: readFields(json['fields']),
-    extra: extraKeysOfBody(json, {..._keys, if (json['linkedLoginId'] is String) 'linkedLoginId'}),
+    // A type this version doesn't know stays in [extra], so that it is written back and no code is made as if it were TOTP
+    extra: extraKeysOfBody(json, {
+      ..._keys.where((key) => key != 'type' || OtpType.parse(json['type']) != null || json['type'] == null),
+      if (json['linkedLoginId'] is String) 'linkedLoginId',
+      if (json['favorite'] is bool) 'favorite',
+      if (json['notes'] is String) 'notes',
+    }),
   );
 
   static const _keys = {
@@ -193,6 +199,9 @@ class OtpAccount implements Trashable<OtpAccount> {
   /// The type, with accounts from before HOTP and Steam read as TOTP.
   OtpType get kind => type ?? OtpType.totp;
 
+  /// Whether the account says a type this version doesn't know: no code, link or export is made of it.
+  bool get hasUnknownType => type == null && extra['type'] != null;
+
   @override
   Map<String, Object?> toJson() => {
     'id': id,
@@ -276,7 +285,10 @@ class OtpAccount implements Trashable<OtpAccount> {
     links: links ?? this.links,
     fields: fields ?? this.fields,
     extra: extraSetting(
-      extraWithUrls(extra, (websites: this.websites, uris: this.uris), _changed(websites, uris)),
+      extraWithUrls(type == keep ? extra : ({...extra}..remove('type')), (
+        websites: this.websites,
+        uris: this.uris,
+      ), _changed(websites, uris)),
       links: links != null,
       fields: fields != null,
     ),

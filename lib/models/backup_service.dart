@@ -40,6 +40,13 @@ class BackupCode {
   String toString() => 'BackupCode(used: $used)';
 }
 
+/// The codes a body holds: an entry is an object, or the code alone as a text, as the web vault reads it too; anything else is
+/// passed over. A shared item is another person's writing, and it must never stop the sync that reads it.
+List<BackupCode> _readCodes(Object? codes) => [
+  for (final code in codes is List<Object?> ? codes : [codes])
+    if (code is Map<String, Object?>) BackupCode.fromJson(code) else if (code is String && code.isNotEmpty) BackupCode(code: code),
+];
+
 /// A service and the backup codes it gave, in the JSON the vault holds
 /// (`types.ts`). Keys it doesn't know are kept in [extra] and written back.
 class BackupService implements Trashable<BackupService> {
@@ -70,8 +77,8 @@ class BackupService implements Trashable<BackupService> {
       id: asString(json['id']),
       name: asOptionalString(json['name']),
       serviceName: asString(json['serviceName']),
-      codes: [for (final code in (json['codes'] as List<Object?>?) ?? const []) BackupCode.fromJson(code! as Map<String, Object?>)],
-      note: asOptionalString(json['note']),
+      codes: _readCodes(json['codes']),
+      note: readNote(json),
       spaceId: asOptionalString(json['spaceId']),
       addedAt: asInt(json['addedAt']) ?? 0,
       updatedAt: asInt(json['updatedAt']),
@@ -87,6 +94,7 @@ class BackupService implements Trashable<BackupService> {
         'serviceName',
         'codes',
         'note',
+        if (json['notes'] is String) 'notes',
         'spaceId',
         'addedAt',
         'updatedAt',

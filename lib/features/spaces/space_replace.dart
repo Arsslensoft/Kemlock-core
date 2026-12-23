@@ -47,17 +47,29 @@ enum KeyReplacementProblem {
 
   /// Items kept changing under the run, and it gave up for now; running it again resumes where it stopped.
   busy,
+
+  /// An item the signed manifest lists doesn't open with the key that was to be replaced, so no key was replaced: replacing
+  /// it would leave the item closed to everyone. [KeyReplacementError.items] names them; a run told to hold exactly those
+  /// goes on.
+  unreadable,
 }
 
 /// A key replacement that stopped, and why. Running it again carries on from what is still under an old key.
 class KeyReplacementError implements Exception {
-  const KeyReplacementError(this.problem, [this.detail]);
+  const KeyReplacementError(this.problem, [this.detail]) : items = const {};
+
+  /// Of [KeyReplacementProblem.unreadable], for the item ids [items].
+  const KeyReplacementError.unreadable(this.items) : problem = KeyReplacementProblem.unreadable, detail = null;
 
   final KeyReplacementProblem problem;
   final String? detail;
 
+  /// The ids of the items that don't open, for [KeyReplacementProblem.unreadable]; empty for any other problem.
+  final Set<String> items;
+
   @override
-  String toString() => 'KeyReplacementError(${problem.name}${detail != null ? ': $detail' : ''})';
+  String toString() =>
+      'KeyReplacementError(${problem.name}${detail != null ? ': $detail' : ''}${items.isEmpty ? '' : ': ${items.join(', ')}'})';
 }
 
 /// The packed names of a `keys` record that replaces the space key: `n × (u8(type) ‖ id (16) ‖ SHA-256(sealed name)

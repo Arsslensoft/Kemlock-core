@@ -53,6 +53,28 @@ void main() {
     });
   });
 
+  group('codeOfLogin', () {
+    test('reads accountId, then the code that names the login, then a two-way link', () {
+      const other = OtpAccount(id: _gone, issuer: 'Other', label: 'me', secret: 'JBSWY3DPEHPK3PXP', addedAt: 1);
+      final named = _o.copyWith(linkedLoginId: _login);
+      final linked = linkEntries(_l, _o, now: 2);
+
+      expect(codeOfLogin(_l.copyWith(accountId: _code), [other, _o]), _o);
+      expect(codeOfLogin(_l.copyWith(accountId: _gone), [other, named]), other);
+      expect(codeOfLogin(_l, [other, named]), named);
+      expect(codeOfLogin(linked.a as Login, [other, linked.b as OtpAccount]), linked.b);
+      expect(codeOfLogin(_l, [other, _o]), isNull);
+    });
+
+    test('takes no code in the Trash, nor one linked from its own end alone', () {
+      final linked = linkEntries(_l, _o, now: 2);
+
+      expect(codeOfLogin(_l.copyWith(accountId: _code), [_o.withTrashedAt(5)]), isNull);
+      expect(codeOfLogin(_l, [linked.b as OtpAccount]), isNull);
+      expect(codeOfLogin(linked.a as Login, [_o]), isNull);
+    });
+  });
+
   group('linkEntries', () {
     test('writes both ends, sorted and stamped', () {
       final linked = linkEntries(_l, _n, now: 50);

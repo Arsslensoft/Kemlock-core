@@ -27,6 +27,20 @@ Matcher _problem(ImportProblem problem) => throwsA(isA<ImportReadError>().having
 
 void main() {
   group('openImportFile', () {
+    test('reads Windows-1252 and UTF-16 text without losing a letter', () {
+      // "Café£2024€" as Excel writes it as plain CSV, then as Unicode text
+      final ansi = [0x43, 0x61, 0x66, 0xE9, 0xA3, 0x32, 0x30, 0x32, 0x34, 0x80];
+      final wide = [
+        0xFF,
+        0xFE,
+        for (final unit in 'Café£2024€'.codeUnits) ...[unit & 0xFF, unit >> 8],
+      ];
+
+      expect(openImportFile(Uint8List.fromList(ansi)).text, 'Café£2024€');
+      expect(openImportFile(Uint8List.fromList(wide)).text, 'Café£2024€');
+      expect(openImportFile(Uint8List.fromList([...utf8.encode('é'), 0xFF])).text, 'é\u{FFFD}');
+    });
+
     test('reads the bytes as text, without a byte order mark', () {
       final opened = openImportFile(Uint8List.fromList([0xEF, 0xBB, 0xBF, ...utf8.encode('{"a": 1}')]));
 

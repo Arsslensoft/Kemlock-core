@@ -113,7 +113,8 @@ void main() {
 
       await Future.wait([_sync(rig), rig.host.withAccount(kmTarget, (connection, account) => connection.call((token) async => token))]);
 
-      expect(rig.server.requests.where((request) => request.url.path.endsWith('/auth/token')), hasLength(1));
+      // The server refuses a proof without its nonce, so one renewal may be two requests: what it issued is counted
+      expect(rig.server.refreshes, 1);
       expect(rig.session.extra[endedKey], isNull);
     });
 

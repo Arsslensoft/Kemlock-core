@@ -93,6 +93,9 @@ Future<ForeignImport> readEnpass(Map<String, Object?> json, {required String Fun
     final addedAt = epochMillis(item['createdAt'], seconds: true);
     final updatedAt = epochMillis(item['updated_at'], seconds: true);
     final fields = _fields(item['fields']);
+    for (final attachment in _list(item['attachments'])) {
+      sink.skip(title, SkipReason.file, detail: textOf(_map(attachment)['name']));
+    }
     CustomField? custom(_Field field) => customField(
       field.label.isEmpty ? field.type : field.label,
       field.text,

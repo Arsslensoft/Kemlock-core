@@ -181,6 +181,35 @@ void main() {
     expect(merged.accounts.single.isTrashed, isFalse);
   });
 
+  test('says where a folded or renumbered code went, and relinked moves the logins with it', () {
+    final rekeyed = _account('7', 'Bank', 'DDDD');
+    final preview = ImportPreview(
+      accounts: [_account('7', 'Bank', 'EEEE'), _account('a1', 'GitHub', 'JBSWY3DPEHPK3PXP'), _account('a2', 'GitHub', 'JBSWY3DPEHPK3PXP')],
+      backupServices: const [],
+      logins: const [
+        Login(id: 'bank', name: 'Bank', accountId: '7', addedAt: 0),
+        Login(id: 'hub', name: 'GitHub', accountId: 'a2', addedAt: 0),
+      ],
+    );
+
+    final merged = mergeImport(preview, accounts: [rekeyed], services: const [], mode: ImportMode.merge, newId: () => 'fresh');
+
+    expect(merged.accountIds, {'7': 'fresh', 'a2': 'a1'});
+    expect(preview.relinked(merged.accountIds).logins.map((login) => login.accountId), ['fresh', 'a1']);
+  });
+
+  test('replacing keeps the codes and backup codes of shared spaces', () {
+    final shared = _account('s1', 'Team', 'AAAA').copyWith(spaceId: 'fam');
+    final sharedCodes = codes.copyWith(id: 'b-shared', spaceId: 'fam');
+    final preview = ImportPreview(accounts: [_account('s1', 'Team', 'BBBB'), gitlab], backupServices: const []);
+
+    final replaced = mergeImport(preview, accounts: [shared, github], services: [codes, sharedCodes], mode: ImportMode.replace);
+
+    expect(replaced.accounts, [shared, gitlab]);
+    expect(replaced.backupServices, [sharedCodes]);
+    expect(countImport(preview, accounts: [shared, github], services: const [], mode: ImportMode.replace).newAccounts, 1);
+  });
+
   group('a held HOTP code', () {
     ImportPreview preview(int counter) => ImportPreview(accounts: [_hotp('import', counter)], backupServices: const []);
 
@@ -277,6 +306,16 @@ void main() {
       expect(newPasskeys(preview, [held]).map((p) => p.id), ['x2']);
     });
 
+    test('gives a passkey the vault has in the Trash that one’s id, so it comes back', () {
+      final trashed = held.movedToTrash(5);
+      final preview = ImportPreview(accounts: const [], backupServices: const [], passkeys: [_passkey('new', 'github.com', 'c1')]);
+
+      final added = newPasskeys(preview, [trashed]);
+
+      expect(added.single.id, 'p1');
+      expect(addingImported([trashed], added).single.isTrashed, isFalse);
+    });
+
     test('adds a passkey whose credential id is held under another relying party', () {
       final preview = ImportPreview(accounts: const [], backupServices: const [], passkeys: [_passkey('x1', 'gitlab.com', 'c1')]);
 
@@ -359,6 +398,22 @@ void main() {
         const other = Login(id: 'new', name: 'Larkspur', username: 'sam', password: 'another', websites: ['larkspur.example'], addedAt: 0);
 
         expect(added([other]), ['new']);
+      });
+
+      test('matches a login with no website by its name too', () {
+        const router = Login(id: 'r', name: 'Router', username: 'admin', password: 'admin', addedAt: 0);
+        final preview = ImportPreview(
+          accounts: const [],
+          backupServices: const [],
+          logins: const [
+            Login(id: 'p', name: 'Printer', username: 'admin', password: 'admin', addedAt: 0),
+            Login(id: 'r2', name: 'router', username: 'admin', password: 'admin', addedAt: 0),
+          ],
+        );
+
+        final kept = newLogins(preview, const [router], accounts: const [], mode: ImportMode.merge, sites: sites);
+
+        expect(kept.map((login) => login.id), ['p']);
       });
 
       test('adds one with the same username and password on another site', () {

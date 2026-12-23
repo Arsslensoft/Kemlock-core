@@ -158,6 +158,9 @@ class FakeKemlockServer {
   var _seq = 0;
   var _tokens = 0;
   var _nonce = 'nonce-1';
+
+  /// How many times a refresh token was taken and new tokens issued.
+  var refreshes = 0;
   var _nonces = 1;
   final _accessTokens = <String, String>{};
   final _refreshTokens = <String, String>{};
@@ -209,18 +212,19 @@ class FakeKemlockServer {
     final item = items[id];
     final deletedAt = ciphertext == null ? deletionTime : null;
     if (item == null) {
-      return items[id] = FakeItem(
-        id: id,
-        owner: owner,
-        kind: kind,
-        revision: revision,
-        keyVersion: keyVersion,
-        seq: ++_seq,
-        ciphertext: ciphertext,
-        itemKey: itemKey,
-      )
-        ..deletedAtMs = deletedAt
-        ..signature = signature;
+      return items[id] =
+          FakeItem(
+              id: id,
+              owner: owner,
+              kind: kind,
+              revision: revision,
+              keyVersion: keyVersion,
+              seq: ++_seq,
+              ciphertext: ciphertext,
+              itemKey: itemKey,
+            )
+            ..deletedAtMs = deletedAt
+            ..signature = signature;
     }
     item
       ..revision = revision
@@ -463,6 +467,7 @@ class FakeKemlockServer {
     final bound = _refreshTokens.remove(refresh);
     if (bound == null || (checkTokens && bound != proof)) return problem(401, 'unauthorized');
     _used.add(refresh!);
+    refreshes++;
     return _ok(issueTokens(bound));
   }
 

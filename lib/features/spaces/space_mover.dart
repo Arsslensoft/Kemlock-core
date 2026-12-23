@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import '../../core/ids.dart';
 import '../../crypto/account/bundle.dart';
 import '../../crypto/account/encoding.dart';
+import '../../crypto/account/sig2.dart' show SigSuite;
 import '../sync/kemlock/km_account.dart';
 import '../sync/kemlock/km_api.dart';
 import '../sync/kemlock/km_kinds.dart';
@@ -36,13 +37,7 @@ const everyoneCollectionName = 'Everyone';
 
 /// Moves WebDAV spaces of one signed-in account to its Kemlock Server.
 class KmSpaceMover implements SpaceMover {
-  KmSpaceMover({
-    required this.run,
-    required this.syncOf,
-    required this.listedState,
-    this.signRecord = signChainEntry,
-    this.clock = DateTime.now,
-  });
+  KmSpaceMover({required this.run, required this.syncOf, required this.listedState, this.signRecord, this.clock = DateTime.now});
 
   final KmSessionRun run;
 
@@ -53,7 +48,8 @@ class KmSpaceMover implements SpaceMover {
   /// The state the server lists the space [space] under for this account (`confirmed`, `invited`, ...), or null when it lists none.
   final Future<String?> Function(KmConnection connection, String space) listedState;
 
-  final Future<SignedChainEntry> Function(SpaceChainEntry entry, Uint8List sig1PrivateKey) signRecord;
+  /// Signs a record in place of [signChainEntry] with the suite of the account's key; a test gives a cheap signature.
+  final Future<SignedChainEntry> Function(SpaceChainEntry entry, Uint8List sig1PrivateKey)? signRecord;
   final DateTime Function() clock;
 
   int get _millis => clock().millisecondsSinceEpoch;
@@ -72,6 +68,7 @@ class KmSpaceMover implements SpaceMover {
       keyVersion: account.keyVersion,
       kx1PublicKey: account.kx1PublicKey,
       sig1PublicKey: account.sig1PublicKey,
+      sigSuite: SigSuite.fromPublicKeyLength(account.sig1PublicKey.length),
     );
     final built = await buildCreateSpace(
       account: account.accountId,
@@ -85,7 +82,9 @@ class KmSpaceMover implements SpaceMover {
     );
     final SignedChainEntry signed;
     try {
-      signed = await signRecord(built.action.entry, account.sig1PrivateKey);
+      signed =
+          await signRecord?.call(built.action.entry, account.sig1PrivateKey) ??
+          await signChainEntry(built.action.entry, account.sig1PrivateKey, suite: bundle.sigSuite);
       try {
         await SpaceChainClient(connection: connection, server: connection.server, space: space).append(built.action.request(signed));
       } on KmError catch (e, stack) {

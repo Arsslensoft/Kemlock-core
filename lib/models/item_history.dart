@@ -94,16 +94,20 @@ Map<String, Object?> contentOf(Map<String, Object?> body) {
   return out;
 }
 
+/// The furthest from the epoch, in ms, that a [DateTime] holds: a time beyond it can't be written as `at`.
+const _maxEpochMillis = 8640000000000000;
+
 /// One earlier version of an item.
 class ItemVersion {
   const ItemVersion({required this.at, required this.data, this.conflict = false, this.extra = const {}});
 
   /// A version as the body holds it. `at` is an ISO time, or epoch ms from a writer that wrote it so; a missing or unreadable one
-  /// reads as 0. It never throws.
+  /// reads as 0, and one outside what a [DateTime] holds as the nearest it does: a shared item is another person's writing, and
+  /// this version must be written back. It never throws.
   factory ItemVersion.fromJson(Map<String, Object?> json) => ItemVersion(
     at: switch (json['at']) {
       final String text => DateTime.tryParse(text)?.millisecondsSinceEpoch ?? 0,
-      final num number => number.round(),
+      final num number when number.isFinite => number.clamp(-_maxEpochMillis, _maxEpochMillis).round(),
       _ => 0,
     },
     data: switch (json['data']) {

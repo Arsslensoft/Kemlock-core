@@ -91,7 +91,7 @@ void _bytes(BytesBuilder out, int field, List<int> value) {
 
 MigrationLeftOutReason? _problem(OtpAccount account) {
   if (account.kind == OtpType.steam) return MigrationLeftOutReason.steam;
-  if (!_algorithms.containsKey(account.algorithm.toUpperCase())) return MigrationLeftOutReason.algorithm;
+  if (account.hasUnknownType || !_algorithms.containsKey(account.algorithm.toUpperCase())) return MigrationLeftOutReason.algorithm;
   if (account.digits != 6 && account.digits != 8) return MigrationLeftOutReason.digits;
   if (account.kind == OtpType.totp && account.period != 30) return MigrationLeftOutReason.period;
   try {

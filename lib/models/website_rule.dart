@@ -82,23 +82,53 @@ bool needsUris(List<WebsiteRule> rules) => rules.any((rule) => !rule.isBareDefau
 ///   removed there, and goes;
 /// - the others, Regular expression, Never, an unknown rule and a [WebsiteRule.uri]
 ///   with no host, stay: [websites] never held them.
+///
+/// Hosts are compared as [normaliseWebsite] writes them, whatever spelling a list has them in (`www.`, letters outside
+/// ASCII): no rule is dropped for how its host is spelled.
 List<WebsiteRule> reconcileRules(List<WebsiteRule> rules, List<String> websites) {
-  final wanted = websites.toSet();
+  final wanted = <String, String>{};
+  for (final website in websites) {
+    wanted.putIfAbsent(_hostKey(website), () => normaliseWebsite(website) ?? website);
+  }
   final held = <String>{};
   final kept = <WebsiteRule>[];
   for (final rule in rules) {
     final host = rule.host;
     if (host != null) {
-      if (!wanted.contains(host)) continue;
+      if (!wanted.containsKey(host)) continue;
       held.add(host);
+    } else if (rule.fillsOnHost) {
+      // A host of one label (`nas`) has no normal form, but the list may name it all the same
+      held.add(_hostKey(rule.uri));
     }
     kept.add(rule);
   }
   return [
     ...kept,
-    for (final host in wanted)
-      if (!held.contains(host)) WebsiteRule(host),
+    for (final MapEntry(:key, :value) in wanted.entries)
+      if (!held.contains(key)) WebsiteRule(value),
   ];
+}
+
+final _schemePrefix = RegExp(r'^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//');
+final _portSuffix = RegExp(r':\d{1,5}$');
+
+/// What tells the host of [website] apart: its [normaliseWebsite] form, else the host in lowercase without scheme, user,
+/// port, path or `www.` (a host of one label, an IPv6 address).
+String _hostKey(String website) {
+  final normal = normaliseWebsite(website);
+  if (normal != null) return normal;
+  var text = website.trim().toLowerCase().replaceFirst(_schemePrefix, '');
+  final end = text.indexOf(RegExp(r'[/?#\\]'));
+  if (end >= 0) text = text.substring(0, end);
+  text = text.substring(text.lastIndexOf('@') + 1);
+  if (text.startsWith('[')) {
+    final close = text.indexOf(']');
+    return close > 0 ? text.substring(1, close) : text;
+  }
+  if (':'.allMatches(text).length > 1) return text;
+  text = text.replaceFirst(_portSuffix, '');
+  return text.startsWith('www.') ? text.substring(4) : text;
 }
 
 /// The `uris` of [json] as rules, or null when it has none.

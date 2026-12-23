@@ -49,6 +49,15 @@ String registrableDomain(String host, {PublicSuffixList? suffixes}) {
   return suffixes.registrableDomain(host) ?? host;
 }
 
+/// What a rule that fills may take [host] to be under, for the `registrable` of `fillsOn` and `phoneDomains`: null when
+/// the Public Suffix List says [host] is itself a suffix anyone can open a site under, which fills on itself alone, and else as
+/// [registrableDomain]. Everything that fills, or offers to, asks here: [registrableDomain] never says null, so a login saved on
+/// such a host would be offered to every site under it.
+String? fillingDomain(String host, {PublicSuffixList? suffixes}) {
+  if (suffixes != null && host.contains('.') && suffixes.registrableDomain(host) == null) return null;
+  return registrableDomain(host, suffixes: suffixes);
+}
+
 /// A [SiteResolver] that reads sites as `loginDomains` does: the registrable domain by
 /// [suffixes] (the host as it is without the list), and an address or a shared host whole.
 SiteResolver siteResolver({PublicSuffixList? suffixes}) => SiteResolver(

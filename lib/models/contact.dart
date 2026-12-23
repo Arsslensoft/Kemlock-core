@@ -67,12 +67,12 @@ class Contact implements Trashable<Contact> {
     checkedAt: asInt(json['checkedAt']),
     checkedFingerprint: asOptionalString(json['checkedFingerprint']),
     checkedAddresses: asStrings(json['checkedAddresses']),
-    note: asOptionalString(json['note']),
+    note: readNote(json),
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
     links: readLinks(json['links']),
     fields: readFields(json['fields']),
-    extra: extraKeysOfBody(json, _keys),
+    extra: extraKeysOfBody(json, {..._keys, if (json['notes'] is String) 'notes'}),
   );
 
   static const _keys = {

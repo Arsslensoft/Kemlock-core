@@ -8,6 +8,7 @@
 import 'dart:convert';
 
 import '../../core/ids.dart';
+import '../../crypto/account/encoding.dart' show Owner;
 import '../../crypto/keys/keys.dart' as crypto;
 import '../../models/custom_field.dart';
 import '../../models/identity.dart';
@@ -17,6 +18,7 @@ import '../../models/payment_card.dart';
 import '../../models/secure_note.dart';
 import '../../models/trash.dart' show liveItems;
 import '../../models/vault_key.dart';
+import '../../vault/item_links.dart' show codeOfLogin;
 import '../accounts/otpauth.dart';
 import '../keys/key_bridge.dart' show parsedKeyOf;
 
@@ -63,6 +65,7 @@ Future<BitwardenJsonExport> exportBitwardenJson({
   List<SecureNote> notes = const [],
   List<VaultKey> keys = const [],
   String Function()? newId,
+  Owner? owner,
 }) async {
   final makeId = newId ?? newUuid;
   final folders = <String, String>{};
@@ -98,16 +101,16 @@ Future<BitwardenJsonExport> exportBitwardenJson({
     'deletedDate': null,
   };
 
-  final byId = {for (final account in liveItems(accounts)) account.id: account};
   final items = <Map<String, Object?>>[];
   final carried = <String>{};
   for (final login in liveItems(logins)) {
     String? totp;
-    final code = byId[login.accountId];
+    final code = codeOfLogin(login, accounts, account: owner);
     if (code != null) {
       try {
         totp = buildTotpField(code);
-        carried.add(code.id);
+        // A counter-based code has no such field: it is counted as left out
+        if (totp != null) carried.add(code.id);
       } on FormatException {
         totp = null;
       }

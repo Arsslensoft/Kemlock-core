@@ -154,9 +154,8 @@ void main() {
   for (final (status, slug) in const [(403, 'forbidden'), (404, 'not-found'), (422, 'invalid-request')]) {
     test('a file the server refuses with $status is reported, and the run goes on', () async {
       final w = _world();
-      w.server.respond = (request) async => request.method == 'POST' && request.url.path.endsWith('/files')
-          ? w.server.problem(status, slug)
-          : w.server.handle(request);
+      w.server.respond = (request) async =>
+          request.method == 'POST' && request.url.path.endsWith('/files') ? w.server.problem(status, slug) : w.server.handle(request);
       final photo = _attachment('photo-1', 1000);
       final one = KmPhone(
         w.server,
