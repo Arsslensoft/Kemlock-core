@@ -1378,8 +1378,8 @@ class KmSessionHolder {
   /// The session as it is now.
   KmSession get session => _session;
 
-  /// The renewal under way, its save included; null when there is none.
-  Future<void>? get renewing => _renewing;
+  /// The renewal or the replacement ([KmConnection.callReplacing]) under way, its save included; null when there is none.
+  Future<void>? get renewing => _replacing ?? _renewing;
 
   /// Takes what the store holds now, unless a renewal is writing it.
   Future<void> reread() async {
@@ -1390,23 +1390,49 @@ class KmSessionHolder {
     if (stored != null && seen == _changes && _renewing == null) _session = stored;
   }
 
-  /// Replaces the tokens (as after a password change with `signOutOthers`, which revokes the old ones and answers new
-  /// ones). Saves the session before memory holds it, after any renewal in flight.
-  Future<void> replace(KmTokens tokens) {
-    final previous = _renewing;
-    return _run(() async {
-      if (previous != null) {
-        try {
-          await previous;
-        } catch (_) {
-          // An in-flight renewal of revoked tokens may fail once the server rotated them; the new ones replace it.
-        }
+  /// A request under way whose answer holds new tokens ([KmConnection.callReplacing]); null when there is none. It
+  /// never fails.
+  Future<void>? _replacing;
+
+  /// Runs [action], which asks for new tokens in place of these and keeps them ([_replace]). A renewal that already runs
+  /// ends first, and none starts until [action] is done.
+  Future<T> _whileReplacing<T>(Future<T> Function() action) async {
+    while (_replacing != null) {
+      await _replacing;
+    }
+    final done = Completer<void>();
+    _replacing = done.future;
+    try {
+      try {
+        await _renewing;
+      } catch (_) {
+        // Its own caller is told; what it means for these tokens, the server says to [action]
       }
-      final next = _session.withTokens(tokens);
-      await save(next);
-      _take(next);
-    });
+      return await action();
+    } finally {
+      _replacing = null;
+      done.complete();
+    }
   }
+
+  /// Saves the session with [tokens] before memory holds it. A session that was forgotten meanwhile isn't put back, and one
+  /// signed in anew stands. One marked as ended goes on: the server has just given it these.
+  Future<void> _replace(KmTokens tokens) => _run(() async {
+    KmSession? stored = _session;
+    try {
+      if (load case final load?) stored = await load();
+    } on KmError catch (e) {
+      if (e.problem != KmProblem.sessionEnded) rethrow;
+    }
+    if (stored == null) return;
+    if (stored.tokens.refresh != _session.tokens.refresh) {
+      _take(stored);
+      return;
+    }
+    final next = _session.withTokens(tokens);
+    await save(next);
+    _take(next);
+  });
 
   void _take(KmSession next) {
     _session = next;
@@ -1424,6 +1450,8 @@ class KmSessionHolder {
   /// Renews the tokens whose access token [used] was about to end or was refused. Nothing is done when they were
   /// renewed since, and a second caller waits for the renewal that runs.
   Future<void> _renew(KmApi api, Uri server, KmSession used, DateTime Function() clock) {
+    final replacing = _replacing;
+    if (replacing != null) return replacing.then((_) => _renew(api, server, used, clock));
     if (_session.tokens.refresh != used.tokens.refresh) return Future.value();
     return _renewing ?? _run(() => _doRenew(api, server, used, clock));
   }
@@ -1505,22 +1533,45 @@ class KmConnection {
   /// [replay] false is a second guard for requests that carry a one-time login state or fresh proof (see
   /// [kmCarriesLoginState]): even with `invalid_token`, such a request is never replayed and its 401 is thrown as it is.
   Future<T> call<T>(Future<T> Function(String token) request, {bool replay = true}) async {
-    var used = session;
-    if (clock().millisecondsSinceEpoch + margin.inMilliseconds >= used.tokens.accessExpiresAt) {
-      await holder._renew(api, server, used, clock);
-      used = session;
-    }
+    final used = await _live();
     try {
       return await request(used.tokens.access);
     } on KmError catch (e) {
-      if (!replay || e.problem != KmProblem.auth || e.status != 401 || !e.invalidToken) rethrow;
+      if (!replay) rethrow;
+      if (e.problem == KmProblem.sessionEnded) {
+        // The tokens a [callReplacing] replaces end before their successors are here: the session goes on with those
+        await holder._replacing;
+        if (session.tokens.refresh == used.tokens.refresh) rethrow;
+        return request(session.tokens.access);
+      }
+      if (e.problem != KmProblem.auth || e.status != 401 || !e.invalidToken) rethrow;
       await holder._renew(api, server, used, clock);
       return request(session.tokens.access);
     }
   }
 
-  /// [KmSessionHolder.replace].
-  Future<void> replaceTokens(KmTokens tokens) => holder.replace(tokens);
+  /// Runs [request], for which the server ends the tokens in use and answers new ones, which [tokensOf] reads (null when
+  /// it left the old ones): a password change that signs the other devices out. The new ones are kept before this
+  /// returns. The server ends the old ones before its answer is here, so any other request it refuses meanwhile waits for
+  /// the new ones and is run again with them, rather than taking the session for over. [request] itself is run once.
+  Future<T> callReplacing<T>(Future<T> Function(String token) request, {required KmTokens? Function(T answer) tokensOf}) async {
+    await _live();
+    return holder._whileReplacing(() async {
+      final answer = await request(session.tokens.access);
+      final tokens = tokensOf(answer);
+      if (tokens != null) await holder._replace(tokens);
+      return answer;
+    });
+  }
+
+  /// The session, renewed first when its access token is about to end.
+  Future<KmSession> _live() async {
+    final used = session;
+    if (clock().millisecondsSinceEpoch + margin.inMilliseconds >= used.tokens.accessExpiresAt) {
+      await holder._renew(api, server, used, clock);
+    }
+    return session;
+  }
 }
 
 /// No first byte came within [KmApi.firstByte].

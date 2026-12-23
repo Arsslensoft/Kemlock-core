@@ -747,7 +747,7 @@ class KmHost implements KemlockBackend {
     }
   }
 
-  /// Completes once no renewal of a session is under way, what it saves included; never throws. A lock that can wait
+  /// Completes once no renewal or replacement of a session's tokens is under way, what it saves included; never throws. A lock that can wait
   /// calls it before the session's key is wiped.
   Future<void> settle() async {
     await Future.wait([for (final holder in _holders.values) ?holder.renewing?.catchError((Object _) {})]);
@@ -763,7 +763,8 @@ class KmHost implements KemlockBackend {
       }
     }
 
-    // A renewal under way finishes before its client closes: cut off, it would leave a used token behind
+    // A renewal under way finishes before its client closes: cut off, it would leave a used token behind. So does a
+    // password change, whose answer holds the only tokens that still work
     if (_holders.values.every((holder) => holder.renewing == null)) {
       close();
     } else {

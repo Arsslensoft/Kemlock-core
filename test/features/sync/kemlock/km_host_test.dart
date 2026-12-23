@@ -168,6 +168,87 @@ void main() {
       expect(heldAtClose.first, isNot(before), reason: 'the renewed session was sealed when the client closed');
     });
 
+    test('a lock while a password change is out lets it finish, and keeps the tokens it gives', () async {
+      final rig = await _rig();
+      final out = Completer<void>();
+      final answer = Completer<void>();
+      final heldAtClose = <String>[];
+      rig.server.respond = (request) async {
+        if (!request.url.path.endsWith('/account/password')) return rig.server.handle(request);
+        out.complete();
+        await answer.future;
+        return http.Response('{"tokens":{"accessToken":"a9","expiresIn":300,"refreshToken":"r9","refreshExpiresIn":3000}}', 200);
+      };
+      final host = KmHost(
+        values: rig.values,
+        clientFor: (pin) => _Closing(rig.server.client, () => heldAtClose.add(rig.session.tokens.refresh)),
+        proofsFor: (session) async => KmDpop(rig.key),
+      );
+      final change = host.withAccount(
+        kmTarget,
+        (connection, account) => connection.callReplacing(
+          (token) => connection.api.call('PUT', connection.server, '/account/password', token: token, body: const {}),
+          tokensOf: (answer) => KmTokens.fromResponse(answer!['tokens']! as Map<String, Object?>, 0),
+        ),
+      );
+      await out.future;
+
+      host.dispose();
+      var settled = false;
+      final settling = host.settle().then((_) => settled = true);
+      await pumpEventQueue();
+      expect(settled, isFalse);
+      expect(heldAtClose, isEmpty);
+      answer.complete();
+      await settling;
+      await change;
+
+      expect(rig.session.tokens.refresh, 'r9');
+      expect(heldAtClose, everyElement('r9'));
+      expect(heldAtClose, isNotEmpty);
+    });
+
+    test('tokens that come after a sign-out are not put back, nor over a new sign-in', () async {
+      for (final signedInAnew in [false, true]) {
+        final rig = await _rig();
+        final old = rig.session;
+        final change = rig.host.withAccount(
+          kmTarget,
+          (connection, account) => connection.callReplacing((token) async {
+            if (signedInAnew) {
+              const other = KmTokens(access: 'a5', refresh: 'r5', accessExpiresAt: 1 << 50, refreshExpiresAt: 1 << 50);
+              await rig.values.save(keyKemlockSession, old.withTokens(other).toJson());
+            } else {
+              await rig.values.save(keyKemlockSession, null);
+            }
+            return null;
+          }, tokensOf: (_) => const KmTokens(access: 'a9', refresh: 'r9', accessExpiresAt: 1 << 50, refreshExpiresAt: 1 << 50)),
+        );
+        await change;
+
+        if (signedInAnew) {
+          expect(rig.session.tokens.refresh, 'r5');
+        } else {
+          expect(await rig.values.load(keyKemlockSession), isNull);
+        }
+      }
+    });
+
+    test('tokens that come for a session marked as ended put an end to that', () async {
+      final rig = await _rig();
+      final old = rig.session;
+      await rig.host.withAccount(
+        kmTarget,
+        (connection, account) => connection.callReplacing((token) async {
+          await rig.values.save(keyKemlockSession, {...old.toJson(), endedKey: 'signed-out'});
+          return null;
+        }, tokensOf: (_) => const KmTokens(access: 'a9', refresh: 'r9', accessExpiresAt: 1 << 50, refreshExpiresAt: 1 << 50)),
+      );
+
+      expect(rig.session.tokens.refresh, 'r9');
+      expect(rig.session.extra[endedKey], isNull);
+    });
+
     test('a run started again after a lost connection uses the renewed session, not the token it spent', () async {
       final rig = await _rig(accessExpiresAt: 0);
       var lost = false;

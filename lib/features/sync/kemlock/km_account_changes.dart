@@ -614,23 +614,20 @@ class KmAccountChanges {
     _needsProof(profile, proof);
     final reauth = await proveCurrent(profile, current, secretKey: secretKey);
     final credential = await newCredential(profile, account, next, secretKey: secretKey, provedSecretKeyVersion: reauth.secretKeyVersion);
-    final Map<String, Object?> answer;
+    final body = {...reauth.body, ...credential, 'signOutOthers': signOutOthers, 'proof': ?_proofOf(proof)};
     try {
-      answer = await _call(
-        'PUT',
-        '/account/password',
-        body: {...reauth.body, ...credential, 'signOutOthers': signOutOthers, 'proof': ?_proofOf(proof)},
+      await connection.callReplacing<Map<String, Object?>?>(
+        (token) => _api.call('PUT', _server, '/account/password', token: token, body: body),
+        tokensOf: (answer) => switch (answer?['tokens']) {
+          final Map<String, Object?> tokens => KmTokens.fromResponse(tokens, clock().millisecondsSinceEpoch),
+          _ => null,
+        },
       );
     } on KmError catch (e) {
       if (e.problem == KmProblem.network && !e.handshakeFailed) {
         throw const KmAccountError(KmAccountIssue.unconfirmed, detail: 'no answer to the password change');
       }
       throw _wrongPassword(e) ?? e;
-    }
-    final tokens = answer['tokens'];
-    if (tokens is Map<String, Object?>) {
-      final kept = KmTokens.fromResponse(tokens, clock().millisecondsSinceEpoch);
-      await connection.replaceTokens(kept);
     }
   }
 
