@@ -428,8 +428,7 @@ class Phone {
         for (final login in doc.logins) login.id: [...?login.websites, for (final rule in login.uris ?? const <WebsiteRule>[]) rule.uri],
         for (final code in doc.accounts) code.id: [...?code.websites, for (final rule in code.uris ?? const <WebsiteRule>[]) rule.uri],
       },
-      // Less the items of shared spaces, which a run of the person's own vault only sets aside
-      'skipped': skipped - cache.items.values.where((item) => item.foreign).length,
+      'skipped': skipped,
       'held': held,
       // What the run keeps but does not show: a shape this version can't read, or a write it does not trust
       'unread': [

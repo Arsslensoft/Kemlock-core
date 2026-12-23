@@ -651,7 +651,7 @@ void main() {
 
       final result = await phone.run();
 
-      expect(result.skipped, 1);
+      expect(result.skipped, 0, reason: 'a space’s item is read by the space’s own run, so nothing is left out');
       expect(phone.ids, isEmpty);
       expect(phone.cache.items[_c]!.heldSince, isNull, reason: 'not this vault’s to hold');
       expect(KmScopeSync.heldIn(phone.cache), isEmpty);

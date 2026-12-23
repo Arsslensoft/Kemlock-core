@@ -566,7 +566,10 @@ class KmScopeSync {
         files == null ? state.extra : kmWithUnsentFiles(kmWithRefusedFiles(state.extra, files.refused), files.unsent),
         blocked,
       ),
-      skipped: work.items.values.where((item) => item.kind != KmKind.spaceAnchors && (item.opaque || item.heldSince != null)).length,
+      // Not a shared space's items, which the server lists here too: the space's own run reads them
+      skipped: work.items.values
+          .where((item) => !item.foreign && item.kind != KmKind.spaceAnchors && (item.opaque || item.heldSince != null))
+          .length,
     );
   }
 
