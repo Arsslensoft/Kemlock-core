@@ -105,10 +105,30 @@ void main() {
     expect((await check(state, bob, 2, held: record(1))).problem, SpaceManifestProblem.signerNotAllowed);
   });
 
-  test('a signer since made view-only is taken for the bytes already verified alone', () async {
-    final state = (withBob(CollectionPermission.edit)..grant(alice, everyone, 'user:${bob.id}', CollectionPermission.view)).state;
-    expect((await check(state, bob, 2, held: record(2))).problem, isNull);
+  test('a writer since made view-only does not freeze the space, and their manifest is told apart', () async {
+    final chain = withBob(CollectionPermission.edit)..grant(alice, everyone, 'user:${bob.id}', CollectionPermission.view);
+    expect(chain.state.member(bob.id)!.formerBundle!.bytes, bob.bundle.bytes);
+
+    expect((await check(chain.state, bob, 2, held: record(2))).byFormer, isFalse);
+    for (final held in [record(2), null]) {
+      final checked = await check(chain.state, bob, 3, held: held);
+      expect(checked.problem, isNull);
+      expect(checked.byFormer, isTrue);
+    }
+
+    // Removing them afterwards keeps what they were
+    chain.remove(alice, bob, replace: keys);
+    expect(chain.state.member(bob.id)!.formerWriter, isTrue);
+    expect((await check(chain.state, bob, 3, held: record(2))).problem, isNull);
+  });
+
+  test('a writer made view-only signs nothing new once the space key is replaced', () async {
+    final state =
+        (withBob(CollectionPermission.edit)
+              ..grant(alice, everyone, 'user:${bob.id}', CollectionPermission.view)
+              ..keys(alice, keys))
+            .state;
+
     expect((await check(state, bob, 3, held: record(2))).problem, SpaceManifestProblem.signerNotAllowed);
-    expect((await check(state, bob, 3)).problem, SpaceManifestProblem.signerNotAllowed);
   });
 }

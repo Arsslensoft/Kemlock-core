@@ -1608,4 +1608,29 @@ void main() {
 
     expect(result.doc.logins.single.password, 'pw-new');
   });
+
+  test('a writer since made view-only leaves the space syncing, with what only their manifest vouches for held', () async {
+    final rig = await newRig();
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.edit);
+    final mine = kmItemId(uuid(0x149), rig.owner);
+    final theirs = kmItemId(uuid(0x14a), rig.owner);
+    final a = await rig.sealLogin(_login(uuid(0x149), name: 'Mail', password: 'pw-1'), revision: 1);
+    final b = await rig.sealLogin(_login(uuid(0x14a), name: 'Bank', password: 'pw-bob'), revision: 1);
+    rig.server.putSealed(id: mine, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
+    rig.server.putSealed(id: theirs, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: b);
+    await signStored(rig, mine, alice, aliceSig1Priv);
+    await signStored(rig, theirs, bob, bobSig1Priv);
+    rig.server.setManifest(bob, 1, [
+      ServerItemState.live(itemId: uuidBytes(mine), revision: 1, ciphertext: a.ciphertext),
+      ServerItemState.live(itemId: uuidBytes(theirs), revision: 1, ciphertext: b.ciphertext),
+    ]);
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.view);
+
+    for (var run = 0; run < 2; run++) {
+      final result = await rig.runSync();
+
+      expect(result.doc.logins.map((login) => login.password), ['pw-1']);
+      expect(rig.cache.items[theirs]!.heldSince, isNotNull);
+    }
+  });
 }

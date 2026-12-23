@@ -254,6 +254,9 @@ const _plainKey = 'plain';
 /// only the records after it.
 const _chainStateKey = 'chainState';
 
+/// The key of the mark, beside the cached manifest, that a former writer signed it ([SpaceManifestCheck.byFormer]).
+const _formerManifestKey = 'manifestByFormer';
+
 class _Write {
   _Write({required this.id, required this.kind, required this.collection, required this.revision, this.expected, this.json, this.plain});
 
@@ -1158,7 +1161,7 @@ class KmSpaceSync {
     final keyring = await _openKeyring(chain, me.id);
     try {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
-      final check = KmCache();
+      final check = KmCache(extra: {});
       final served = <String, KmWireItem>{};
       await _pull(check, crypto, chain, now, served: served);
       await _checkPulled(check, KmCache(), crypto, chain, now, now, served: served);
@@ -1924,6 +1927,7 @@ class KmSpaceSync {
       deleted: stored.deleted,
       answer: answer,
       crypto: manifestCrypto,
+      recordByFormer: stored.extra[_formerManifestKey] == true,
     );
     if (check.problem != null) {
       throw SpaceSyncError(SpaceSyncIssue.older, manifest: check.problem, detail: check.detail);
@@ -1966,6 +1970,7 @@ class KmSpaceSync {
     if (check.newer && fetched != null) {
       work.manifest = fetched.manifest;
       work.manifestSignature = fetched.signature;
+      _noteSigner(work, byFormer: check.byFormer);
     }
     var hasUnlisted = false;
     for (final finding in check.findings) {
@@ -1980,11 +1985,21 @@ class KmSpaceSync {
           verdict = ItemVerdict.expected;
         }
         final extra = Map<String, Object?>.of(existing.extra)..remove(_refusedListedKey);
-        existing = existing.withExtra({...extra, if (listed) _refusedListedKey: true});
+        existing = existing.withExtra({...extra, if (listed && !check.byFormer) _refusedListedKey: true});
         work.items[id] = existing;
       }
       final serverHeld = staged != null ? staged.extra[_heldKey] == true : existing?.extra[_heldKey] == true;
       final copy = staged ?? existing;
+      // A former writer's listing vouches for what this phone accepted already, and for a write a member who may write now
+      // signed. Anything else it lists is held, which never stops the run
+      if (check.byFormer &&
+          !serverHeld &&
+          copy != null &&
+          (verdict == ItemVerdict.expected || verdict == ItemVerdict.sibling) &&
+          !_holds(_acceptedItem(existing), staged) &&
+          !await _signedCopy(chain, served[id], copy, _acceptedItem(existing))) {
+        verdict = ItemVerdict.unlisted;
+      }
       if (verdict == ItemVerdict.unlisted && !serverHeld && copy != null) {
         if (work.isOwn(id, copy, check.manifest) ||
             (!madeAgain.contains(id) &&
@@ -2021,21 +2036,22 @@ class KmSpaceSync {
     return healed;
   }
 
-  /// Whether [wire] is the write [copy] holds, newer than what the manifest lists ([entry]), signed as it is by a member who
-  /// may make it: confirmed, with edit on its collection and on the one of the [accepted] copy, under the key the chain
-  /// records for them. Another copy at the listed revision is a swap, whoever signed it, and an item that doesn't open never
-  /// takes the place of one that did.
-  Future<bool> _signedUnlisted(SpaceState chain, KmWireItem? wire, KmCachedItem copy, KmCachedItem? accepted, ManifestEntry? entry) async {
-    if (wire == null || wire.held || (entry != null && entry.revision >= wire.revision)) {
+  /// Whether the copy just read ([staged], null when none was) is the one this phone [accepted].
+  bool _holds(KmCachedItem? accepted, KmCachedItem? staged) =>
+      accepted != null && (staged == null || (accepted.revision == staged.revision && accepted.hash == staged.hash));
+
+  /// Whether [wire] is the write [copy] holds, not behind the [accepted] copy, and signed by a member who may make it.
+  Future<bool> _signedCopy(SpaceState chain, KmWireItem? wire, KmCachedItem copy, KmCachedItem? accepted) async {
+    if (wire == null || wire.held || (accepted != null && accepted.revision >= wire.revision)) {
       return false;
     }
     final sum = wire.deleted ? '' : b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
-    if (copy.revision != wire.revision ||
-        copy.hash != sum ||
-        copy.extra[_unacceptedKey] == true ||
-        (!wire.deleted && copy.opaque && accepted?.entry != null)) {
-      return false;
-    }
+    return copy.revision == wire.revision && copy.hash == sum && await _signedByWriter(chain, wire, accepted);
+  }
+
+  /// Whether [wire] carries the write signature of a member who may make that write now: confirmed, with edit on its
+  /// collection and on the one of the [accepted] copy, under the key the chain records for them.
+  Future<bool> _signedByWriter(SpaceState chain, KmWireItem wire, KmCachedItem? accepted) async {
     final from = accepted?.extra[_collectionKey] as String?;
     final collection = wire.collectionId ?? from;
     final writer = wire.writer;
@@ -2051,6 +2067,33 @@ class KmSpaceSync {
       return false;
     }
     return kmVerifyItemWrite(wire, publicKey: bundle.sig1PublicKey, owner: owner.toWire(), collectionId: collection);
+  }
+
+  /// Whether [wire] is the write [copy] holds, newer than what the manifest lists ([entry]), signed as it is by a member who
+  /// may make it: confirmed, with edit on its collection and on the one of the [accepted] copy, under the key the chain
+  /// records for them. Another copy at the listed revision is a swap, whoever signed it, and an item that doesn't open never
+  /// takes the place of one that did.
+  Future<bool> _signedUnlisted(SpaceState chain, KmWireItem? wire, KmCachedItem copy, KmCachedItem? accepted, ManifestEntry? entry) async {
+    if (wire == null || wire.held || (entry != null && entry.revision >= wire.revision)) {
+      return false;
+    }
+    final sum = wire.deleted ? '' : b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
+    if (copy.revision != wire.revision ||
+        copy.hash != sum ||
+        copy.extra[_unacceptedKey] == true ||
+        (!wire.deleted && copy.opaque && accepted?.entry != null)) {
+      return false;
+    }
+    return _signedByWriter(chain, wire, accepted);
+  }
+
+  /// Notes beside the manifest [work] now holds whether a former writer signed it, which every later run must know.
+  void _noteSigner(KmCache work, {required bool byFormer}) {
+    if (byFormer) {
+      work.extra[_formerManifestKey] = true;
+    } else if (work.extra.containsKey(_formerManifestKey)) {
+      work.extra.remove(_formerManifestKey);
+    }
   }
 
   /// [_checkManifest] of what [_pull] just read. The items and the manifest are two reads: what another member writes and
@@ -2187,7 +2230,8 @@ class KmSpaceSync {
   /// keeps the entry the last verified manifest had for it, so a device that has that revision doesn't find it unlisted.
   Future<void> _signManifest(KmCache work) async {
     final record = _record(work);
-    final previous = record?.manifest;
+    // What a former writer's manifest lists is never signed on: only what this phone accepted is
+    final previous = work.extra[_formerManifestKey] == true ? null : record?.manifest;
     final manifest = buildSpaceManifest(
       owner: owner,
       counter: (record?.counter ?? 0) + 1,
@@ -2205,6 +2249,7 @@ class KmSpaceSync {
     }
     work.manifest = manifest.bytes;
     work.manifestSignature = signature;
+    _noteSigner(work, byFormer: false);
   }
 
   // ─── The diff and the batches ──────────────────────────────────────────

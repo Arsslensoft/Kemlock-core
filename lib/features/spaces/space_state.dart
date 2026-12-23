@@ -63,7 +63,7 @@ final class SpaceMember {
     this.rekeySeq,
     this.formerBundle,
     this.formerWriter = false,
-    this.formerReplaced = false,
+    this.replacedKeys,
   });
 
   /// The account id.
@@ -87,19 +87,22 @@ final class SpaceMember {
   /// fingerprint, the old key vouched for it.
   final int? rekeySeq;
 
-  /// The bundle the chain recorded for them before they were last removed, kept through a later invitation. It verifies
-  /// only what they signed while they were a member: no record of the chain, no seal and no new write ([bundle] is what
-  /// those go by, and it is null for a removed member).
+  /// The bundle they signed with while they could write, once that ended: kept when a record took their last edit right
+  /// or removed them, through a later removal or invitation. It verifies only a manifest they may have signed then: no
+  /// record of the chain, no seal and no new write ([bundle] is what those go by, and it is null for a removed member).
   final KeyBundle? formerBundle;
 
-  /// Whether they had edit on a collection when they were removed, and so may have signed the manifest the space was left
-  /// with.
+  /// Whether they ever lost edit on their last collection, or were removed holding it, and so may have signed the
+  /// manifest the space was left with.
   final bool formerWriter;
 
-  /// Whether the space key was replaced since that removal. The server takes a manifest again from then on, so
-  /// [formerBundle] vouches for none that a device doesn't hold yet, and a later removal marking the keys again changes
-  /// nothing of that.
-  final bool formerReplaced;
+  /// Set once the space key was replaced after that: for each collection then in the space, the first key version made by
+  /// the replacement or after it. A collection made later is not in it. A later removal marking the keys again changes
+  /// nothing of it.
+  final Map<String, int>? replacedKeys;
+
+  /// Whether the space key was replaced since they could last write.
+  bool get formerReplaced => replacedKeys != null;
 
   bool get isConfirmed => status == MemberStatus.confirmed;
 
@@ -118,10 +121,10 @@ final class SpaceMember {
     rekeySeq: rekeySeq,
     formerBundle: formerBundle,
     formerWriter: formerWriter,
-    formerReplaced: formerReplaced,
+    replacedKeys: replacedKeys,
   );
 
-  SpaceMember _afterSpaceKeyReplaced() => SpaceMember(
+  SpaceMember _withFormer(KeyBundle? former, bool writer, Map<String, int>? replaced) => SpaceMember(
     id: id,
     role: role,
     status: status,
@@ -131,9 +134,9 @@ final class SpaceMember {
     bundleSignature: bundleSignature,
     confirmation: confirmation,
     rekeySeq: rekeySeq,
-    formerBundle: formerBundle,
-    formerWriter: formerWriter,
-    formerReplaced: true,
+    formerBundle: former,
+    formerWriter: writer,
+    replacedKeys: replaced,
   );
 }
 
@@ -223,7 +226,7 @@ const maxCollectionGrants = 1000;
 /// [SpaceState] holds, to [SpaceState.apply], or to the authority and signature checks of `space_verify.dart`: a state stored
 /// under another version isn't used, and its chain is verified from the first record again (docs/crypto.md, "Incremental
 /// verification").
-const spaceStateVersion = 1;
+const spaceStateVersion = 2;
 
 Never _invalid(String why) => throw ChainRefusal(ChainProblem.invalid, why);
 
@@ -303,7 +306,7 @@ final class SpaceState {
           'rekeySeq': member.rekeySeq,
           'formerBundle': _text(member.formerBundle?.bytes),
           'formerWriter': member.formerWriter,
-          'formerReplaced': member.formerReplaced,
+          'replacedKeys': member.replacedKeys,
         },
     ],
     'collections': [
@@ -404,7 +407,9 @@ final class SpaceState {
             rekeySeq: member['rekeySeq'] as int?,
             formerBundle: bundle(member['formerBundle']),
             formerWriter: member['formerWriter']! as bool,
-            formerReplaced: member['formerReplaced']! as bool,
+            replacedKeys: member['replacedKeys'] == null
+                ? null
+                : {for (final entry in map(member['replacedKeys']).entries) entry.key: entry.value! as int},
           ),
       }
       .._collections = {
@@ -801,6 +806,17 @@ final class SpaceState {
         next._fence(readFence(body));
     }
     next._afterKind(this, entry, probe: probe);
+    // The records that can take edit away from a member who stays
+    const takesEdit = {
+      ChainKind.grant,
+      ChainKind.ungrant,
+      ChainKind.collectionDelete,
+      ChainKind.groupMembers,
+      ChainKind.groupDelete,
+    };
+    if (takesEdit.contains(entry.kind)) {
+      next._keepFormerWriters(this);
+    }
     next._headSeq = entry.seq;
     next._headHash = entry.hashed;
     next._epoch = entry.epoch;
@@ -933,7 +949,7 @@ final class SpaceState {
         custom: Set.unmodifiable(body.custom),
         formerBundle: existing?.formerBundle,
         formerWriter: existing?.formerWriter ?? false,
-        formerReplaced: existing?.formerReplaced ?? false,
+        replacedKeys: existing?.replacedKeys,
       ),
     };
     for (final grant in body.grants) {
@@ -982,7 +998,7 @@ final class SpaceState {
         confirmation: MemberConfirmation(by: entry.by, statement: body.statement, signature: body.statementSignature, seq: entry.seq),
         formerBundle: target.formerBundle,
         formerWriter: target.formerWriter,
-        formerReplaced: target.formerReplaced,
+        replacedKeys: target.replacedKeys,
       ),
     };
   }
@@ -1013,7 +1029,7 @@ final class SpaceState {
         rekeySeq: entry.seq,
         formerBundle: me.formerBundle,
         formerWriter: me.formerWriter,
-        formerReplaced: me.formerReplaced,
+        replacedKeys: me.replacedKeys,
       ),
     };
   }
@@ -1042,9 +1058,11 @@ final class SpaceState {
       _invalid('${body.member} is not in the space');
     }
     // The record keeps nothing else of them: no role, no grant and no group, and no bundle but the former one, which only
-    // verifies what they signed before. What they could write is read before their grants go
+    // verifies what they signed before. What they could write is read before their grants go. One who lost their last edit
+    // earlier stays the former writer they were then
     final last = target.bundle;
-    final wrote = _collections.keys.any((collection) => accessOf(body.member, collection)?.edit ?? false);
+    final writes = last != null && _writes(body.member);
+    final former = writes || !target.formerWriter ? last ?? target.formerBundle : target.formerBundle;
     _members = {
       ..._members,
       body.member: SpaceMember(
@@ -1052,9 +1070,9 @@ final class SpaceState {
         role: SpaceRole.member,
         status: MemberStatus.removed,
         invitedBy: target.invitedBy,
-        formerBundle: last ?? target.formerBundle,
-        formerWriter: last == null ? target.formerWriter : wrote,
-        formerReplaced: last == null && target.formerReplaced,
+        formerBundle: former,
+        formerWriter: writes || target.formerWriter,
+        replacedKeys: writes ? null : target.replacedKeys,
       ),
     };
     final user = Grantee.user(body.member).wire;
@@ -1326,9 +1344,6 @@ final class SpaceState {
       if (key.isSpace) {
         _spaceKeyVersion = commitment.version;
         _spaceKeyMarked = false;
-        _members = {
-          for (final MapEntry(:key, :value) in _members.entries) key: value.formerBundle == null ? value : value._afterSpaceKeyReplaced(),
-        };
       } else {
         _collections = {
           ..._collections,
@@ -1338,6 +1353,38 @@ final class SpaceState {
     }
     if (names != null) {
       _applyNames(names);
+    }
+    if (replacesSpace) {
+      _noteReplaced({
+        for (final commitment in body.rotate)
+          if (!commitment.key.isSpace) commitment.key.collection!,
+      });
+    }
+  }
+
+  /// The space key was replaced, with the keys of the collections [rotated]: every former writer who had none noted gets
+  /// the first version of each collection's key made from here on.
+  void _noteReplaced(Set<String> rotated) {
+    final since = {
+      for (final collection in _collections.values)
+        collection.id: rotated.contains(collection.id) ? collection.keyVersion : collection.keyVersion + 1,
+    };
+    _members = {
+      for (final MapEntry(:key, :value) in _members.entries)
+        key: !value.formerWriter || value.replacedKeys != null ? value : value._withFormer(value.formerBundle, true, since),
+    };
+  }
+
+  /// Whether [member] has edit on a collection through a grant.
+  bool _writes(String member) => _collections.keys.any((collection) => accessOf(member, collection)?.edit ?? false);
+
+  /// Keeps, for each confirmed member the record took the last edit from, the bundle they could sign the manifest with, as
+  /// for a removed writer: the manifest they signed last may be the only one the space has.
+  void _keepFormerWriters(SpaceState before) {
+    for (final member in _members.values.toList()) {
+      if (member.isConfirmed && before._writes(member.id) && !_writes(member.id)) {
+        _members = {..._members, member.id: member._withFormer(member.bundle, true, null)};
+      }
     }
   }
 
