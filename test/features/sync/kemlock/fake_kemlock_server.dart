@@ -450,7 +450,7 @@ class FakeKemlockServer {
     if (refresh != null && _used.contains(refresh)) {
       _refreshTokens.clear();
       _accessTokens.clear();
-      return problem(401, 'session-ended', extra: {'reason': 'refresh-reuse'});
+      return problem(401, 'session-ended', extra: {'reason': 'refresh-token-reuse'});
     }
     final bound = _refreshTokens.remove(refresh);
     if (bound == null || (checkTokens && bound != proof)) return problem(401, 'unauthorized');

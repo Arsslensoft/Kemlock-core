@@ -446,12 +446,12 @@ void main() {
     });
 
     test('a session that ended says why', () async {
-      final api = _api((_) async => _problem(401, 'session-ended', {'reason': 'refresh-reuse'}));
+      final api = _api((_) async => _problem(401, 'session-ended', {'reason': 'refresh-token-reuse'}));
 
       await expectLater(
         api.refresh(_server, 'r'),
         throwsA(
-          isA<KmError>().having((e) => e.problem, 'problem', KmProblem.sessionEnded).having((e) => e.reason, 'reason', 'refresh-reuse'),
+          isA<KmError>().having((e) => e.problem, 'problem', KmProblem.sessionEnded).having((e) => e.reason, 'reason', 'refresh-token-reuse'),
         ),
       );
     });
@@ -623,12 +623,12 @@ void main() {
     });
 
     test('a session the server ended by reuse says so', () async {
-      final api = _api((_) async => _problem(401, 'session-ended', {'reason': 'refresh-reuse'}));
+      final api = _api((_) async => _problem(401, 'session-ended', {'reason': 'refresh-token-reuse'}));
       final connection = KmConnection(api: api, server: _server, session: session(), save: (_) async {});
 
       await expectLater(
         connection.call((token) => api.sync(_server, token)),
-        throwsA(isA<KmError>().having((e) => e.reason, 'reason', 'refresh-reuse')),
+        throwsA(isA<KmError>().having((e) => e.reason, 'reason', 'refresh-token-reuse')),
       );
     });
 

@@ -107,6 +107,15 @@ void main() {
       expect(rig.session.tokens.accessExpiresAt, greaterThan(0));
     });
 
+    test('a sync and another call that find the token ended renew it once, not twice', () async {
+      final rig = await _rig(accessExpiresAt: 0);
+
+      await Future.wait([_sync(rig), rig.host.withAccount(kmTarget, (connection, account) => connection.call((token) async => token))]);
+
+      expect(rig.server.requests.where((request) => request.url.path.endsWith('/auth/token')), hasLength(1));
+      expect(rig.session.extra[endedKey], isNull);
+    });
+
     test('with no session sealed, the phone says it is signed out', () async {
       final rig = await _rig();
       rig.values.remove(keyKemlockSession);
@@ -153,8 +162,8 @@ void main() {
           deviceKey: replay.deviceKey,
         ).toJson(),
       );
-      await expectLater(_sync(rig), throwsA(isA<KmError>().having((e) => e.reason, 'reason', 'refresh-reuse')));
-      expect(rig.session.extra[endedKey], 'refresh-reuse');
+      await expectLater(_sync(rig), throwsA(isA<KmError>().having((e) => e.reason, 'reason', 'refresh-token-reuse')));
+      expect(rig.session.extra[endedKey], 'refresh-token-reuse');
     });
   });
 

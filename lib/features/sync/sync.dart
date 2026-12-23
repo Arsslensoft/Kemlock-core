@@ -336,7 +336,7 @@ SyncProblem problemOf(Object? error) => switch (error) {
     KmProblem.insecure => SyncProblem.insecure,
     KmProblem.address => SyncProblem.kemlockAddress,
     KmProblem.auth => SyncProblem.sessionEnded,
-    KmProblem.sessionEnded => reason == 'refresh-reuse' ? SyncProblem.sessionReused : SyncProblem.sessionEnded,
+    KmProblem.sessionEnded => reason == 'refresh-token-reuse' ? SyncProblem.sessionReused : SyncProblem.sessionEnded,
     // A run meets it only when it signs in again, on a replica: the person signs in again, with SSO
     KmProblem.ssoRequired => SyncProblem.sessionEnded,
     KmProblem.stale => SyncProblem.conflict,

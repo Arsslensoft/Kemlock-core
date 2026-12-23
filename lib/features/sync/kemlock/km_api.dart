@@ -112,7 +112,7 @@ class KmError implements Exception {
   /// The server's own words, for logs.
   final String? message;
 
-  /// For [KmProblem.sessionEnded]: why, as the server said (`refresh-reuse`, `signed-out`, …).
+  /// For [KmProblem.sessionEnded]: why, as the server said (`refresh-token-reuse`, `signed-out`, …).
   final String? reason;
 
   /// For [KmProblem.ssoRequired]: the space that requires single sign-on.
@@ -1310,28 +1310,139 @@ bool kmCarriesLoginState(Object? body) {
   return false;
 }
 
-/// Calls the API with a live access token: renews it when it is about to end, or when the server
-/// refuses it, and keeps each new session before the request that uses it, so a crash never leaves
-/// the phone holding a refresh token the server has already used (which ends the session).
-/// One renewal runs at a time: a second caller waits for it.
-class KmConnection {
-  KmConnection({required this.api, required this.server, required this._session, required this.save, this.clock = DateTime.now});
-
-  final KmApi api;
-  final Uri server;
+/// The tokens of one session on one server, shared by every connection to it, so one renewal runs at a time whoever
+/// asks. A refresh token is used once: two renewals of one token end the session (docs/api.md), so a host keeps one
+/// holder per server and hands it to each [KmConnection].
+///
+/// [load] reads the session as it is stored: it is read again before a renewal and before a request that the server
+/// refused is run again, since another host of the vault (a sign-out, a new sign-in, another isolate) may have
+/// written it. It answers null when the session was forgotten, and throws when it ended.
+class KmSessionHolder {
+  KmSessionHolder(this._session, {required this.save, this.load});
 
   /// Stores a session whose tokens were renewed, sealed, before it is used.
   final Future<void> Function(KmSession session) save;
-  final DateTime Function() clock;
+  final Future<KmSession?> Function()? load;
 
   KmSession _session;
   Future<void>? _renewing;
 
+  /// How often the tokens changed, so a slow read of the store doesn't put an older session back.
+  var _changes = 0;
+
   /// The session as it is now.
   KmSession get session => _session;
 
+  /// Takes what the store holds now, unless a renewal is writing it.
+  Future<void> reread() async {
+    final load = this.load;
+    if (load == null || _renewing != null) return;
+    final seen = _changes;
+    final stored = await load();
+    if (stored != null && seen == _changes && _renewing == null) _session = stored;
+  }
+
+  /// Replaces the tokens (as after a password change with `signOutOthers`, which revokes the old ones and answers new
+  /// ones). Saves the session before memory holds it, after any renewal in flight.
+  Future<void> replace(KmTokens tokens) {
+    final previous = _renewing;
+    return _run(() async {
+      if (previous != null) {
+        try {
+          await previous;
+        } catch (_) {
+          // An in-flight renewal of revoked tokens may fail once the server rotated them; the new ones replace it.
+        }
+      }
+      final next = _session.withTokens(tokens);
+      await save(next);
+      _take(next);
+    });
+  }
+
+  void _take(KmSession next) {
+    _session = next;
+    _changes++;
+  }
+
+  Future<void> _run(Future<void> Function() action) {
+    Future<void>? run;
+    run = action().whenComplete(() {
+      if (identical(_renewing, run)) _renewing = null;
+    });
+    return _renewing = run;
+  }
+
+  /// Renews the tokens whose access token [used] was about to end or was refused. Nothing is done when they were
+  /// renewed since, and a second caller waits for the renewal that runs.
+  Future<void> _renew(KmApi api, Uri server, KmSession used, DateTime Function() clock) {
+    if (_session.tokens.refresh != used.tokens.refresh) return Future.value();
+    return _renewing ?? _run(() => _doRenew(api, server, used, clock));
+  }
+
+  /// The stored session, with [KmError] `sessionEnded` when it was forgotten: a renewal then must not put it back.
+  Future<KmSession> _stored() async {
+    final load = this.load;
+    if (load == null) return _session;
+    final stored = await load();
+    if (stored == null) throw const KmError(KmProblem.sessionEnded, reason: 'signed-out');
+    return stored;
+  }
+
+  Future<void> _doRenew(KmApi api, Uri server, KmSession used, DateTime Function() clock) async {
+    final held = await _stored();
+    if (held.tokens.refresh != used.tokens.refresh) {
+      _take(held);
+      // Renewed elsewhere, and still good: nothing to renew
+      if (clock().millisecondsSinceEpoch + KmConnection.margin.inMilliseconds < held.tokens.accessExpiresAt) return;
+    }
+    final refresh = _session.tokens.refresh;
+    final KmTokens tokens;
+    try {
+      tokens = await api.refresh(server, refresh);
+    } on KmError catch (e) {
+      // A refresh token the server doesn't know is a session that is over
+      if (e.problem == KmProblem.auth) throw KmError(KmProblem.sessionEnded, status: e.status, message: e.message, reason: 'expired');
+      rethrow;
+    }
+    // Signed out or signed in again while the request was out: that session stands
+    final now = await _stored();
+    if (now.tokens.refresh != refresh) {
+      _take(now);
+      return;
+    }
+    final next = _session.withTokens(tokens);
+    await save(next);
+    _take(next);
+  }
+}
+
+/// Calls the API with a live access token: renews it when it is about to end, or when the server
+/// refuses it, and keeps each new session before the request that uses it, so a crash never leaves
+/// the phone holding a refresh token the server has already used (which ends the session).
+/// One renewal runs at a time for every connection of one [KmSessionHolder].
+class KmConnection {
+  KmConnection({
+    required this.api,
+    required this.server,
+    required KmSession session,
+    required Future<void> Function(KmSession session) save,
+    this.clock = DateTime.now,
+  }) : holder = KmSessionHolder(session, save: save);
+
+  /// A connection over [holder], which other connections to the same server share.
+  KmConnection.shared({required this.api, required this.server, required this.holder, this.clock = DateTime.now});
+
+  final KmApi api;
+  final Uri server;
+  final KmSessionHolder holder;
+  final DateTime Function() clock;
+
+  /// The session as it is now.
+  KmSession get session => holder.session;
+
   /// How long before an access token ends it is renewed.
-  static const _margin = Duration(seconds: 30);
+  static const margin = Duration(seconds: 30);
 
   /// Runs [request] with the access token. A token that ended, or that the server refuses with
   /// `WWW-Authenticate: DPoP error="invalid_token"`, is renewed once and the request is run again; a session the server ended
@@ -1340,64 +1451,22 @@ class KmConnection {
   /// [replay] false is a second guard for requests that carry a one-time login state or fresh proof (see
   /// [kmCarriesLoginState]): even with `invalid_token`, such a request is never replayed and its 401 is thrown as it is.
   Future<T> call<T>(Future<T> Function(String token) request, {bool replay = true}) async {
-    if (clock().millisecondsSinceEpoch + _margin.inMilliseconds >= _session.tokens.accessExpiresAt) await _renew(_session.tokens.refresh);
+    var used = session;
+    if (clock().millisecondsSinceEpoch + margin.inMilliseconds >= used.tokens.accessExpiresAt) {
+      await holder._renew(api, server, used, clock);
+      used = session;
+    }
     try {
-      return await request(_session.tokens.access);
+      return await request(used.tokens.access);
     } on KmError catch (e) {
       if (!replay || e.problem != KmProblem.auth || e.status != 401 || !e.invalidToken) rethrow;
-      await _renew(_session.tokens.refresh);
-      return request(_session.tokens.access);
+      await holder._renew(api, server, used, clock);
+      return request(session.tokens.access);
     }
   }
 
-  /// Replaces the live session's tokens (as after a password change with `signOutOthers`, which revokes the old ones and answers
-  /// new ones). Saves the updated session before updating memory, serialized with any in-flight token renewal.
-  Future<void> replaceTokens(KmTokens tokens) {
-    final previous = _renewing;
-    Future<void>? run;
-    run = _doReplaceTokens(previous, tokens).whenComplete(() {
-      if (identical(_renewing, run)) _renewing = null;
-    });
-    return _renewing = run;
-  }
-
-  Future<void> _doReplaceTokens(Future<void>? previous, KmTokens tokens) async {
-    if (previous != null) {
-      try {
-        await previous;
-      } catch (_) {
-        // An in-flight renewal of revoked tokens may fail once the server rotated them; the new tokens replace it either way.
-      }
-    }
-    final next = _session.withTokens(tokens);
-    await save(next);
-    _session = next;
-  }
-
-  Future<void> _renew(String refreshToken) {
-    // A renewal that already ran for this token is not run again
-    if (_session.tokens.refresh != refreshToken) return Future.value();
-    final existing = _renewing;
-    if (existing != null) return existing;
-    Future<void>? run;
-    run = _doRenew(refreshToken).whenComplete(() {
-      if (identical(_renewing, run)) _renewing = null;
-    });
-    return _renewing = run;
-  }
-
-  Future<void> _doRenew(String refreshToken) async {
-    try {
-      final tokens = await api.refresh(server, refreshToken);
-      final next = _session.withTokens(tokens);
-      await save(next);
-      _session = next;
-    } on KmError catch (e) {
-      // A refresh token the server doesn't know is a session that is over
-      if (e.problem == KmProblem.auth) throw KmError(KmProblem.sessionEnded, status: e.status, message: e.message, reason: 'expired');
-      rethrow;
-    }
-  }
+  /// [KmSessionHolder.replace].
+  Future<void> replaceTokens(KmTokens tokens) => holder.replace(tokens);
 }
 
 /// No first byte came within [KmApi.firstByte].

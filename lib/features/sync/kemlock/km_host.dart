@@ -10,7 +10,7 @@
 /// - [KmHost.sync] opens them, renews the access token when it ends (each new
 ///   session is sealed before the request that uses it, so a crash never leaves
 ///   the phone holding a refresh token the server has used), and runs the
-///   sync. When the server ends the session, the phone records why and says so
+///   sync. Every connection of one host shares one renewal per server. When the server ends the session, the phone records why and says so
 ///   at every run until the person signs in again; every entry stays.
 ///
 /// Pure Dart, no Flutter.
@@ -151,6 +151,10 @@ class KmHost implements KemlockBackend {
   /// The sessions the replicas gave this device when it signed in there with its key. They are kept in memory
   /// only: a restart signs in again, with no password, and the home's stored session is never touched.
   final _replicas = <String, KmSession>{};
+
+  /// The tokens of each server, shared by every connection this host makes to it: one renewal at a time, since a
+  /// refresh token used twice ends the session.
+  final _holders = <String, KmSessionHolder>{};
 
   /// [target] with the server list this host learned from its home, when that is newer than the settings' own
   /// (the settings catch up through [onList]). A list learned for another account, or an older epoch, is not used.
@@ -346,7 +350,7 @@ class KmHost implements KemlockBackend {
     _clients.add(client);
     try {
       final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, clock: clock);
-      final connection = _connectionTo(failover, server, api, stored.session);
+      final connection = await _connectionTo(failover, server, api, stored.session);
       final url = Uri.parse(server.url);
       final crypto = stored.account.itemCrypto(accountSession);
       // Server matching only on the home and only when the person turned it on: a replica has its own switch, which
@@ -391,15 +395,31 @@ class KmHost implements KemlockBackend {
 
   /// A connection to [server]: the stored session on the home, whose renewals are sealed, and the replica's own,
   /// whose renewals stay in memory.
-  KmConnection _connectionTo(KmFailover failover, KemlockServer server, KmApi api, KmSession stored) {
+  Future<KmConnection> _connectionTo(KmFailover failover, KemlockServer server, KmApi api, KmSession stored) async {
     final onHome = server.url == failover.home.url;
-    return KmConnection(
-      api: api,
-      server: Uri.parse(server.url),
-      session: onHome ? stored : _replicas[server.url]!,
-      save: onHome ? (next) => values.save(keyKemlockSession, next.toJson()) : (next) async => _replicas[server.url] = next,
-      clock: clock,
-    );
+    final holder = _holderFor(server.url, onHome, onHome ? stored : _replicas[server.url]!);
+    await holder.reread();
+    return KmConnection.shared(api: api, server: Uri.parse(server.url), holder: holder, clock: clock);
+  }
+
+  /// The one holder of the session on [url]. Another account or device than it holds is another holder.
+  KmSessionHolder _holderFor(String url, bool onHome, KmSession session) {
+    final key = '$url|$onHome';
+    final held = _holders[key];
+    if (held != null && held.session.userId == session.userId && held.session.deviceId == session.deviceId) return held;
+    return _holders[key] = onHome
+        ? KmSessionHolder(session, save: (next) => values.save(keyKemlockSession, next.toJson()), load: _storedSession)
+        : KmSessionHolder(session, save: (next) async => _replicas[url] = next, load: () async => _replicas[url]);
+  }
+
+  /// The home's session as it is stored now, null when it was forgotten; a `sessionEnded` [KmError] when it ended.
+  Future<KmSession?> _storedSession() async {
+    final stored = await values.load(keyKemlockSession);
+    if (stored is! Map<String, Object?>) return null;
+    final session = KmSession.fromJson(stored);
+    final ended = session.extra[endedKey];
+    if (ended is String) throw KmError(KmProblem.sessionEnded, reason: ended);
+    return session;
   }
 
   /// Signs this device in on [server] with its device key, with no password. The home needs nothing: the stored
@@ -506,7 +526,7 @@ class KmHost implements KemlockBackend {
     try {
       if (!failover.onHome && _replicas[server.url] == null) await _signInTo(failover, server, stored.session, proofs);
       final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, clock: clock);
-      return await action(_connectionTo(failover, server, api, stored.session), stored.account);
+      return await action(await _connectionTo(failover, server, api, stored.session), stored.account);
     } finally {
       stored.account.wipeSecrets();
       client.close();
@@ -567,7 +587,8 @@ class KmHost implements KemlockBackend {
         final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, clock: clock);
         final base = Uri.parse(server.url);
         final upgrade = base.replace(path: '${base.path}/kem/v1/live');
-        return await _connectionTo(failover, server, api, stored.session).call((token) async {
+        final connection = await _connectionTo(failover, server, api, stored.session);
+        return await connection.call((token) async {
           final proof = await proofs.proof('GET', upgrade, accessToken: token);
           return KmLiveUpgrade(
             url: upgrade.replace(scheme: 'wss'),
@@ -584,7 +605,10 @@ class KmHost implements KemlockBackend {
     }
   }
 
-  Future<void> _end(KmSession session, String reason) {
+  /// Marks [session] as ended, unless the store holds another by now (signed in again, or signed out).
+  Future<void> _end(KmSession session, String reason) async {
+    final stored = await values.load(keyKemlockSession);
+    if (stored is! Map<String, Object?> || KmSession.fromJson(stored).tokens.refresh != session.tokens.refresh) return;
     final ended = KmSession(
       userId: session.userId,
       deviceId: session.deviceId,
@@ -592,7 +616,7 @@ class KmHost implements KemlockBackend {
       deviceKey: session.deviceKey,
       extra: {...session.extra, endedKey: reason},
     );
-    return values.save(keyKemlockSession, ended.toJson());
+    await values.save(keyKemlockSession, ended.toJson());
   }
 
   Future<({KmSession session, KmAccount account})> _load() async {
@@ -621,13 +645,13 @@ class KmHost implements KemlockBackend {
     final client = clientFor(server.pin);
     try {
       final url = Uri.parse(server.url);
-      final connection = KmConnection(
+      final connection = KmConnection.shared(
         api: KmApi(client, proofs: proofs, clock: clock),
         server: url,
-        session: stored,
-        save: (next) => values.save(keyKemlockSession, next.toJson()),
+        holder: _holderFor(server.url, true, stored),
         clock: clock,
       );
+      await connection.holder.reread();
       final auth = KmAuthApi(connection.api, clock: clock);
       await connection.call((token) => auth.signOutDevice(url, token, stored.deviceId));
     } finally {
