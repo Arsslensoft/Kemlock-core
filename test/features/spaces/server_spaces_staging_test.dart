@@ -146,6 +146,9 @@ class _FakeSpaceServer {
   /// Set while the server fails every manifest sent to it.
   bool failManifests = false;
 
+  /// Set while the server says after every page of changes that more follow.
+  bool endlessSync = false;
+
   /// How many times the report data was asked for, which this server fails unless [reportMeta] is set.
   int reportReads = 0;
 
@@ -274,7 +277,7 @@ class _FakeSpaceServer {
             if (since == null || item.seq > since) item.toJson(),
         ],
         'cursor': '$_seqCounter',
-        'more': false,
+        'more': endlessSync,
       });
     }
     if (request.method == 'POST' && path == '/kem/v1/items:batch') {
@@ -1971,5 +1974,13 @@ void main() {
 
     await rig.sync.keepReturned({bob.id});
     expect((await rig.runSync()).doc.logins, hasLength(1));
+  });
+
+  test('a server that says for ever that more changes follow is stopped', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x155));
+    rig.server.endlessSync = true;
+
+    await expectLater(rig.runSync(), throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.server)));
   });
 }

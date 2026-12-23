@@ -1957,6 +1957,8 @@ class KmSpaceSync {
       work.cursor = null;
       full = true;
     }
+    // The answer holds the whole account's changes: a server that never ends it, or sends more than a vault holds, is stopped
+    var guard = KmPageGuard();
     while (true) {
       final KmSyncPage? page;
       try {
@@ -1967,6 +1969,7 @@ class KmSpaceSync {
           since = null;
           work.cursor = null;
           full = true;
+          guard = KmPageGuard();
           continue;
         }
         rethrow;
@@ -1974,6 +1977,7 @@ class KmSpaceSync {
       if (page == null) {
         return;
       }
+      guard.check(page, since: since);
       for (final item in page.items) {
         // The vault's own items and the other spaces' come in the same answer
         if (item.owner == owner.toWire()) {
