@@ -827,7 +827,9 @@ Login _mergedLogin(Login kept, Map<String, String?> text, List<Login> all, List<
   );
   // With rules on any copy the result is read by its `uris`, so an address held in `urls` alone has to be among them
   final withRules = [kept, ...others].any((login) => login.uris != null);
-  final rules = mergeRules([for (final login in [kept, ...others]) withRules ? _addressRules(login) : login.rules]);
+  final rules = mergeRules([
+    for (final login in [kept, ...others]) withRules ? _addressRules(login) : login.rules,
+  ]);
   final sites = websitesOf(rules);
   out = out.copyWith(websites: sites.websites ?? unset, uris: sites.uris ?? unset);
   if (sites.uris == null && others.isNotEmpty) out = _joinedUrls(out, [kept, ...others]);
