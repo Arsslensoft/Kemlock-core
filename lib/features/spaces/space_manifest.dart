@@ -260,6 +260,12 @@ SpaceManifestCheck _refused(ManifestRecord? record, Owner owner, SpaceManifestPr
   detail: detail,
 );
 
+/// Whether [entry] names a live item without vouching for any copy of it: its hash is 32 zero bytes, which no ciphertext
+/// has. A signer writes one for what only a former writer's manifest lists and it doesn't hold itself. Left out, the item
+/// would drop from the space's list in silence; listed with the former writer's hash, the signer would vouch for content it
+/// never checked. A device that holds a copy it accepted at that revision takes it as listed, and signs next with its hash.
+bool isUnvouchedEntry(ManifestEntry entry) => !entry.deleted && entry.ciphertextHash.every((byte) => byte == 0);
+
 /// The manifest to sign: every item of the space in [items], whatever its collection, one entry each, above the
 /// highest [counter] this device saw. The caller leaves out the items it holds back as unlisted.
 Manifest buildSpaceManifest({required Owner owner, required int counter, required Iterable<ServerItemState> items}) => Manifest(

@@ -124,6 +124,12 @@ final class DeletedItems {
   /// When the tombstone of [itemId] was first seen, in milliseconds since the epoch, or null.
   int? seenAtOf(List<int> itemId) => _items[_hex(itemId)]?.seenAt;
 
+  /// Each id seen deleted, and when its tombstone was first seen, in milliseconds since the epoch.
+  Iterable<({Uint8List itemId, int seenAt})> get all => [
+    for (final MapEntry(:key, :value) in _items.entries)
+      (itemId: Uint8List.fromList([for (var i = 0; i < 32; i += 2) int.parse(key.substring(i, i + 2), radix: 16)]), seenAt: value.seenAt),
+  ];
+
   /// A copy that also holds [itemId] deleted at [revision], seen at [now]. A
   /// higher revision replaces a lower one; the first sighting's time stays.
   DeletedItems recording(List<int> itemId, int revision, DateTime now) {

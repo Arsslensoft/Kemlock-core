@@ -1660,7 +1660,8 @@ void main() {
     expect(result.doc.logins.single.password, 'pw-new');
   });
 
-  test('a writer since made view-only leaves the space syncing, with what only their manifest vouches for held', () async {
+  // Alice's item and Bob's, both signed, under a manifest Bob signed while he could write
+  Future<(_SpaceRig, String, String)> bobSigned() async {
     final rig = await newRig();
     rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.edit);
     final mine = kmItemId(uuid(0x149), rig.owner);
@@ -1675,6 +1676,18 @@ void main() {
       ServerItemState.live(itemId: uuidBytes(mine), revision: 1, ciphertext: a.ciphertext),
       ServerItemState.live(itemId: uuidBytes(theirs), revision: 1, ciphertext: b.ciphertext),
     ]);
+    return (rig, mine, theirs);
+  }
+
+  // The rig as a device that never synced the space
+  void newDevice(_SpaceRig rig) {
+    rig.storedCache = null;
+    rig.state = const ScopeState(known: []);
+    rig.local = const Lists();
+  }
+
+  test('a writer since made view-only: a new device names what it cannot vouch for, and never drops it', () async {
+    final (rig, mine, theirs) = await bobSigned();
     rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.view);
 
     for (var run = 0; run < 2; run++) {
@@ -1682,7 +1695,58 @@ void main() {
 
       expect(result.doc.logins.map((login) => login.password), ['pw-1']);
       expect(rig.cache.items[theirs]!.heldSince, isNotNull);
+      expect(rig.server.manifestSigner, alice.id);
+      final named = rig.server.manifest!.entryFor(uuidBytes(theirs))!;
+      expect(named.revision, 1);
+      expect(isUnvouchedEntry(named), isTrue);
+      expect(isUnvouchedEntry(rig.server.manifest!.entryFor(uuidBytes(mine))!), isFalse);
     }
+  });
+
+  test('a device that accepted a demoted writer\'s items signs them again, so a new device takes them', () async {
+    final (rig, _, theirs) = await bobSigned();
+    await rig.runSync();
+    expect(rig.server.manifestSigner, bob.id);
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.view);
+
+    // Nothing to write: the manifest is signed for the change of its signer's role alone
+    await rig.runSync();
+
+    expect(rig.server.manifestSigner, alice.id);
+    expect(isUnvouchedEntry(rig.server.manifest!.entryFor(uuidBytes(theirs))!), isFalse);
+    newDevice(rig);
+    final fresh = await rig.runSync();
+    expect(fresh.doc.logins.map((login) => login.password).toSet(), {'pw-1', 'pw-bob'});
+  });
+
+  test('what a new device could not vouch for comes back once a device that had accepted it runs', () async {
+    final (rig, _, theirs) = await bobSigned();
+    await rig.runSync();
+    final old = (cache: rig.storedCache, state: rig.state, local: rig.local);
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.view);
+    newDevice(rig);
+    await rig.runSync();
+    final phone = (cache: rig.storedCache, state: rig.state, local: rig.local);
+    expect(isUnvouchedEntry(rig.server.manifest!.entryFor(uuidBytes(theirs))!), isTrue);
+
+    rig
+      ..storedCache = old.cache
+      ..state = old.state
+      ..local = old.local;
+    final again = await rig.runSync();
+
+    expect(again.doc.logins.map((login) => login.password).toSet(), {'pw-1', 'pw-bob'});
+    expect(rig.cache.items[theirs]!.heldSince, isNull);
+    expect(isUnvouchedEntry(rig.server.manifest!.entryFor(uuidBytes(theirs))!), isFalse);
+
+    rig
+      ..storedCache = phone.cache
+      ..state = phone.state
+      ..local = phone.local;
+    final back = await rig.runSync();
+
+    expect(back.doc.logins.map((login) => login.password).toSet(), {'pw-1', 'pw-bob'});
+    expect(rig.cache.items[theirs]!.heldSince, isNull);
   });
 
   test('a replacement takes a signed write that no manifest lists yet', () async {
@@ -1818,5 +1882,89 @@ void main() {
     final result = await rig.runSync();
 
     expect(result.doc.logins, hasLength(1));
+  });
+
+  test('a held item no device had accepted is read, with its writer, before it is kept', () async {
+    final (rig, _, theirs) = await bobSigned();
+    rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.view);
+    await rig.runSync();
+    final later = rig.nowMs + const Duration(hours: 25).inMilliseconds;
+    final listed = (await rig.sync.heldItems(now: later)).single;
+    expect((listed.id, listed.canKeep), (theirs, false));
+
+    final content = (await rig.sync.heldContent(theirs, now: later))!;
+
+    expect((content.entry['password'], content.writer), ('pw-bob', bob.id));
+    for (final seen in [null, 'other']) {
+      await expectLater(
+        rig.sync.keepHeld(theirs, now: later, seen: seen),
+        throwsA(isA<HeldItemError>().having((e) => e.problem, 'problem', HeldItemProblem.cantKeep)),
+      );
+    }
+    await rig.sync.keepHeld(theirs, now: later, seen: content.seen);
+
+    final result = await rig.runSync(at: later + 1000);
+    expect(result.doc.logins.map((login) => login.password).toSet(), {'pw-1', 'pw-bob'});
+    expect(await rig.sync.heldContent(theirs, now: later + 2000), isNull);
+  });
+
+  test('what was deleted since the backup is deleted again after a restored server is accepted', () async {
+    for (final accepted in ['chain', 'host']) {
+      final rig = await newRig();
+      final mail = _login(uuid(0x151), name: 'Mail', password: 'pw-1');
+      rig.local = Lists(logins: [mail, _login(uuid(0x152), name: 'Bank', password: 'pw-2')]);
+      await rig.runSync();
+      final gone = kmItemId(uuid(0x152), rig.owner);
+      final backup = (items: Map.of(rig.server.items), manifest: rig.server.manifest, signature: rig.server.manifestSignature);
+      rig.local = Lists(logins: [rig.local.logins.firstWhere((login) => login.id == mail.id)]);
+      await rig.runSync();
+      expect(rig.server.items[gone]!.ciphertext, isNull);
+
+      rig.server.items
+        ..clear()
+        ..addAll(backup.items);
+      rig.server
+        ..manifest = backup.manifest
+        ..manifestSignature = backup.signature;
+      if (accepted == 'chain') {
+        rig.restores = [ChainRestore(seq: 1, link: Uint8List(32), at: 0, lifted: true)];
+      } else {
+        rig.storedCache = spaceCacheForRestored(rig.cache, now: rig.nowMs).toJson();
+      }
+
+      final result = await rig.runSync();
+
+      expect(result.doc.logins.map((login) => login.password), ['pw-1'], reason: accepted);
+      expect(rig.server.items[gone]!.ciphertext, isNull, reason: accepted);
+      expect(rig.cache.restoredDeletions, isEmpty, reason: accepted);
+    }
+  });
+
+  test('a restore this device cannot compare holds every write until each member is confirmed', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x154));
+    await rig.runSync();
+    final restoredTo = rig.chain.entries.length;
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+    await rig.runSync();
+    rig.chain.entries.removeRange(restoredTo, rig.chain.entries.length);
+    // The state this device kept is gone: nothing says who the lost records removed
+    rig.storedCache = null;
+    rig.state = const ScopeState(known: []);
+    rig.local = const Lists();
+
+    final preview = await rig.sync.restorePreview();
+    expect(preview.complete, isFalse);
+    expect(preview.returning, isEmpty);
+    expect(preview.unchecked, {bob.id});
+    await rig.sync.acceptRestoredChain(preview);
+    await rig.sync.rememberAnchor((await rig.sync.chainForContact()).anchor!, comparedAfterRestore: true);
+
+    await expectLater(rig.runSync(), throwsA(isA<SpaceSyncError>().having((e) => e.members, 'members', {bob.id})));
+    final chain = (await rig.sync.chainForContact()).state;
+    expect(await rig.sync.uncheckedMembers(chain), {bob.id});
+
+    await rig.sync.keepReturned({bob.id});
+    expect((await rig.runSync()).doc.logins, hasLength(1));
   });
 }
