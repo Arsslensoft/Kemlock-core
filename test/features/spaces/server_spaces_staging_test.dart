@@ -17,6 +17,7 @@ import 'package:kemlock_core/features/spaces/server_spaces.dart';
 import 'package:kemlock_core/features/spaces/space_chain.dart';
 import 'package:kemlock_core/features/spaces/space_keys.dart';
 import 'package:kemlock_core/features/spaces/space_manifest.dart';
+import 'package:kemlock_core/features/spaces/space_replace.dart';
 import 'package:kemlock_core/features/spaces/space_seals.dart';
 import 'package:kemlock_core/features/spaces/space_state.dart';
 import 'package:kemlock_core/features/spaces/space_verify.dart';
@@ -129,6 +130,9 @@ class _FakeSpaceServer {
 
   int nextSeq() => ++_seqCounter;
 
+  /// The bodies of the records appended to the chain.
+  final appended = <Map<String, Object?>>[];
+
   _StoredSpaceItem putSealed({
     required String id,
     required String kind,
@@ -163,6 +167,13 @@ class _FakeSpaceServer {
     final spacePrefix = '/kem/v1/spaces/$space';
     if (request.method == 'GET' && path == '$spacePrefix/chain') {
       return _json([for (final entry in chain.entries) entry.toJson()]);
+    }
+    if (request.method == 'POST' && path == '$spacePrefix/chain') {
+      final body = jsonDecode(request.body) as Map<String, Object?>;
+      appended.add(body);
+      final signed = SignedChainEntry.fromJson((body['records']! as List<Object?>).single);
+      chain.append(signed);
+      return _json({'link': b64urlEncode(signed.entry.hashed), 'seq': signed.entry.seq});
     }
     if (request.method == 'GET' && path.startsWith('$spacePrefix/chain/') && path.endsWith('/seals')) {
       final parts = path.split('/');
@@ -364,7 +375,7 @@ class _SpaceRig {
     return result;
   }
 
-  SpaceItemCrypto _itemCrypto({int keyVersion = 1, Uint8List? key}) => SpaceItemCrypto(
+  SpaceItemCrypto _itemCrypto({int keyVersion = 1, Uint8List? key, String? into}) => SpaceItemCrypto(
     space: space,
     keyring: SpaceKeyring.fromKeys(
       space: space,
@@ -372,19 +383,19 @@ class _SpaceRig {
       spaceKeyVersion: keyVersion,
       spaceKey: Uint8List.fromList(spaceKey),
       collectionKeys: {
-        collection: {keyVersion: Uint8List.fromList(key ?? collectionKey)},
+        into ?? collection: {keyVersion: Uint8List.fromList(key ?? collectionKey)},
       },
     ),
   );
 
-  Future<SpaceSealedItem> sealLogin(Login login, {required int revision, int keyVersion = 1, Uint8List? key}) async {
-    final crypto = _itemCrypto(keyVersion: keyVersion, key: key);
+  Future<SpaceSealedItem> sealLogin(Login login, {required int revision, int keyVersion = 1, Uint8List? key, String? into}) async {
+    final crypto = _itemCrypto(keyVersion: keyVersion, key: key, into: into);
     try {
       return await crypto.sealItem(
         itemId: kmItemId(login.id, owner),
         revision: revision,
         kind: KmKind.login,
-        collection: collection,
+        collection: into ?? collection,
         plaintext: Uint8List.fromList(utf8.encode(jsonEncode(login.toJson()))),
       );
     } finally {
@@ -392,8 +403,8 @@ class _SpaceRig {
     }
   }
 
-  Future<Map<String, Object?>> openServerItem(_StoredSpaceItem stored) async {
-    final crypto = _itemCrypto();
+  Future<Map<String, Object?>> openServerItem(_StoredSpaceItem stored, {Uint8List? key}) async {
+    final crypto = _itemCrypto(keyVersion: stored.keyVersion, key: key, into: stored.collectionId);
     try {
       final item = Kem1Item(
         id: stored.id,
@@ -421,6 +432,8 @@ void main() {
   final spaceKeyV2 = _seq(32, 12);
   final everyoneKey = _seq(32, 42);
   final everyoneKeyV2 = _seq(32, 43);
+  final finance = uuid(0xf1);
+  final financeKey = _seq(32, 77);
   late Person alice;
   late Person bob;
   late Uint8List aliceKx1Priv;
@@ -435,10 +448,16 @@ void main() {
     bob = Person(2, kx1PublicKey: await Kx1.publicKeyOf(bobKx1Priv));
     seals = SealRegistry(
       space,
-      keyOf: (ref, version) =>
-          Uint8List.fromList(ref.isSpace ? (version == 1 ? spaceKey : spaceKeyV2) : (version == 1 ? everyoneKey : everyoneKeyV2)),
+      keyOf: (ref, version) => Uint8List.fromList(
+        ref.isSpace
+            ? (version == 1 ? spaceKey : spaceKeyV2)
+            : ref.collection == finance
+            ? financeKey
+            : (version == 1 ? everyoneKey : everyoneKeyV2),
+      ),
     );
     await seals.prepare(keys: [const KeyRef.space(), KeyRef.collection(everyone)], versions: [1, 2], people: [alice, bob]);
+    await seals.prepare(keys: [KeyRef.collection(finance)], versions: [1], people: [alice, bob]);
   });
 
   Future<_SpaceRig> newRig() async {
@@ -1012,5 +1031,92 @@ void main() {
             .having((e) => e.manifest, 'manifest', SpaceManifestProblem.rolledBack),
       ),
     );
+  });
+
+  Uint8List newKeys(KeyRef key, int version) => Uint8List.fromList(key.isSpace ? spaceKeyV2 : everyoneKeyV2);
+
+  Future<Map<NameTarget, String>> names(SpaceState state, SpaceKeyring keyring) async => {
+    const NameTarget.space(): 'Space',
+    for (final id in state.collections.keys) NameTarget.collection(id): 'Collection',
+  };
+
+  /// One listed item of [everyone] on the server, at revision 1.
+  Future<String> listedLogin(_SpaceRig rig, String entryId, {Uint8List? sealedUnder}) async {
+    final itemId = kmItemId(entryId, rig.owner);
+    final sealed = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-1'), revision: 1, key: sealedUnder);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: sealed);
+    rig.server.setManifest(alice, 1, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 1, ciphertext: sealed.ciphertext)]);
+    return itemId;
+  }
+
+  test('replacing keys on a device that never synced seals the listed items again and holds none', () async {
+    final rig = await newRig();
+    final itemId = await listedLogin(rig, uuid(0x131));
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+
+    expect(rig.server.appended.single['held'], isNull);
+    expect(outcome.held, 0);
+    expect(outcome.rewritten, 1);
+    expect(outcome.left, isEmpty);
+    final stored = rig.server.items[itemId]!;
+    expect(stored.keyVersion, 2);
+    expect((await rig.openServerItem(stored, key: everyoneKeyV2))['password'], 'pw-1');
+  });
+
+  test('a listed item that does not open stops the replacement before anything is sent', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x132), sealedUnder: everyoneKeyV2);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    await expectLater(
+      rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys),
+      throwsA(isA<KeyReplacementError>().having((e) => e.problem, 'problem', KeyReplacementProblem.unreadable)),
+    );
+    expect(rig.server.appended, isEmpty);
+  });
+
+  test('a key of a collection this account may only view is left for someone who may write its items', () async {
+    final rig = await newRig();
+    rig.chain
+      ..collection(alice, finance, grants: {'user:${bob.id}': CollectionPermission.view})
+      ..grant(alice, finance, 'user:${alice.id}', CollectionPermission.view);
+    final everyoneItem = kmItemId(uuid(0x133), rig.owner);
+    final financeItem = kmItemId(uuid(0x134), rig.owner);
+    final a = await rig.sealLogin(_login(uuid(0x133), name: 'A', password: 'a'), revision: 1);
+    final b = await rig.sealLogin(_login(uuid(0x134), name: 'B', password: 'b'), revision: 1, key: financeKey, into: finance);
+    rig.server.putSealed(id: everyoneItem, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: a);
+    rig.server.putSealed(id: financeItem, kind: KmKind.login, collectionId: finance, revision: 1, sealed: b);
+    rig.server.setManifest(alice, 1, [
+      ServerItemState.live(itemId: uuidBytes(everyoneItem), revision: 1, ciphertext: a.ciphertext),
+      ServerItemState.live(itemId: uuidBytes(financeItem), revision: 1, ciphertext: b.ciphertext),
+    ]);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone), KeyRef.collection(finance)]);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+
+    expect(outcome.rotated, {const KeyRef.space(), KeyRef.collection(everyone)});
+    expect(outcome.left, {KeyRef.collection(finance)});
+    expect(rig.server.items[everyoneItem]!.keyVersion, 2);
+    expect(rig.server.items[financeItem]!.keyVersion, 1);
+    expect(rig.server.items[financeItem]!.revision, 1);
+  });
+
+  test('items a replacement left under an old key are counted, and a second call seals them again', () async {
+    final rig = await newRig();
+    final itemId = await listedLogin(rig, uuid(0x135));
+    await rig.runSync();
+    rig.chain
+      ..remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)])
+      ..keys(alice, [const KeyRef.space(), KeyRef.collection(everyone)]);
+    expect(await rig.sync.itemsUnderOldKey(await rig.sync.chainState()), 1);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names);
+
+    expect(outcome.rotated, isEmpty);
+    expect(outcome.rewritten, 1);
+    expect(rig.server.items[itemId]!.keyVersion, 2);
+    expect(await rig.sync.itemsUnderOldKey(await rig.sync.chainState()), 0);
   });
 }

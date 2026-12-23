@@ -243,8 +243,12 @@ const _refusedKey = 'refusedRevision';
 const _refusedHashKey = 'refusedHash';
 const _refusedListedKey = 'refusedListed';
 
+/// The key of the plaintext (base64url) of an item a key replacement opened and can't read as an entry: what it is sealed
+/// again from, since the old key is gone once the replacement is in the chain. Removed once it is written again.
+const _plainKey = 'plain';
+
 class _Write {
-  _Write({required this.id, required this.kind, required this.collection, required this.revision, this.expected, this.json});
+  _Write({required this.id, required this.kind, required this.collection, required this.revision, this.expected, this.json, this.plain});
 
   final String id;
   final String kind;
@@ -252,6 +256,9 @@ class _Write {
   final int revision;
   final int? expected;
   final Map<String, Object?>? json;
+
+  /// The exact plaintext of an item that isn't read as an entry; with neither this nor [json], a tombstone.
+  final Uint8List? plain;
 }
 
 /// Told the chain a read of a space verified, for the account, and the collection of each entry when a sync run knows
@@ -608,11 +615,16 @@ class KmSpaceSync {
   /// carries on with the items still under an old key version of a replacement that stopped.
   ///
   /// 1. Verifies the chain and opens the keys at its current versions, the old ones while a key is marked, and reads
-  ///    the space as a run does, so the cache holds what this phone accepted and the manifest lists.
-  /// 2. If a key is marked, makes the new keys, seals them to the members entitled to them, signs the `keys` record,
-  ///    runs it against the state and the authority rules, and sends it with the boxes, the names ([readNames] gives
-  ///    the text of every name, which are sealed again under a new space key) and the live items this phone didn't
-  ///    accept, named held. The server then takes item writes under the new versions, and no other.
+  ///    the space as a run does, from the start while a key is marked, so the cache holds what this phone accepted and
+  ///    the manifest lists.
+  /// 2. If a key is marked, replaces the marked keys this account may replace: those it holds, for a collection one it
+  ///    may edit, and the space key for an Owner or Admin. The rest stay marked, for a member who may ([left]); while
+  ///    the space key is among those, none is replaced, since the server takes no write then. Every item of a replaced
+  ///    collection that the signed manifest lists is opened with the old key first, and the record isn't sent when one
+  ///    can't be ([KeyReplacementProblem.unreadable]). Then makes the new keys, seals them to the members entitled to
+  ///    them, signs the `keys` record, runs it against the state and the authority rules, and sends it with the boxes,
+  ///    the names ([readNames] gives the text of every name, which are sealed again under a new space key) and the live
+  ///    items this phone didn't accept, named held. The server then takes item writes under the new versions.
   /// 3. Re-wraps each accepted item of a collection whose key version moved, from the plaintext the cache holds, under
   ///    a fresh item key and the collection's new key, in batches of [batchSize] guarded by the revision replaced, the
   ///    cache saved after each. A batch that loses a race (a 409) reads the space again, which takes the other writer's
@@ -625,7 +637,7 @@ class KmSpaceSync {
   /// [onBatch] is told after each batch with the count done and the count to do; one that throws stops the run, which
   /// is how a test stops it. Throws a [KeyReplacementError] when the run can't go on, a [SpaceSyncError] when the chain
   /// can't be checked, and a [KmError] when the server can't be reached or refuses.
-  Future<({Set<KeyRef> rotated, int rewritten, int held, int batches})> replaceKeys({
+  Future<({Set<KeyRef> rotated, int rewritten, int held, int batches, Set<KeyRef> left, bool reportStale})> replaceKeys({
     required int now,
     required Future<Map<NameTarget, String>> Function(SpaceState state, SpaceKeyring keyring) readNames,
     KeyMaker makeKey = randomKeyMaker,
@@ -640,18 +652,23 @@ class KmSpaceSync {
     }
     final old = await _openKeyring(chain, me.id);
     SpaceKeyring? fresh;
+    // The old and the new space key, when this run replaced the space key: the report settings are sealed again from one to the other
+    ({Uint8List oldKey, int oldVersion, Uint8List newKey, int newVersion})? resealReport;
+    var resealed = false;
     try {
       final stored = await loadCache();
       final work = stored.copy();
-      await _pull(work, SpaceItemCrypto(space: space, keyring: old), chain, now);
+      // What a key replacement seals again is opened from what the server serves, and it serves an item once per cursor
+      if (chain.keysNeedReplacing) {
+        work.cursor = null;
+      }
+      final served = <String, KmWireItem>{};
+      await _pull(work, SpaceItemCrypto(space: space, keyring: old), chain, now, served: served);
       final healed = await _checkManifest(work, stored, chain, now);
       var baseline = work.copy();
 
       var rotated = <KeyRef>{};
       var keyring = old;
-      // The old and the new space key, when this run replaced the space key: the report settings are sealed again from one to the other
-      ({Uint8List oldKey, int oldVersion, Uint8List newKey, int newVersion})? resealReport;
-      var resealAgain = false;
       // The items the `keys` record this phone appended named held: the server keeps them, so they count as covered
       var named = <String>{};
       if (chain.keysNeedReplacing) {
@@ -659,8 +676,19 @@ class KmSpaceSync {
         KeysReplacement? plan;
         Set<KeyRef> marked = const {};
         for (var attempt = 1; ; attempt++) {
-          final names = chain.spaceKeyMarked ? await readNames(chain, old) : const <NameTarget, String>{};
-          marked = chain.markedKeys;
+          marked = _replaceable(chain, old, me.id);
+          if (marked.isEmpty) {
+            if (work.items.values.any((item) => _resealable(chain, old, me.id, item))) {
+              break;
+            }
+            throw const KeyReplacementError(KeyReplacementProblem.notAllowed, 'no marked key is one this account may replace');
+          }
+          final names = marked.contains(const KeyRef.space()) ? await readNames(chain, old) : const <NameTarget, String>{};
+          final replaced = {
+            for (final key in marked)
+              if (!key.isSpace) key.collection!,
+          };
+          final held = await _openListed(work, served, SpaceItemCrypto(space: space, keyring: old), replaced);
           final built = await buildKeysRecord(state: chain, signer: me.id, rotate: marked, at: now ~/ 1000, makeKey: makeKey, names: names);
           final signed = await signRecord(built.entry, account.sig1PrivateKey);
           try {
@@ -672,14 +700,8 @@ class KmSpaceSync {
           } on ChainRefusal catch (e) {
             throw KeyReplacementError(KeyReplacementProblem.notAllowed, e.detail);
           }
-          final replaced = {
-            for (final key in marked)
-              if (!key.isSpace) key.collection!,
-          };
-          final held = [
-            for (final MapEntry(:key, :value) in work.items.entries)
-              if ((_refused(value) || (!value.deleted && !value.applied)) && replaced.contains(value.extra[_collectionKey])) key,
-          ];
+          // What was opened is kept before the old keys can't be had again: a run cut short seals it again from here
+          await saveCache(work);
           try {
             await _appendAtHome(built.request(signed, held: held));
             plan = built;
@@ -721,8 +743,7 @@ class KmSpaceSync {
           final oldSpaceKey = old.spaceKey;
           if (newSpaceKey != null && oldSpaceKey != null && chain.spaceKeyVersion > old.spaceKeyVersion) {
             resealReport = (oldKey: oldSpaceKey, oldVersion: old.spaceKeyVersion, newKey: newSpaceKey, newVersion: chain.spaceKeyVersion);
-            // A space still waiting for keys answers 423: the run tries once more when it is done
-            resealAgain = await _resealReport(resealReport) is SpaceReportMetaKeysPending;
+            resealed = _resealedOutcome(await _resealReport(resealReport));
           }
         } else {
           // Someone else replaced the keys first: the ones the chain now gives are theirs, and the server seals them to us
@@ -740,12 +761,7 @@ class KmSpaceSync {
       for (var attempt = 1; ; attempt++) {
         final stale = [
           for (final MapEntry(:key, :value) in work.items.entries)
-            if (value.applied &&
-                !named.contains(key) &&
-                !_refusedNewer(value) &&
-                _staleUnder(chain, value) &&
-                keyring.currentVersion(value.extra[_collectionKey] as String) == chain.collections[value.extra[_collectionKey]]!.keyVersion)
-              key,
+            if (!named.contains(key) && _resealable(chain, keyring, me.id, value)) key,
         ]..sort();
         if (stale.isEmpty) {
           break;
@@ -766,6 +782,7 @@ class KmSpaceSync {
                 revision: work.items[id]!.revision + 1,
                 expected: work.items[id]!.revision,
                 json: work.items[id]!.entry,
+                plain: work.items[id]!.entry == null ? b64urlDecode(work.items[id]!.extra[_plainKey]! as String) : null,
               ),
           ];
           void recordOwnWrites() {
@@ -830,8 +847,9 @@ class KmSpaceSync {
         await _signManifest(work);
       }
       work.forgetSent(_record(work)?.manifest);
-      if (resealAgain && resealReport != null) {
-        await _resealReport(resealReport);
+      // Once the space takes writes again: a report that failed is tried once more, and said when it still did
+      if (resealReport != null && !resealed) {
+        resealed = _resealedOutcome(await _resealReport(resealReport));
       }
       await _readBack(work, crypto, chain);
       await saveCache(work);
@@ -842,11 +860,136 @@ class KmSpaceSync {
             .where((e) => !e.value.deleted && (e.value.opaque || e.value.heldSince != null || named.contains(e.key)))
             .length,
         batches: batches,
+        left: chain.markedKeys,
+        reportStale: resealReport != null && !resealed,
       );
+    } catch (_) {
+      // The new space key is in the chain and the old one is gone with this run: the report's last chance
+      if (resealReport != null && !resealed) {
+        await _resealReport(resealReport);
+      }
+      rethrow;
     } finally {
       old.dispose();
       fresh?.dispose();
     }
+  }
+
+  /// How many items this device holds under a key version older than their collection's in [chain] and may seal again with
+  /// [replaceKeys]: what a replacement that stopped left. Read from the stored cache, so it is as fresh as the last run.
+  Future<int> itemsUnderOldKey(SpaceState chain) async {
+    final work = await loadCache();
+    return work.items.values.where((item) => _leftUnderOldKey(chain, account.accountId, item)).length;
+  }
+
+  /// Whether [item] is under an old key and is one this account may write again: it holds what it accepted, or the
+  /// plaintext of it, has edit on the collection, and neither that key nor the space key is marked, which stops writes.
+  bool _leftUnderOldKey(SpaceState chain, String member, KmCachedItem item) {
+    final collection = item.extra[_collectionKey];
+    return (item.applied || (item.opaque && !item.deleted && item.heldSince == null && item.extra[_plainKey] is String)) &&
+        !_refusedNewer(item) &&
+        _staleUnder(chain, item) &&
+        collection is String &&
+        !chain.spaceKeyMarked &&
+        !chain.markedCollections.contains(collection) &&
+        (chain.accessOf(member, collection)?.edit ?? false);
+  }
+
+  /// [_leftUnderOldKey] for a keyring that holds the collection's current key.
+  bool _resealable(SpaceState chain, SpaceKeyring keyring, String member, KmCachedItem item) =>
+      _leftUnderOldKey(chain, member, item) &&
+      keyring.currentVersion(item.extra[_collectionKey]! as String) == chain.collections[item.extra[_collectionKey]]!.keyVersion;
+
+  /// The marked keys this account may replace, as the web vault's worker picks them: those it holds at the chain's version,
+  /// for a collection one it has edit on (nobody can open an item left under the version replaced, so it is replaced by
+  /// someone who can write them again), and the space key for an Owner or Admin. None while the space key is marked and
+  /// isn't among them: the server takes no item write then.
+  Set<KeyRef> _replaceable(SpaceState chain, SpaceKeyring keyring, String member) {
+    final role = chain.member(member)?.role;
+    final admin = role == SpaceRole.owner || role == SpaceRole.admin;
+    final mine = {
+      for (final key in chain.markedKeys)
+        if (key.isSpace
+            ? admin && keyring.spaceKey != null && keyring.spaceKeyVersion == chain.spaceKeyVersion
+            : keyring.currentVersion(key.collection!) == chain.collections[key.collection]!.keyVersion &&
+                  (chain.accessOf(member, key.collection!)?.edit ?? false))
+          key,
+    };
+    return chain.spaceKeyMarked && !mine.contains(const KeyRef.space()) ? const {} : mine;
+  }
+
+  bool _resealedOutcome(SpaceReportMetaOutcome? outcome) => outcome is SpaceReportMetaWritten || outcome is SpaceReportMetaUnchanged;
+
+  /// Before a `keys` record: opens, with the keys it replaces, every copy of an item of the collections [replaced] that the
+  /// verified manifest lists as [served] has it and that [work] doesn't hold as accepted, and takes it into [work]. Returns
+  /// the items to name held, which no manifest lists. Throws a [KeyReplacementError] of [KeyReplacementProblem.unreadable]
+  /// when a listed one can't be opened: once the key is replaced nobody could open it.
+  Future<List<String>> _openListed(KmCache work, Map<String, KmWireItem> served, SpaceItemCrypto crypto, Set<String> replaced) async {
+    final listed = _record(work)?.manifest;
+    final held = <String>[];
+    final unreadable = <String>[];
+    for (final wire in served.values) {
+      final item = work.items[wire.id];
+      final collection = wire.collectionId ?? item?.extra[_collectionKey];
+      // A tombstone holds no content, and what the server holds already stays held
+      if (wire.deleted || wire.held || collection is! String || !replaced.contains(collection)) {
+        continue;
+      }
+      final sum = b64urlEncode(hash.sha256.convert(wire.ciphertext!).bytes);
+      if (item != null &&
+          (item.applied || item.extra[_plainKey] != null) &&
+          item.revision == wire.revision &&
+          item.hash == sum &&
+          item.extra[_collectionKey] == collection) {
+        continue;
+      }
+      final entry = listed?.entryFor(uuidBytes(wire.id));
+      final vouched = entry != null && !entry.deleted && entry.revision == wire.revision && b64urlEncode(entry.ciphertextHash) == sum;
+      // Under a key older than the one replaced there is nothing left to lose: named held, as before
+      if (!vouched || wire.keyVersion != crypto.keyring.currentVersion(collection)) {
+        held.add(wire.id);
+        continue;
+      }
+      final opened = await _openToReseal(crypto, wire, sum, collection);
+      if (opened == null) {
+        unreadable.add(wire.id);
+        continue;
+      }
+      work.staged.remove(wire.id);
+      work.items[wire.id] = opened;
+    }
+    if (unreadable.isNotEmpty) {
+      throw KeyReplacementError(KeyReplacementProblem.unreadable, (unreadable..sort()).join(', '));
+    }
+    return held..sort();
+  }
+
+  /// [wire] as an accepted copy to seal again: its entry, or for one that isn't read as an entry (a later version's kind, a
+  /// shape this one can't read) its plaintext; null when it doesn't open.
+  Future<KmCachedItem?> _openToReseal(SpaceItemCrypto crypto, KmWireItem wire, String sum, String collection) async {
+    if (!wire.isKem1) {
+      return null;
+    }
+    final Uint8List plain;
+    try {
+      plain = await crypto.openItem(wire.toKem1(), collection);
+    } catch (e) {
+      if (e is CorruptedException || e is MalformedException || e is FormatException || e is NoCollectionKey) {
+        return null;
+      }
+      rethrow;
+    }
+    final read = await _open(crypto, wire, sum, null, collection);
+    return read.entry != null
+        ? read
+        : KmCachedItem(
+            revision: wire.revision,
+            kind: wire.kind,
+            keyVersion: wire.keyVersion,
+            hash: sum,
+            opaque: true,
+            extra: {_collectionKey: collection, _triedKey: true, _plainKey: b64urlEncode(plain)},
+          );
   }
 
   /// Seals the space's report settings (its critical sites) again under the new space key, which the report data is bound to, so a
@@ -1344,7 +1487,8 @@ class KmSpaceSync {
 
   // ─── The delta ─────────────────────────────────────────────────────────
 
-  Future<void> _pull(KmCache work, SpaceItemCrypto crypto, SpaceState chain, int seenAt) async {
+  /// Takes what changed since [work]'s cursor. [served] is filled with this space's items as the server sent them.
+  Future<void> _pull(KmCache work, SpaceItemCrypto crypto, SpaceState chain, int seenAt, {Map<String, KmWireItem>? served}) async {
     var since = work.cursor;
     var full = false;
     // Items an older version kept opaque, of a kind this one reads, are opened by one full read: the server wouldn't send them again
@@ -1381,6 +1525,7 @@ class KmSpaceSync {
       for (final item in page.items) {
         // The vault's own items and the other spaces' come in the same answer
         if (item.owner == owner.toWire()) {
+          served?[item.id] = item;
           await _apply(work, crypto, chain, item, seenAt, reopen);
         }
       }
@@ -2008,7 +2153,8 @@ class KmSpaceSync {
                 keyVersion: sent.keyVersion,
                 hash: b64urlEncode(hash.sha256.convert(sent.ciphertext!).bytes),
                 entry: write.json,
-                entryId: write.json!['id'] as String,
+                entryId: write.json?['id'] as String?,
+                opaque: write.json == null,
                 extra: extra,
               );
       }
@@ -2019,7 +2165,8 @@ class KmSpaceSync {
   /// One write of a batch: `{expectedRevision, item}`, the item with the `collectionId` the server needs.
   Future<({Kem1Item item, Map<String, Object?> body})> _seal(_Write write, SpaceItemCrypto crypto, SpaceKeyring keyring) async {
     final json = write.json;
-    if (json == null) {
+    final plain = write.plain;
+    if (json == null && plain == null) {
       final tombstone = Kem1Item.tombstone(
         id: write.id,
         owner: owner,
@@ -2040,7 +2187,7 @@ class KmSpaceSync {
       revision: write.revision,
       kind: write.kind,
       collection: write.collection,
-      plaintext: Uint8List.fromList(utf8.encode(jsonEncode(json))),
+      plaintext: plain ?? Uint8List.fromList(utf8.encode(jsonEncode(json))),
     );
     final item = Kem1Item(
       id: write.id,
