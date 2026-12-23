@@ -42,6 +42,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as hash;
 
 import '../crypto/aes_gcm.dart';
+import '../crypto/background.dart';
 import '../crypto/bytes.dart';
 import '../crypto/hkdf.dart';
 import '../crypto/ml_kem.dart';
@@ -52,6 +53,17 @@ const _authInfo = 'Kemlock sealed value v1';
 /// ML-KEM-1024 secret key. It opens nothing; with it, a value can be sealed
 /// that passes for one the key's holder sealed.
 Uint8List sealAuthKey(Uint8List secretKey) => hkdfSha256(secretKey, salt: const [], info: utf8.encode(_authInfo));
+
+/// From this many bytes a value's cipher runs off the calling thread, where there are isolates: the AES is pure Dart, and a
+/// cache or a list of thousands of entries would stall the screen.
+const _backgroundFrom = 256 * 1024;
+
+// Each in a function of its own, so that what is sent to the isolate is these arguments and nothing else
+Future<({Uint8List nonce, Uint8List ct})> _encryptInBackground(Uint8List key, Uint8List data, Uint8List nonce) =>
+    runInBackground(() => aesGcmEncrypt(key, data, nonce: nonce), debugName: 'seal');
+
+Future<Uint8List> _decryptInBackground(Uint8List key, Uint8List nonce, Uint8List ct) =>
+    runInBackground(() => aesGcmDecrypt(key, nonce, ct), debugName: 'open');
 
 /// The KEM message of the authenticated seal of [plain] under [nonce], stored as [storageKey].
 Uint8List _sealMessage(Uint8List authKey, String storageKey, List<int> nonce, List<int> plain) => Uint8List.fromList(
@@ -67,7 +79,9 @@ Uint8List _sealMessage(Uint8List authKey, String storageKey, List<int> nonce, Li
 Future<Map<String, String>> sealValue(Uint8List plain, Uint8List publicKey, {required String storageKey, Uint8List? authKey}) async {
   final nonce = randomBytes(12);
   final kem = MlKem1024.encapsulate(publicKey, authKey == null ? null : _sealMessage(authKey, storageKey, nonce, plain));
-  final sealed = await aesGcmEncrypt(kem.sharedSecret, plain, nonce: nonce);
+  final sealed = plain.length < _backgroundFrom
+      ? await aesGcmEncrypt(kem.sharedSecret, plain, nonce: nonce)
+      : await _encryptInBackground(kem.sharedSecret, plain, nonce);
   return {'kemCT': b64(kem.cipherText), 'nonce': b64(sealed.nonce), 'ct': b64(sealed.ct)};
 }
 
@@ -82,7 +96,10 @@ Future<({Uint8List plain, bool verified})> openSealedValue(
 }) async {
   final nonce = unb64(stored['nonce']! as String);
   final opened = MlKem1024.decapsulateWithMessage(unb64(stored['kemCT']! as String), secretKey);
-  final plain = await aesGcmDecrypt(opened.sharedSecret, nonce, unb64(stored['ct']! as String));
+  final ct = unb64(stored['ct']! as String);
+  final plain = ct.length < _backgroundFrom
+      ? await aesGcmDecrypt(opened.sharedSecret, nonce, ct)
+      : await _decryptInBackground(opened.sharedSecret, nonce, ct);
   final message = opened.message;
   final verified = message != null && constantTimeEquals(message, _sealMessage(sealAuthKey(secretKey), storageKey, nonce, plain));
   return (plain: plain, verified: verified);

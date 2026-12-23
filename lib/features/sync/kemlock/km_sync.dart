@@ -506,7 +506,8 @@ class KmScopeSync {
         .pruned(at);
     await _tagStored(work, now);
     work.knew = kmKnownKinds();
-    await saveCache(work);
+    // Sealing the whole cache is a stall worth saving on the runs that found nothing
+    if (jsonEncode(work.toJson()) != jsonEncode(stored.toJson())) await saveCache(work);
     // Only once the writes are listed and what this phone had of each item is stored: a resolve that fails is made again from there
     await _resolve(joined.resolve, plan.writes);
     // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
