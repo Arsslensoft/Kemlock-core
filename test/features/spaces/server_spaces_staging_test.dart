@@ -156,6 +156,9 @@ class _FakeSpaceServer {
   /// The status the server refuses a new file with, or null while it takes them.
   int? fileRefusal;
 
+  /// How many batches are answered before the answer to one is lost: it is stored, and the connection drops. Null answers all.
+  int? answersBeforeLoss;
+
   /// Set while the server fails every manifest sent to it.
   bool failManifests = false;
 
@@ -227,6 +230,10 @@ class _FakeSpaceServer {
     if (file != null && request.method == 'PUT') {
       files[file[2]!] = request.bodyBytes;
       return _json({'fileId': file[2]});
+    }
+    if (file != null && request.method == 'DELETE') {
+      files.remove(file[2]);
+      return _json({});
     }
     if (request.method == 'GET' && path == '$spacePrefix/chain') {
       chainReads.add(request.url.queryParameters['from']);
@@ -339,6 +346,13 @@ class _FakeSpaceServer {
         items[id] = next;
         stored.add(next);
         batchWrites.add(write);
+      }
+      final left = answersBeforeLoss;
+      if (left != null) {
+        answersBeforeLoss = left == 0 ? null : left - 1;
+        if (left == 0) {
+          throw http.ClientException('the connection dropped');
+        }
       }
       return _json({
         'items': [for (final item in stored) item.toJson()],
@@ -1578,6 +1592,34 @@ void main() {
     expect(kmServerFileId(sent.doc.notes.single.files.single), rig.server.files.keys.single);
     expect(kmUnsentFilesOf(sent.state), isEmpty);
     expect(sent.state.containsKey(kmUnsentFilesKey), isFalse);
+  });
+
+  test('a space file whose item was written is kept when the answer to that write is lost', () async {
+    final key = _seq(32, 90);
+    final store = FakeFileStore()..files['photo-1'] = kma1EncryptSync(_seq(1000, 5), key);
+    final rig = await newRig(fileStore: store);
+    final photo = NoteAttachment(id: 'photo-1', name: 'photo.jpg', size: 1000, key: base64Encode(key), addedAt: 1);
+    final noteId = uuid(0x161);
+    rig.local = Lists(
+      notes: [
+        SecureNote(id: noteId, title: 'Photos', addedAt: 1000, attachments: [photo]),
+      ],
+    );
+    // The new item is answered; the write that names the uploaded file is stored and its answer lost
+    rig.server.answersBeforeLoss = 1;
+
+    await expectLater(rig.runSync(), throwsA(isA<KmError>()));
+
+    final stored = rig.server.items[kmItemId(noteId, rig.owner)]!;
+    expect(stored.revision, 2);
+    final named = kmServerFileId(SecureNote.fromJson(await rig.openServerItem(stored)).files.single);
+    expect(named, isNotNull);
+    expect(rig.server.files.keys, [named]);
+
+    final next = await rig.runSync();
+
+    expect(rig.server.files.keys, [named]);
+    expect(kmServerFileId(next.doc.notes.single.files.single), named);
   });
 
   /// Puts a tombstone of [itemId] at [revision] on the server, in [everyone].
