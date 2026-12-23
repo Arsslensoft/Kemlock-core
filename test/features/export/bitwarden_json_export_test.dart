@@ -103,6 +103,14 @@ void main() {
     expect(export.skipped, 0);
   });
 
+  test('a counter-based code, which a login cannot carry, is counted as left out', () async {
+    final counted = OtpAccount(id: 'c1', type: OtpType.hotp, issuer: 'Larkspur', label: 'me', secret: 'JBSWY3DPEHPK3PXP', addedAt: 1);
+
+    final export = await exportBitwardenJson(logins: [login], accounts: [counted]);
+
+    expect(export.skipped, 1);
+  });
+
   group('exportCodeLinks', () {
     test('writes one otpauth link a line', () {
       final links = exportCodeLinks([account]);

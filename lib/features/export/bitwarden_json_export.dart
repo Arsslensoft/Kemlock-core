@@ -109,7 +109,8 @@ Future<BitwardenJsonExport> exportBitwardenJson({
     if (code != null) {
       try {
         totp = buildTotpField(code);
-        carried.add(code.id);
+        // A counter-based code has no such field: it is counted as left out
+        if (totp != null) carried.add(code.id);
       } on FormatException {
         totp = null;
       }
