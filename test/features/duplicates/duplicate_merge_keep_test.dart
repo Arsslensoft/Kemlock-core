@@ -253,15 +253,7 @@ void main() {
 
     test('and one the person can only view says what the other copy alone holds', () {
       const shared = Login(id: 'a', name: 'Orbit', username: 'sam', password: 'hunter2', spaceId: 'team', addedAt: 1);
-      const mine = Login(
-        id: 'b',
-        name: 'Orbit',
-        username: 'sam',
-        password: 'older',
-        note: 'mine',
-        websites: ['orbit.example'],
-        addedAt: 2,
-      );
+      const mine = Login(id: 'b', name: 'Orbit', username: 'sam', password: 'older', note: 'mine', websites: ['orbit.example'], addedAt: 2);
       final choices = MergeChoices(dedupItems(logins: [shared, mine]), readOnlySlots: {spaceSlot('team')});
 
       expect(choices.leftOut(codes: const []).counts, {
@@ -306,6 +298,16 @@ void main() {
 
     expect(left.counts, {MergeLeftOutKind.codes: 1});
     expect(left.untiedCodes, {'c2'});
-    expect(choices.leftOut(codes: [code('c1'), code('c2').copyWith(linkedLoginId: 'b')]).untiedCodes, isEmpty);
+    expect(
+      choices
+          .leftOut(
+            codes: [
+              code('c1'),
+              code('c2').copyWith(linkedLoginId: 'b'),
+            ],
+          )
+          .untiedCodes,
+      isEmpty,
+    );
   });
 }

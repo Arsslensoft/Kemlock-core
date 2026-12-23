@@ -24,6 +24,7 @@ import '../../crypto/account/encoding.dart' show Owner;
 import '../../models/backup_service.dart';
 import '../../models/contact.dart';
 import '../../models/identity.dart';
+import '../../models/item_link.dart';
 import '../../models/json.dart';
 import '../../models/login.dart';
 import '../../models/otp_account.dart';
@@ -281,11 +282,9 @@ final class MergeChoices {
     }
     count(
       MergeLeftOutKind.customFields,
-      customFieldsLeftBehind(
-        kept.item as VaultEntry<Object?>,
-        [for (final item in removed) item.item as VaultEntry<Object?>],
-        keptWritable: !keptIsReadOnly,
-      ),
+      customFieldsLeftBehind(kept.item as VaultEntry<Object?>, [
+        for (final item in removed) item.item as VaultEntry<Object?>,
+      ], keptWritable: !keptIsReadOnly),
     );
     if (result is VaultKey) {
       count(

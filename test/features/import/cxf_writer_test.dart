@@ -328,7 +328,7 @@ void main() {
     );
   });
 
-  test("puts a code tied by item id into the item of a login whose id is not a UUID", () {
+  test('puts a code tied by item id into the item of a login whose id is not a UUID', () {
     final owner = Owner.user('11111111-2222-4333-8444-555555555555');
     const login = Login(id: 'acc-1', name: 'GitHub', username: 'octocat', password: 'pw', addedAt: _added);
     final code = OtpAccount(

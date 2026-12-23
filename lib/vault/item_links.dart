@@ -593,9 +593,7 @@ Iterable<VaultEntry<Object?>> _givingFields(VaultEntry<Object?> kept, List<Vault
 /// How many custom fields of the [removed] entries a merge into [kept] leaves on them (see [relinkForMerge]).
 int customFieldsLeftBehind(VaultEntry<Object?> kept, List<VaultEntry<Object?>> removed, {bool keptWritable = true}) {
   final held = _fieldsOf(kept);
-  final carried = keptWritable
-      ? _unionOfFields(held, [for (final entry in _givingFields(kept, removed)) ..._fieldsOf(entry)])
-      : held;
+  final carried = keptWritable ? _unionOfFields(held, [for (final entry in _givingFields(kept, removed)) ..._fieldsOf(entry)]) : held;
   final there = {for (final field in carried) _fieldKey(field)};
   return {
     for (final entry in removed)

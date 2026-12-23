@@ -91,7 +91,8 @@ void main() {
     expect(fillsOn(rule, 'https://com/', registrable: (host) => host), isTrue);
     expect(fillsOn(rule, 'https://bank.com/', registrable: (host) => host), isFalse);
     expect(fillsOn(rule, 'https://www.com/', registrable: (host) => host), isFalse);
-    expect(phoneDomains(const [WebsiteRule('nas')], WebsiteKind.login), ['=nas']);
+    // Phones hold no name without a dot, so they never fill on one
+    expect(phoneDomains(const [WebsiteRule('nas')], WebsiteKind.login), isEmpty);
   });
 
   test('phones get the host of a Host, Starts with or Exact rule as the address has it', () {
