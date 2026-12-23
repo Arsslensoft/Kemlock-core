@@ -190,7 +190,7 @@ void main() {
     });
   });
 
-  test('a value the model cannot take makes an entry unmodelled, and nothing throws', () {
+  test('values out of range are read by the models', () {
     expect(kmModels(KmKind.otp, {'id': 'acc-1', 'trashedAt': 9000000000000000}), isTrue);
     expect(
       kmModels(KmKind.backupCodes, {
@@ -200,5 +200,10 @@ void main() {
       }),
       isTrue,
     );
+  });
+
+  test('a value the model cannot take makes an entry unmodelled, and nothing throws', () {
+    // No JSON text reads as a map with such a key: it stands for any value a model would fail on
+    expect(kmModels(KmKind.sshKey, {'id': 'key-1', 'card': <Object, Object>{1: 2}}), isFalse);
   });
 }
