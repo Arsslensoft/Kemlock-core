@@ -2355,8 +2355,9 @@ class KmSpaceSync {
       // Where the accepted copy is, so another device's move is followed; the scope state says where only for an entry the
       // server doesn't hold, and for one moved here
       final kept = cached != null && !cached.deleted ? cached.extra[_collectionKey] as String? : null;
-      final collection =
-          (moved.contains(id) ? collections[id] : kept) ?? collections[id] ?? (cached?.extra[_collectionKey] as String?) ?? fallback;
+      // A move to a collection deleted meanwhile can't be made: the item stays where it is, and its edits go there
+      final target = moved.contains(id) && chain.collections.containsKey(collections[id]) ? collections[id] : null;
+      final collection = target ?? kept ?? collections[id] ?? (cached?.extra[_collectionKey] as String?) ?? fallback;
       if (collection == null) {
         continue;
       }

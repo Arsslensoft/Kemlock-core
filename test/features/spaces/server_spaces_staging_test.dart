@@ -1726,4 +1726,23 @@ void main() {
 
     expect(outcome.reportStale, isTrue);
   });
+
+  test('an edit of an item whose move waits for a collection deleted meanwhile goes where the item is', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x152);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+    rig.state = ScopeState(
+      known: rig.state.known,
+      lastSyncAt: rig.state.lastSyncAt,
+      extra: withSpaceCollections(rig.state.extra, {...spaceCollectionsOf(rig.state.extra), entryId: finance}),
+    );
+    rig.local = Lists(logins: [rig.local.logins.single.withPassword('pw-2', rig.nowMs).stamped(rig.nowMs)]);
+
+    await rig.runSync();
+
+    expect(rig.server.items[itemId]!.revision, 2);
+    expect(rig.server.items[itemId]!.collectionId, everyone);
+    expect(spaceCollectionsOf(rig.state.extra)[entryId], everyone);
+  });
 }
