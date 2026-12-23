@@ -71,7 +71,8 @@ void main() {
       local: Lists(accounts: [_acct('a')]),
       state: state,
       now: 1000,
-      server: (lists, kept) async => (doc: listsAsDoc(lists), known: const <String>[], state: kept.extra, skipped: 0, takenIds: const <String>[]),
+      server: (lists, kept) async =>
+          (doc: listsAsDoc(lists), known: const <String>[], state: kept.extra, skipped: 0, takenIds: const <String>[]),
       allowMissingFile: allowMissingFile,
     );
     final first = await run(const ScopeState(known: []));

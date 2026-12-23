@@ -446,10 +446,13 @@ Lists withNewIds(Lists lists, Map<String, String> newIds, {int? now, bool Functi
     if (own != null) json['id'] = own;
     if (entry.links.readable.any((link) => links.containsKey(link.key))) {
       json['links'] = writeLinks(
-        normaliseLinks([
-          for (final link in entry.links)
-            if (link.isReadable && links[link.key] != null) ItemLink(links[link.key]!, extra: link.extra) else link,
-        ], ownIds: [own ?? entry.id]),
+        normaliseLinks(
+          [
+            for (final link in entry.links)
+              if (link.isReadable && links[link.key] != null) ItemLink(links[link.key]!, extra: link.extra) else link,
+          ],
+          ownIds: [own ?? entry.id],
+        ),
       );
       changed = true;
     }

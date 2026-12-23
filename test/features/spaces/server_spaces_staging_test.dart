@@ -2123,7 +2123,12 @@ void main() {
       final phone = KmPhone(
         vault,
         clock: KmClock(),
-        lists: Lists(logins: [_login(old, name: 'Bank', password: 'pw'), _login(other, name: 'Mail', password: 'pw')]),
+        lists: Lists(
+          logins: [
+            _login(old, name: 'Bank', password: 'pw'),
+            _login(other, name: 'Mail', password: 'pw'),
+          ],
+        ),
       );
       await phone.run();
       await rig.runSync();
@@ -2132,7 +2137,12 @@ void main() {
       final beside = uuid(0x703);
       final moving = phone.lists.logins.firstWhere((login) => login.id == old).inSpace(space);
       phone.lists = Lists(logins: [phone.lists.logins.firstWhere((login) => login.id == other)]);
-      rig.local = Lists(logins: [moving, _login(beside, name: 'Shop', password: 'pw').inSpace(space)]);
+      rig.local = Lists(
+        logins: [
+          moving,
+          _login(beside, name: 'Shop', password: 'pw').inSpace(space),
+        ],
+      );
       await phone.run();
       final stuck = await rig.runSync();
       expect(stuck.takenIds, [old]);

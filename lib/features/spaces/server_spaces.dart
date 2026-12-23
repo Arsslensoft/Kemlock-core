@@ -517,16 +517,15 @@ class KmSpaceSync {
     // and it opens no key and merges no item until the person has compared (first contact). Whether this account is in it is
     // the server's word until then, so it is no "left": the run says so apart, and the caller leaves the space as it is
     // A run that stops gives back what it was given, so a host that applies it, whatever signal it reads, changes nothing
-    SpaceSyncResult stopped(BridgeSignal signal, {bool confirmed = false}) =>
-        (
-          doc: listsAsDoc(local),
-          known: state.known,
-          state: withBridgeSignal(base, signal),
-          skipped: 0,
-          takenIds: const <String>[],
-          chain: chain,
-          confirmed: confirmed,
-        );
+    SpaceSyncResult stopped(BridgeSignal signal, {bool confirmed = false}) => (
+      doc: listsAsDoc(local),
+      known: state.known,
+      state: withBridgeSignal(base, signal),
+      skipped: 0,
+      takenIds: const <String>[],
+      chain: chain,
+      confirmed: confirmed,
+    );
     if (!compared) {
       return stopped(BridgeSignal.uncompared);
     }
@@ -2786,14 +2785,7 @@ class KmSpaceSync {
   }
 
   /// Seals and sends [writes] in batches, and puts what the server stored in [work]. Returns whether any went.
-  Future<bool> _send(
-    KmCache work,
-    List<_Write> writes,
-    SpaceItemCrypto crypto,
-    SpaceKeyring keyring,
-    int now, {
-    KmTakenIds? taken,
-  }) async {
+  Future<bool> _send(KmCache work, List<_Write> writes, SpaceItemCrypto crypto, SpaceKeyring keyring, int now, {KmTakenIds? taken}) async {
     if (writes.isEmpty) {
       return false;
     }
@@ -2882,7 +2874,7 @@ class KmSpaceSync {
           chunk,
           itemId: (write) => write.id,
           // Only an item new in the space can sit on another owner's id
-          entryOf: (write) => write.expected == null ? write.json?['id'] as String? : null,
+          entryOf: (write) => write.expected == null ? (write.json?['id'] as String?) : null,
           send: send,
         );
       }

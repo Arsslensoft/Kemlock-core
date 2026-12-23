@@ -1330,7 +1330,7 @@ class KmScopeSync {
           sealed,
           itemId: (write) => write.item.id,
           // Only an item new on the server can sit on another owner's id: one this run holds a revision of is this vault's
-          entryOf: (write) => write.expected == null ? byId[write.item.id]!.json?['id'] as String? : null,
+          entryOf: (write) => write.expected == null ? (byId[write.item.id]!.json?['id'] as String?) : null,
           send: send,
         );
       }
