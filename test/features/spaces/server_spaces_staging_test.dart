@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:kemlock_core/crypto/account/encoding.dart';
+import 'package:kemlock_core/crypto/attachment_format.dart';
 import 'package:kemlock_core/crypto/account/kem1.dart';
 import 'package:kemlock_core/crypto/account/kx1.dart';
 import 'package:kemlock_core/crypto/account/manifest.dart';
@@ -26,6 +27,7 @@ import 'package:kemlock_core/features/spaces/space_verify.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_account.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_cache.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_files.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_item_signer.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_kinds.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_session.dart';
@@ -33,8 +35,10 @@ import 'package:kemlock_core/features/sync/sync.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/item_history.dart';
 import 'package:kemlock_core/models/login.dart';
+import 'package:kemlock_core/models/secure_note.dart';
 import 'package:test/test.dart';
 
+import '../sync/kemlock/km_sync_kit.dart' show FakeFileStore;
 import 'chain_kit.dart';
 
 Uint8List _seq(int n, int start) => Uint8List.fromList(List.generate(n, (i) => (start + i) & 0xff));
@@ -132,6 +136,12 @@ class _FakeSpaceServer {
   /// How many times the whole delta was asked for.
   int fullReads = 0;
 
+  /// The files uploaded, by the server's id for them.
+  final files = <String, Uint8List>{};
+
+  /// The status the server refuses a new file with, or null while it takes them.
+  int? fileRefusal;
+
   /// Set while the server fails every manifest sent to it.
   bool failManifests = false;
 
@@ -184,6 +194,20 @@ class _FakeSpaceServer {
   Future<http.Response> _handle(http.Request request) async {
     final path = request.url.path;
     final spacePrefix = '/kem/v1/spaces/$space';
+    final file = RegExp(r'^/kem/v1/items/([^/]+)/files(?:/([^/]+))?$').firstMatch(path);
+    if (file != null && request.method == 'POST') {
+      final refusal = fileRefusal;
+      if (refusal != null) {
+        return http.Response('{}', refusal);
+      }
+      final size = (jsonDecode(request.body) as Map<String, Object?>)['size']! as int;
+      final id = uuid(0x600 + files.length);
+      return _json({'fileId': id, 'size': size, 'maxSize': 1 << 20, 'uploadUrl': '${url.origin}$path/$id'});
+    }
+    if (file != null && request.method == 'PUT') {
+      files[file[2]!] = request.bodyBytes;
+      return _json({'fileId': file[2]});
+    }
     if (request.method == 'GET' && path == '$spacePrefix/chain') {
       chainReads.add(request.url.queryParameters['from']);
       final from = int.parse(request.url.queryParameters['from'] ?? '0');
@@ -326,6 +350,7 @@ class _SpaceRig {
     required this.seals,
     required this.spaceKey,
     required this.collectionKey,
+    KmFileStore? fileStore,
   }) : chain = ChainBuilder(space, seals: seals) {
     chain
       ..create(alice, collection: collection)
@@ -371,6 +396,7 @@ class _SpaceRig {
       manifestCrypto: _FakeSpaceManifestCrypto({b64urlEncode(aliceSig1Private): alice.bundle.sig1PublicKey}),
       signRecord: (entry, _) async => SignedChainEntry(entry, fakeSignature(alice.bundle.sig1PublicKey, 'space-chain', entry.bytes)),
       clock: () => DateTime.fromMillisecondsSinceEpoch(nowMs),
+      files: fileStore == null ? null : KmFiles(store: fileStore, connection: connection, server: _FakeSpaceServer.url),
     );
   }
 
@@ -510,7 +536,7 @@ void main() {
     await seals.prepare(keys: [KeyRef.collection(finance)], versions: [1], people: [alice, bob]);
   });
 
-  Future<_SpaceRig> newRig() async {
+  Future<_SpaceRig> newRig({KmFileStore? fileStore}) async {
     final rig = _SpaceRig(
       space: space,
       collection: everyone,
@@ -521,6 +547,7 @@ void main() {
       seals: seals,
       spaceKey: spaceKey,
       collectionKey: everyoneKey,
+      fileStore: fileStore,
     );
     await rig.trustSpace();
     return rig;
@@ -1479,5 +1506,32 @@ void main() {
       throwsA(isA<KeyReplacementError>().having((e) => e.items, 'items', {garbage})),
     );
     expect(rig.server.appended, isEmpty);
+  });
+
+  test('a space file the server refuses is kept as unsent in the state, and cleared once it goes up', () async {
+    final key = _seq(32, 90);
+    final store = FakeFileStore()..files['photo-1'] = kma1EncryptSync(_seq(1000, 5), key);
+    final rig = await newRig(fileStore: store);
+    final photo = NoteAttachment(id: 'photo-1', name: 'photo.jpg', size: 1000, key: base64Encode(key), addedAt: 1);
+    rig.local = Lists(
+      notes: [
+        SecureNote(id: uuid(0x145), title: 'Photos', addedAt: 1000, attachments: [photo]),
+      ],
+    );
+    rig.server.fileRefusal = 422;
+
+    final refused = await rig.runSync();
+
+    expect(kmUnsentFilesOf(refused.state), {'photo-1'});
+    expect(rig.server.files, isEmpty);
+
+    rig.server.fileRefusal = null;
+
+    final sent = await rig.runSync();
+
+    expect(rig.server.files, hasLength(1));
+    expect(kmServerFileId(sent.doc.notes.single.files.single), rig.server.files.keys.single);
+    expect(kmUnsentFilesOf(sent.state), isEmpty);
+    expect(sent.state.containsKey(kmUnsentFilesKey), isFalse);
   });
 }

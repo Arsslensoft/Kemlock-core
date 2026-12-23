@@ -559,6 +559,7 @@ class KmSpaceSync {
         files.refused
           ..clear()
           ..addAll(kmRefusedFilesOf(state.extra));
+        files.unsent.clear();
         // A file goes up once its item is in the space, and the item is written again naming it
         final stamped = await files.upload(
           doc,
@@ -625,7 +626,7 @@ class KmSpaceSync {
       return (
         doc: doc,
         known: merged.known,
-        state: files == null ? next : kmWithRefusedFiles(next, files.refused),
+        state: files == null ? next : kmWithUnsentFiles(kmWithRefusedFiles(next, files.refused), files.unsent),
         skipped: _skipped(work),
         chain: chain,
         confirmed: true,
