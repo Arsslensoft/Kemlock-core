@@ -476,7 +476,7 @@ void main() {
       });
     }
 
-    test('what this phone neither sent nor holds stays unlisted, and is refused after a day', () async {
+    test('what this phone neither sent nor holds stays held, and the runs go on', () async {
       final w = await diedUnlisted();
       final sealed = await w.phone.crypto.sealItem(
         itemId: _c,
@@ -492,7 +492,9 @@ void main() {
       expect(w.phone.cache.items[_c]!.heldSince, isNotNull);
       expect(w.phone.ids, [_a, _b]);
       w.clock.ms += const Duration(hours: 25).inMilliseconds;
-      await expectLater(w.phone.run(), throwsA(isA<KmSyncError>()));
+      await w.phone.run();
+      expect(w.phone.cache.items[_c]!.heldSince, isNotNull);
+      expect(w.phone.ids, [_a, _b]);
     });
 
     test('a write that died and was listed since is refused when served again', () async {
