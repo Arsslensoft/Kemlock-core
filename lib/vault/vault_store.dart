@@ -1383,6 +1383,8 @@ class VaultStore {
         authKey = next.authKey;
       }
     }
+    // A key a lock overwrote seals nothing that would open again
+    if (authKey == null && session.wiped) throw StateError('The vault locked: nothing is written with its wiped key.');
     _saving++;
     final turn = _turns[storageKey] = (_turns[storageKey] ?? 0) + 1;
     final tempAuthKey = authKey == null ? sealAuthKey(session.secretKey) : null;

@@ -1,8 +1,10 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
 import 'package:kemlock_core/features/sync/kemlock/km_account.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_backend.dart';
@@ -35,6 +37,20 @@ class _Values implements KmVaultValues {
 }
 
 late KmTestAccount _test;
+
+/// [inner], saying when it is closed.
+class _Closing extends http.BaseClient {
+  _Closing(this.inner, this.onClose);
+
+  final http.Client inner;
+  final void Function() onClose;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) => inner.send(request);
+
+  @override
+  void close() => onClose();
+}
 
 KmAccount _account() => KmAccount(
   accountId: _test.userId,
@@ -116,6 +132,40 @@ void main() {
       // The server refuses a proof without its nonce, so one renewal may be two requests: what it issued is counted
       expect(rig.server.refreshes, 1);
       expect(rig.session.extra[endedKey], isNull);
+    });
+
+    test('a lock while a renewal is out lets it finish, save and reach storage before the client closes', () async {
+      final rig = await _rig(accessExpiresAt: 0);
+      final before = rig.session.tokens.refresh;
+      final out = Completer<void>();
+      final answer = Completer<void>();
+      rig.server.respond = (request) async {
+        if (request.url.path.endsWith('/auth/token')) {
+          if (!out.isCompleted) out.complete();
+          await answer.future;
+        }
+        return rig.server.handle(request);
+      };
+      final heldAtClose = <String>[];
+      var flushed = false;
+      final host = KmHost(
+        values: rig.values,
+        clientFor: (pin) => _Closing(rig.server.client, () => heldAtClose.add(rig.session.tokens.refresh)),
+        proofsFor: (session) async => KmDpop(rig.key),
+        flush: () async {
+          flushed = true;
+        },
+      );
+      final run = host.sync(kmTarget, const Lists(), const ScopeState(known: []), now: 1).then((_) {}, onError: (Object _) {});
+      await out.future;
+
+      host.dispose();
+      answer.complete();
+      await host.settle();
+      await run;
+
+      expect(flushed, isTrue);
+      expect(heldAtClose.first, isNot(before), reason: 'the renewed session was sealed when the client closed');
     });
 
     test('with no session sealed, the phone says it is signed out', () async {

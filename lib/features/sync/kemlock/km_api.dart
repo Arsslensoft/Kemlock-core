@@ -1358,6 +1358,9 @@ class KmSessionHolder {
   /// The session as it is now.
   KmSession get session => _session;
 
+  /// The renewal under way, its save included; null when there is none.
+  Future<void>? get renewing => _renewing;
+
   /// Takes what the store holds now, unless a renewal is writing it.
   Future<void> reread() async {
     final load = this.load;
@@ -1426,9 +1429,10 @@ class KmSessionHolder {
     try {
       tokens = await api.refresh(server, refresh);
     } on KmError catch (e) {
-      // The answer may be all that was lost, and the token used with it: the server takes it again from the same key
-      // for a minute only, so it is asked once more now rather than at the next request
-      if (e.problem == KmProblem.network && !e.handshakeFailed && !again) {
+      // The answer may be all that was lost, and the token used with it: the server takes it again from the same key,
+      // so it is asked once more now rather than at the next request. A 5xx says no more: a proxy may answer one after
+      // the server renewed
+      if (!again && ((e.problem == KmProblem.network && !e.handshakeFailed) || e.status >= 500)) {
         return _doRenew(api, server, used, clock, again: true);
       }
       // A refresh token the server doesn't know is a session that is over

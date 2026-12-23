@@ -86,9 +86,14 @@ class KmHost implements KemlockBackend {
     this.dedupSites,
     this.onHints,
     this.onMatching,
+    this.flush,
   });
 
   final KmVaultValues values;
+
+  /// Completes once what [values] saved is in storage, and throws when it can't be written. A renewed session is waited
+  /// for with it before it is used: the server has taken the old token by then.
+  final Future<void> Function()? flush;
 
   /// The gated, certificate-pinning client for a server (`kemlockClientFactoryProvider`).
   final http.Client Function(String? pin) clientFor;
@@ -440,8 +445,14 @@ class KmHost implements KemlockBackend {
     final held = _holders[key];
     if (held != null && held.session.userId == session.userId && held.session.deviceId == session.deviceId) return held;
     return _holders[key] = onHome
-        ? KmSessionHolder(session, save: (next) => values.save(keyKemlockSession, next.toJson()), load: _storedSession)
+        ? KmSessionHolder(session, save: _saveSession, load: _storedSession)
         : KmSessionHolder(session, save: (next) async => _replicas[url] = next, load: () async => _replicas[url]);
+  }
+
+  /// Seals the home's renewed session and waits for storage to hold it.
+  Future<void> _saveSession(KmSession next) async {
+    await values.save(keyKemlockSession, next.toJson());
+    await flush?.call();
   }
 
   /// The home's session as it is stored now, null when it was forgotten; a `sessionEnded` [KmError] when it ended.
@@ -686,11 +697,27 @@ class KmHost implements KemlockBackend {
     }
   }
 
+  /// Completes once no renewal of a session is under way, what it saves included; never throws. A lock that can wait
+  /// calls it before the session's key is wiped.
+  Future<void> settle() async {
+    await Future.wait([for (final holder in _holders.values) ?holder.renewing?.catchError((Object _) {})]);
+  }
+
   @override
   void dispose() {
-    for (final client in _clients) {
-      client.close();
-    }
+    final clients = [..._clients];
     _clients.clear();
+    void close() {
+      for (final client in clients) {
+        client.close();
+      }
+    }
+
+    // A renewal under way finishes before its client closes: cut off, it would leave a used token behind
+    if (_holders.values.every((holder) => holder.renewing == null)) {
+      close();
+    } else {
+      unawaited(settle().whenComplete(close));
+    }
   }
 }
