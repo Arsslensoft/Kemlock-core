@@ -531,6 +531,25 @@ Map<String, String> renamesMade(Lists lists, Map<String, String> newIds) {
   return renames;
 }
 
+/// The old ids of [renames], old to new, that an entry of [lists] still names: in a link, as a code's login, a login's code
+/// or in a dismissed finding. A write of renamed lists that stopped halfway is mended ([withNewIds] with the same renames)
+/// only once none does, so a host keeps the others written down: what it might not edit yet, an item of a space not checked
+/// since the start, is mended once it may. With [mayWrite], the entries it refuses are not counted.
+///
+/// An entry still under an old id is not one that names it.
+Set<String> renamesStillNamed(Lists lists, Map<String, String> renames, {bool Function(VaultEntry<Object?> entry)? mayWrite}) {
+  final all = entriesOf(lists);
+  final named = <String>{};
+  for (final MapEntry(key: old, value: next) in renames.entries) {
+    final one = {old: next};
+    final links = _renamedLinks(all, one);
+    bool names(VaultEntry<Object?> entry) =>
+        entry.id != old && (mayWrite == null || mayWrite(entry)) && !identical(_renamed(entry, one, links), entry);
+    if (all.any(names)) named.add(old);
+  }
+  return named;
+}
+
 /// What a link may hold of a renamed entry, old to new: its own id, which is its item id for a UUID, else the one made for
 /// its space.
 Map<String, String> _renamedLinks(List<VaultEntry<Object?>> all, Map<String, String> renames) => {

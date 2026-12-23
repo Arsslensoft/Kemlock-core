@@ -387,6 +387,37 @@ void main() {
     });
   });
 
+  group('a rename left half stored', () {
+    final (from, to) = (_id(1), _id(2));
+    OtpAccount code(String id) => OtpAccount(id: id, issuer: 'Bank', label: '', secret: 'JBSWY3DPEHPK3PXP', addedAt: 1);
+    Login login({String? space, String? account, List<ItemLink> links = const []}) =>
+        Login(id: _id(3), name: 'Bank', addedAt: 1, spaceId: space, accountId: account, links: links);
+
+    test('is named while a link or a login’s code holds the old id', () {
+      for (final naming in [login(account: from), login(links: [ItemLink(from)])]) {
+        final lists = Lists(accounts: [code(to)], logins: [naming]);
+
+        expect(renamesStillNamed(lists, {from: to}), {from});
+        expect(renamesStillNamed(withNewIds(lists, {from: to}), {from: to}), isEmpty);
+      }
+    });
+
+    test('stays named where the naming entry may not be written yet', () {
+      final lists = Lists(accounts: [code(to)], logins: [login(space: 'family', account: from)]);
+      bool vaultOnly(VaultEntry<Object?> entry) => entry.spaceId == null;
+
+      final mended = withNewIds(lists, {from: to}, mayWrite: vaultOnly);
+
+      expect(renamesStillNamed(mended, {from: to}), {from});
+      expect(renamesStillNamed(mended, {from: to}, mayWrite: vaultOnly), isEmpty);
+      expect(renamesStillNamed(withNewIds(mended, {from: to}), {from: to}), isEmpty);
+    });
+
+    test('is not named by the entry still under the old id', () {
+      expect(renamesStillNamed(Lists(accounts: [code(from)]), {from: to}), isEmpty);
+    });
+  });
+
   group('a refused id', () {
     final owner = Owner.space(_id(0xaa));
     final moved = kmMovedId(_id(1), owner);
