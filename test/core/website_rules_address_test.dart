@@ -46,4 +46,38 @@ void main() {
     expect(fillsOn(start, 'https://example.com:8443/app'), isTrue);
     expect(fillsOn(start, 'https://example.com/app'), isFalse);
   });
+
+  test('a saved address with letters outside ASCII fills on the Punycode address a browser shows', () {
+    const exact = WebsiteRule('https://bücher.example/a', match: WebsiteMatch.exact);
+    expect(fillsOn(exact, 'https://xn--bcher-kva.example/a'), isTrue);
+    expect(fillsOn(exact, 'https://bucher.example/a'), isFalse);
+    expect(fillsOn(const WebsiteRule('bücher.example', match: WebsiteMatch.host), 'https://xn--bcher-kva.example'), isTrue);
+  });
+
+  test('a rule on a public suffix fills on it alone, its www. among it, and on no site under it', () {
+    String? registrable(String host) => host == 'pythonanywhere.example' ? null : host;
+    const rule = WebsiteRule('pythonanywhere.example');
+
+    expect(fillsOn(rule, 'https://www.pythonanywhere.example/login/', registrable: registrable), isTrue);
+    expect(fillsOn(rule, 'https://evil.pythonanywhere.example/', registrable: registrable), isFalse);
+    for (final kind in WebsiteKind.values) {
+      expect(phoneDomains(const [rule], kind, registrable: registrable), ['=pythonanywhere.example', '=www.pythonanywhere.example']);
+    }
+  });
+
+  test('phones get the host of a Host, Starts with or Exact rule as the address has it', () {
+    for (final match in [WebsiteMatch.host, WebsiteMatch.startsWith, WebsiteMatch.exact]) {
+      final rule = WebsiteRule('https://www.bank.example/', match: match);
+      expect(phoneDomains([rule], WebsiteKind.login), ['=www.bank.example'], reason: '$match');
+    }
+  });
+
+  test('nested repeats of nothing are refused rather than expanded, and match nothing', () {
+    const pattern = '(((((((){100}){100}){100}){100}){100}){100}){100}';
+
+    expect(patternRefusal(pattern), PatternRefusal.tooLarge);
+    expect(fillsOn(const WebsiteRule(pattern, match: WebsiteMatch.regularExpression), 'https://example.com/'), isFalse);
+    expect(patternRefusal('(){100}'), isNull);
+    expect(patternRefusal('^https://(a|b){100}x'), isNull);
+  });
 }

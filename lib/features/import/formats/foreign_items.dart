@@ -68,19 +68,27 @@ String titleOf(String? name, [Iterable<String?> fallbacks = const []]) {
   return untitledItem;
 }
 
-/// A moment as epoch ms: an ISO 8601 string, or a number of seconds ([seconds]) or milliseconds. Null for anything else, and for 0.
+/// The furthest from the epoch, in ms, that a [DateTime] holds.
+const maxEpochMillis = 8640000000000000;
+
+/// A moment as epoch ms: an ISO 8601 string, or a number of seconds ([seconds]) or milliseconds. Null for anything else, for 0,
+/// and for a number no [DateTime] holds.
 int? epochMillis(Object? value, {bool seconds = false}) {
   final ms = switch (value) {
     final String text => DateTime.tryParse(text.trim())?.millisecondsSinceEpoch,
-    final num number when number > 0 => (seconds ? number * 1000 : number).round(),
+    final num number when number > 0 && (seconds ? number * 1000 : number) <= maxEpochMillis =>
+      (seconds ? number * 1000 : number).round(),
     _ => null,
   };
   return ms == null || ms <= 0 ? null : ms;
 }
 
-/// `yyyy-mm-dd` from [value], a date in ISO form (a time after it is dropped) or epoch seconds; null for anything else.
+/// `yyyy-mm-dd` from [value], a date in ISO form (a time after it is dropped) or epoch seconds, negative before 1970; null for
+/// anything else.
 String? isoDate(Object? value, {bool seconds = false}) {
-  final ms = value is num ? epochMillis(value, seconds: seconds) : null;
+  // A date, unlike the time an item was made, can be before 1970. 0 is taken as not set
+  final at = value is num && value.isFinite && value != 0 ? (seconds ? value * 1000 : value) : null;
+  final ms = at == null || at.abs() > maxEpochMillis ? null : at.round();
   if (ms != null) return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toIso8601String().substring(0, 10);
   final text = textOf(value);
   if (text == null) return null;

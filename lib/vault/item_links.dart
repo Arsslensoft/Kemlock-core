@@ -143,6 +143,33 @@ bool _legacyLinked(VaultEntry<Object?> a, VaultEntry<Object?> b, _Index index) {
   return tied(a, b) || tied(b, a);
 }
 
+/// The code that goes with [login], among [codes]: the one its `accountId` names; else one whose `linkedLoginId` names the login
+/// (how an import into the web vault ties them); else one linked with it both ways (`links`). This is the one answer to "which
+/// code is this login's", for whatever fills, copies, shows or exports it. A code in the Trash is no login's. [account] is the
+/// Kemlock Server account's user owner, which a legacy entry id needs to be given its item id.
+OtpAccount? codeOfLogin(Login login, Iterable<OtpAccount> codes, {Owner? account}) {
+  final live = [
+    for (final code in codes)
+      if (!code.isTrashed) code,
+  ];
+  if (login.accountId case final named?) {
+    for (final code in live) {
+      if (code.id == named) return code;
+    }
+  }
+  final names = _namesOf(login, account);
+  for (final code in live) {
+    final tied = code.linkedLoginId;
+    if (tied != null && names.contains(tied.toLowerCase())) return code;
+  }
+  final linked = login.links.ids;
+  if (linked.isEmpty) return null;
+  for (final code in live) {
+    if (code.links.ids.any(names.contains) && _namesOf(code, account).any(linked.contains)) return code;
+  }
+  return null;
+}
+
 /// Whether [from] names [to] in its `links`.
 bool _names(VaultEntry<Object?> from, VaultEntry<Object?> to, _Index index) => from.links.ids.any(index.names(to).contains);
 

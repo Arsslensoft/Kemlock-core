@@ -29,6 +29,14 @@ const _mail = Login(
 Login _edit(Login before, Login after, int at) => stampChanged([after], [before], now: at).single;
 
 void main() {
+  test('a version with a time out of range is read and written back, not thrown on', () {
+    for (final at in [1e18, -1e18, double.infinity, double.nan]) {
+      final version = ItemVersion.fromJson({'at': at, 'data': <String, Object?>{}});
+
+      expect(version.toJson()['at'], isA<String>());
+    }
+  });
+
   group('recording a version', () {
     test('a change to the content keeps what it was, at its own change time', () {
       final next = _edit(_mail, _mail.copyWith(username: 'ada@work.example'), _t0 + _min);

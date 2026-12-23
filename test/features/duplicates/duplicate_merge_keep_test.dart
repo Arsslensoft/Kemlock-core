@@ -3,8 +3,12 @@ library;
 
 import 'package:kemlock_core/features/duplicates/dedup_tagger.dart';
 import 'package:kemlock_core/features/duplicates/duplicate_merge.dart';
+import 'package:kemlock_core/features/duplicates/duplicate_view.dart';
+import 'package:kemlock_core/models/identity.dart';
 import 'package:kemlock_core/models/login.dart';
 import 'package:kemlock_core/models/otp_account.dart';
+import 'package:kemlock_core/models/payment_card.dart';
+import 'package:kemlock_core/models/secure_note.dart';
 import 'package:test/test.dart';
 
 // What a merge keeps of the copies that go, and what Undo merge puts back without overwriting what the person did since
@@ -42,6 +46,51 @@ List<DedupItem> codes(List<OtpAccount> items) =>
     entries(items, idOf: (item) => (item as OtpAccount).id, atOf: (item) => (item as OtpAccount).changedAt);
 
 void main() {
+  group('a merge loses nothing', () {
+    PaymentCard card(String id, {String? code, String? pin, String? note, int at = 1000}) =>
+        PaymentCard(id: id, name: 'Visa', number: '4111111111111111', code: code, pin: pin, note: note, addedAt: at);
+
+    test('of a card: what the kept one lacks comes from the other, and two values are a choice', () {
+      final choices = MergeChoices(dedupItems(cards: [card('a', code: '123', pin: '1111', note: 'old'), card('b', pin: '2222', at: 2000)]));
+
+      expect(choices.differing.map((field) => field.id), ['code', 'pin', 'note']);
+      final kept = choices.merged(9) as PaymentCard;
+      expect((kept.id, kept.code, kept.pin, kept.note), ('b', '123', '2222', 'old'));
+      final pin = choices.differing.firstWhere((field) => field.id == 'pin');
+      expect((choices.withPick(pin, 'a').merged(9) as PaymentCard).pin, '1111');
+      expect(duplicateFieldText('pin', '2222'), isNot(contains('2')));
+    });
+
+    test('of identities: the address, the phone and each document stay', () {
+      const passport = IdentityDocument(id: 'd1', type: 'passport', number: 'X1234567');
+      const licence = IdentityDocument(id: 'd2', type: 'driversLicence', number: 'D7654321');
+      const home = Identity(
+        id: 'a',
+        name: 'Sam',
+        email: 'sam@orbit.example',
+        address: IdentityAddress(city: 'Lyon'),
+        documents: [passport],
+        addedAt: 1,
+      );
+      const work = Identity(id: 'b', name: 'Sam', email: 'sam@orbit.example', phone: '555', documents: [licence], addedAt: 2);
+
+      final kept = MergeChoices(dedupItems(identities: [home, work])).merged(9) as Identity;
+
+      expect((kept.phone, kept.address?.city), ('555', 'Lyon'));
+      expect(kept.documents, [licence, passport]);
+    });
+
+    test('of notes: the attachments of both stay', () {
+      NoteAttachment file(String id) => NoteAttachment(id: id, name: '$id.pdf', size: 1, key: 'k', addedAt: 1);
+      final a = SecureNote(id: 'a', title: 'n', text: 'same', attachments: [file('one')], addedAt: 1);
+      final b = SecureNote(id: 'b', title: 'n', text: 'same', attachments: [file('two')], addedAt: 2);
+
+      final kept = MergeChoices(dedupItems(notes: [a, b])).merged(9) as SecureNote;
+
+      expect(kept.files.map((held) => held.id), ['two', 'one']);
+    });
+  });
+
   group('a login merge', () {
     test('keeps the code link of the copy that goes when the one that stays has none', () {
       final kept = login('a', at: 1000);

@@ -287,6 +287,19 @@ void main() {
     });
   });
 
+  test('keeps a column it has no member for, but not the bookkeeping ones', () {
+    final login = _read('name,url,username,password,email,guid,pin\nA,https://a.com,me,pw,me@a.com,{x},1234\n').logins.single;
+
+    expect(
+      [for (final field in login.fields) (field.name, field.value, field.kind)],
+      [('email', 'me@a.com', CustomFieldKind.text), ('pin', '1234', CustomFieldKind.hidden)],
+    );
+  });
+
+  test('refuses a file that ends inside quotes instead of losing the lines after the quote', () {
+    expect(() => parseCsv('name,password\nA,"pw\nB,other\n'), throwsA(isA<ImportError>()));
+  });
+
   group('the fields column', () {
     const header = 'name,url,username,password,fields\n';
 

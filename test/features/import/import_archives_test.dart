@@ -52,6 +52,24 @@ void main() {
       expect(preview.skips.map((s) => s.reason), [SkipReason.file, SkipReason.trashed]);
     });
 
+    test('lists each attached file of an archive as left out, once', () async {
+      final bytes = _zip({
+        'export.attributes': '{"version":3}',
+        'export.data': _fixture('onepassword-export.data.json'),
+        'files/ABC__lease.pdf': 'pdf bytes',
+        'files/DEF__recovery.pdf': 'pdf bytes',
+      });
+      final opened = openImportFile(bytes);
+      expect(opened.leftOut, ['ABC__lease.pdf', 'DEF__recovery.pdf']);
+
+      final preview = await readImport(opened.text, detectImport(opened.text)!, now: 1, leftOut: opened.leftOut);
+
+      expect(
+        [for (final skip in preview.skips) if (skip.reason == SkipReason.file) skip.detail ?? skip.title],
+        ['lease.pdf', 'DEF__recovery.pdf'],
+      );
+    });
+
     test("reads Proton Pass's zip, whose data is in a folder", () async {
       final preview = await _preview(_zip({'Proton Pass/data.json': _fixture('proton-pass.json')}));
 

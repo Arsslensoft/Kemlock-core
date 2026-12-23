@@ -23,7 +23,8 @@ const maxCsvRows = 50000;
 const maxCsvLength = 64 * 1024 * 1024;
 
 /// [text] split into records of fields, as RFC 4180 reads it: quoted fields may hold the delimiter, line breaks and doubled quotes.
-/// A leading byte order mark goes. The delimiter is a comma, or the semicolon or tab that the header line holds more of.
+/// A leading byte order mark goes. The delimiter is a comma, or the semicolon or tab that the header line holds more of. Throws an
+/// [ImportError] for a text that ends inside quotes, or with more than [maxCsvRows] records.
 List<List<String>> parseCsv(String text) {
   final source = text.startsWith('\u{FEFF}') ? text.substring(1) : text;
   final delimiter = _delimiterOf(source);
@@ -75,6 +76,8 @@ List<List<String>> parseCsv(String text) {
     }
     if (rows.length > maxCsvRows) throw const ImportError(ImportErrorCode.unsupported);
   }
+  // A quote that is never closed would take every following line into one field, and those logins would be gone
+  if (quoted) throw const ImportError(ImportErrorCode.unsupported);
   if (started || field.isNotEmpty || row.isNotEmpty) endRow();
   return rows;
 }
@@ -108,6 +111,25 @@ const _folderColumns = ['folder', 'grouping', 'group', 'category', 'collection',
 const _typeColumns = ['type', 'itemtype'];
 const _favoriteColumns = ['favorite', 'fav', 'favourite'];
 const _fieldsColumns = ['fields'];
+// Columns that say something about the export's own vault, not about the sign-in
+const _bookkeepingColumns = {
+  'reprompt',
+  'httprealm',
+  'formactionorigin',
+  'guid',
+  'id',
+  'uuid',
+  'timecreated',
+  'timelastused',
+  'timepasswordchanged',
+  'createtime',
+  'modifytime',
+  'created',
+  'lastmodified',
+  'createdat',
+  'updatedat',
+  'icon',
+};
 
 /// The column of the first of [names] the header holds, or null.
 int? _column(Map<String, int> header, List<String> names) {
@@ -219,6 +241,22 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
   final fieldsColumn = _column(header, _fieldsColumns);
   // Proton Pass's CSV has an email column beside the user name column, and a row may have only the email
   final email = header['email'];
+  // Every other column is kept, a value each, as a custom field
+  final read = {?name, ?url, ?user, ?password, ?note, ?totp, ?folder, ?type, ?favorite, ?fieldsColumn};
+  final others = [
+    for (final (index, column) in rows.first.indexed)
+      if (!read.contains(index) && column.trim().isNotEmpty && !_bookkeepingColumns.contains(_key(column))) (index, column.trim()),
+  ];
+  List<CustomField> unmapped(List<String> row, String username) => [
+    for (final (index, column) in others)
+      // The email column has been read when it stands in for the user name
+      if (_cell(row, index).isNotEmpty && !(index == email && _cell(row, index) == username))
+        CustomField(
+          name: column,
+          value: looksSecret(column) ? row[index] : _cell(row, index),
+          kind: looksSecret(column) ? CustomFieldKind.hidden : CustomFieldKind.text,
+        ),
+  ];
 
   final logins = <Login>[];
   final accounts = <OtpAccount>[];
@@ -236,7 +274,7 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
     final tags = _tags(_cell(row, folder));
     // LastPass keeps a secure note as a row whose address is http://sn; Bitwarden and NordPass say so in a type column
     if (kind == 'note' || kind == 'securenote' || kind == 'secure note' || address == 'http://sn') {
-      final fields = _customFields(_cell(row, fieldsColumn, exact: true));
+      final fields = [..._customFields(_cell(row, fieldsColumn, exact: true)), ...unmapped(row, username)];
       if (title.isEmpty && body.isEmpty && fields.isEmpty) {
         skipped++;
         continue;
@@ -289,7 +327,7 @@ ForeignImport readLoginCsv(String text, {String Function()? newId, int? now}) {
         note: body.isEmpty ? null : body,
         tags: tags.isEmpty ? null : tags,
         pinned: _truthy(_cell(row, favorite)) ? true : null,
-        fields: [..._customFields(_cell(row, fieldsColumn, exact: true)), ...sites.kept],
+        fields: [..._customFields(_cell(row, fieldsColumn, exact: true)), ...unmapped(row, username), ...sites.kept],
         accountId: accountId,
         source: Login.fromCsv,
         addedAt: at,

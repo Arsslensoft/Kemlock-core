@@ -20,7 +20,16 @@ KeePassEntry _entry(
   List<KeePassEntry> history = const [],
   int? modified,
   bool expires = false,
-}) => KeePassEntry(strings: strings, tags: tags, attachments: attachments, history: history, modified: modified, expires: expires);
+  String uuid = '',
+}) => KeePassEntry(
+  strings: strings,
+  uuid: uuid,
+  tags: tags,
+  attachments: attachments,
+  history: history,
+  modified: modified,
+  expires: expires,
+);
 
 KeePassImport _map(List<KeePassEntry> entries, {List<KeePassGroup> groups = const [], String? recycleBin, bool attachments = true}) {
   var next = 0;
@@ -43,6 +52,44 @@ OtpAccount _code(List<KeePassString> strings, {String title = 'Site', String use
 }
 
 void main() {
+  group('field references', () {
+    // Sixteen bytes of zeros, then of 0x11
+    const first = 'AAAAAAAAAAAAAAAAAAAAAA==';
+    const second = 'EREREREREREREREREREREQ==';
+    const firstId = '00000000000000000000000000000000';
+    const secondId = '11111111111111111111111111111111';
+
+    test('are replaced by what they name, through another reference too', () {
+      final import = _map([
+        _entry([_s('Title', 'Real'), _s('UserName', 'sam'), _s('Password', 's3cret', protected: true)], uuid: first),
+        _entry([_s('Title', 'Same'), _s('UserName', '{REF:U@I:$firstId}'), _s('Password', '{REF:P@I:$firstId}')], uuid: second),
+        _entry([_s('Title', 'Third'), _s('Password', 'a-{REF:P@I:$secondId}'), _s('Copy', '{ref:p@i:$firstId}')]),
+      ]);
+
+      expect(import.logins[1].username, 'sam');
+      expect(import.logins[1].password, 's3cret');
+      expect(import.logins[2].password, 'a-s3cret');
+      expect(import.logins[2].fields.single.value, 's3cret');
+      expect(import.logins[2].fields.single.kind, CustomFieldKind.hidden);
+      expect(import.skips, isEmpty);
+    });
+
+    test('that name nothing, each other or another way of finding are kept as written and listed', () {
+      final import = _map([
+        _entry([_s('Title', 'Loop'), _s('Password', '{REF:P@I:$secondId}')], uuid: first),
+        _entry([_s('Title', 'Back'), _s('Password', '{REF:P@I:$firstId}')], uuid: second),
+        _entry([_s('Title', 'By title'), _s('Password', '{REF:P@T:Loop}')]),
+      ]);
+
+      expect(import.logins.last.password, '{REF:P@T:Loop}');
+      expect(import.skips.map((skip) => (skip.title, skip.reason, skip.detail)), [
+        ('Loop', SkipReason.itemReference, 'Password'),
+        ('Back', SkipReason.itemReference, 'Password'),
+        ('By title', SkipReason.itemReference, 'Password'),
+      ]);
+    });
+  });
+
   group('logins', () {
     test('uses the title, or the host of the URL, or the username, for the name', () {
       final import = _map([

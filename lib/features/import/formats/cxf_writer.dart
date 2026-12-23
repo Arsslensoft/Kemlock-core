@@ -36,6 +36,7 @@ import '../../../models/passkey.dart';
 import '../../../models/payment_card.dart';
 import '../../../models/secure_note.dart';
 import '../../../models/vault_key.dart';
+import '../../../vault/item_links.dart' show codeOfLogin;
 import 'cxf_ssh_key.dart' show cxfKeyExpiryLabel;
 
 /// The relying party id Kemlock names itself with in an export's header.
@@ -168,7 +169,8 @@ CxfWritten writeCxf(
 const _sshKeyTypes = {'ed25519': 'ssh-ed25519', 'ecdsa-p256': 'ecdsa-sha2-nistp256', 'ecdsa-p384': 'ecdsa-sha2-nistp384', 'rsa': 'ssh-rsa'};
 
 /// Why [code] can't be written, or null when it can: only time-based codes have a type.
-CxfLeftOutReason? cxfCodeLeftOut(OtpAccount code) => code.kind == OtpType.totp ? null : CxfLeftOutReason.notTotp;
+CxfLeftOutReason? cxfCodeLeftOut(OtpAccount code) =>
+    code.kind == OtpType.totp && !code.hasUnknownType ? null : CxfLeftOutReason.notTotp;
 
 /// Why [passkey] can't be written, or null when it can. CXF's `passkey` credential carries a PKCS#8 key and names no
 /// algorithm, so the importer reads it as the P-256 key for ES256 that Kemlock makes. A passkey of another COSE
@@ -232,13 +234,12 @@ class _Writer {
   /// The payload as a map, which [write] encodes; [cxfPlan] stops here.
   Map<String, Object?> build() {
     final linked = <String>{};
-    final codesById = {for (final code in source.codes) code.id: code};
     for (final login in source.logins) {
-      final code = login.accountId == null ? null : codesById[login.accountId];
-      if (code != null && code.kind == OtpType.totp) {
+      final code = codeOfLogin(login, source.codes);
+      if (code != null && cxfCodeLeftOut(code) == null) {
         linked.add(code.id);
       }
-      _login(login, code != null && code.kind == OtpType.totp ? code : null);
+      _login(login, code != null && cxfCodeLeftOut(code) == null ? code : null);
     }
     for (final code in source.codes) {
       if (linked.contains(code.id)) {

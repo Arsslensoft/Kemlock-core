@@ -4,11 +4,13 @@
 //
 // New in Kemlock-core: the app exports its own JSON, encrypted or plain, and Credential Exchange; the CSV and the link list are for
 // moving to another manager (the app's export sheet and the browser's offer both, behind the plain-export warning).
+import '../../crypto/account/encoding.dart' show Owner;
 import '../../models/custom_field.dart';
 import '../../models/login.dart';
 import '../../models/otp_account.dart';
 import '../../models/secure_note.dart';
 import '../../models/trash.dart' show liveItems;
+import '../../vault/item_links.dart' show codeOfLogin;
 import '../accounts/otpauth.dart';
 
 /// The header, which the CSV importer (`formats/csv_logins.dart`) reads back.
@@ -63,12 +65,11 @@ int csvLeftOutRules(List<Login> logins) => [
 /// folder, the first of them, nested as `A/B`. A website that doesn't fill on a host ("never", a regular expression, a rule of a later
 /// version) is left out of `login_uri`: written as an address it would turn into a site the login fills on (see [csvLeftOutRules]).
 /// Items in the Trash are left out of every export but a Kemlock JSON one that asks for them.
-String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<SecureNote> notes = const []}) {
-  final byId = {for (final account in accounts) account.id: account};
+String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<SecureNote> notes = const [], Owner? owner}) {
   String? folder(List<String>? tags) => tags == null || tags.isEmpty ? null : tags.first.replaceAll(' / ', '/');
   final lines = [loginCsvHeader];
   for (final login in liveItems(logins)) {
-    final code = byId[login.accountId];
+    final code = codeOfLogin(login, accounts, account: owner);
     String? totp;
     if (code != null) {
       try {

@@ -78,9 +78,9 @@ class VaultKey implements Trashable<VaultKey> {
     publicKey: asOptionalString(json['public']),
     origin: asString(json['origin'], KeyOrigin.imported),
     protected: asBool(json['protected']),
-    note: asOptionalString(json['note']),
+    note: readNote(json),
     tags: json['tags'] is List ? (json['tags']! as List<Object?>).whereType<String>().toList() : null,
-    pinned: asBool(json['pinned']),
+    pinned: readPinned(json),
     spaceId: asOptionalString(json['spaceId']),
     addedAt: asInt(json['addedAt']) ?? 0,
     updatedAt: asInt(json['updatedAt']),
@@ -90,7 +90,12 @@ class VaultKey implements Trashable<VaultKey> {
     links: readLinks(json['links']),
     fields: readFields(json['fields']),
     // `expiresOn` of another shape stays among the keys this version doesn't know, written back as it was
-    extra: extraKeysOfBody(json, {..._keys, if (json['card'] is Map) 'card', if (json['expiresOn'] is String) 'expiresOn'}),
+    extra: extraKeysOfBody(json, {
+      ..._keys,
+      if (json['card'] is Map) 'card',
+      if (json['expiresOn'] is String) 'expiresOn',
+      if (json['favorite'] is bool) 'favorite', if (json['notes'] is String) 'notes',
+    }),
   );
 
   static const _keys = {

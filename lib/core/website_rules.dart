@@ -8,6 +8,7 @@
 // into a small syntax tree and run as a Thompson NFA (a Pike VM), which takes
 // time O(states x address) whatever the pattern.
 import '../models/website_rule.dart';
+import 'websites.dart';
 
 /// The longest pattern accepted.
 const maxPatternLength = 256;
@@ -17,6 +18,10 @@ const maxAddressLength = 2048;
 
 /// The most states a pattern may compile to, since `{m,n}` expands.
 const maxPatternStates = 4096;
+
+/// The most parts the compiler visits for one pattern. A repeat of a part that makes no state (`()`) is never stopped by
+/// [maxPatternStates], and nested counts multiply.
+const _maxCompileWork = 1 << 16;
 
 /// The largest count a `{m,n}` repeat may hold.
 const maxRepeatCount = 100;
@@ -44,7 +49,8 @@ enum PatternRefusal {
   /// A repeat over [maxRepeatCount].
   repeatTooBig,
 
-  /// More than [maxPatternStates] states once repeats are expanded.
+  /// More than [maxPatternStates] states once repeats are expanded, or repeats nested so deep that expanding them takes too
+  /// long.
   tooLarge,
 
   /// Anything else that is not a pattern: an unbalanced bracket, nothing to repeat.
@@ -513,6 +519,7 @@ int _upper(int c) {
 
 class _Compiler {
   final program = <_Inst>[];
+  var _work = 0;
 
   int _emit(_Inst inst) {
     if (program.length >= maxPatternStates) throw const _Refused(PatternRefusal.tooLarge);
@@ -521,6 +528,7 @@ class _Compiler {
   }
 
   void compile(_Node node) {
+    if (++_work > _maxCompileWork) throw const _Refused(PatternRefusal.tooLarge);
     switch (node) {
       case _Empty():
         break;
@@ -757,6 +765,8 @@ class _Address {
     }
     if (host.endsWith('.')) host = host.substring(0, host.length - 1);
     if (host.isEmpty || host.startsWith('.') || host.endsWith('.') || host.contains('..')) return null;
+    // A browser writes a host in ASCII; a saved address may hold its letters as they were typed
+    host = host.split('.').map((label) => label.runes.every((c) => c < 0x80) ? label : 'xn--${punycodeEncode(label)}').join('.');
     // As a browser shows it: a default port is not written, and an address with no path has `/`. Without a scheme there is no
     // default, so a port a rule is saved with stays
     final defaultPorts = switch (scheme) {
@@ -822,6 +832,9 @@ bool _schemeAllowed(_Address saved, _Address seen, {bool allowHttp = false}) {
   return v == s;
 }
 
+/// Whether [a] and [b] are one host, a leading `www.` aside.
+bool _sameButWww(String a, String b) => a == b || a == 'www.$b' || b == 'www.$a';
+
 /// Whether [host] is an address, or under a host anyone can open a site under.
 bool _fillsOnItself(String host, bool Function(String host)? isShared) => _ipv4.hasMatch(host) || (isShared?.call(host) ?? false);
 
@@ -865,7 +878,8 @@ bool fillsOn(
       if (_fillsOnItself(host, isShared)) return seen.host == host;
       if (registrable != null) {
         final base = registrable(host);
-        if (base == null) return seen.host == host;
+        // A public suffix fills on itself alone, not on the sites anyone can open under it
+        if (base == null) return _sameButWww(seen.host, host);
         return seen.host == base || seen.host.endsWith('.$base');
       }
       return seen.host == host || seen.host.endsWith('.$host');
@@ -907,18 +921,25 @@ List<String> phoneDomains(
     final host = rule.host;
     if (host == null) continue;
     final exact = _fillsOnItself(host, isShared);
-    final String domain;
+    final List<String> found;
     switch (rule.match) {
-      case null:
-        final base = kind == WebsiteKind.login && registrable != null ? registrable(host) : host;
-        domain = exact || base == null ? '=$host' : base;
-      case WebsiteMatch.baseDomain:
+      case null || WebsiteMatch.baseDomain:
         final base = registrable != null ? registrable(host) : host;
-        domain = exact || base == null ? '=$host' : base;
+        if (exact) {
+          found = ['=$host'];
+        } else if (base == null) {
+          // A public suffix: itself alone, with its `www.` and without
+          found = ['=$host', '=www.$host'];
+        } else {
+          found = [rule.match == null && kind == WebsiteKind.account ? host : base];
+        }
       default:
-        domain = '=$host';
+        // The host as the saved address has it: `www.` tells two hosts apart here, which `rule.host` leaves off
+        found = ['=${_Address.parse(rule.uri)?.host ?? host}'];
     }
-    if (!domains.contains(domain)) domains.add(domain);
+    for (final domain in found) {
+      if (!domains.contains(domain)) domains.add(domain);
+    }
   }
   return domains;
 }

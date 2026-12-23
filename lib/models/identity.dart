@@ -219,9 +219,9 @@ class Identity implements Trashable<Identity> {
       ],
       _ => null,
     },
-    note: asOptionalString(json['note']),
+    note: readNote(json),
     tags: asStrings(json['tags']),
-    pinned: asBool(json['pinned']),
+    pinned: readPinned(json),
     spaceId: asOptionalString(json['spaceId']),
     source: asOptionalString(json['source']),
     addedAt: asInt(json['addedAt']) ?? 0,
@@ -229,7 +229,7 @@ class Identity implements Trashable<Identity> {
     trashedAt: readTrashedAt(json['trashedAt'], fallback: asInt(json['updatedAt']) ?? asInt(json['addedAt']) ?? 0),
     links: readLinks(json['links']),
     fields: readFields(json['fields']),
-    extra: extraKeysOfBody(json, _keys),
+    extra: extraKeysOfBody(json, {..._keys, if (json['favorite'] is bool) 'favorite', if (json['notes'] is String) 'notes'}),
   );
 
   static const _keys = {

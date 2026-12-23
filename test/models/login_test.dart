@@ -140,4 +140,34 @@ void main() {
     expect(login.toString(), isNot(contains('ada@example.org')));
     expect(const PreviousPassword(password: 'secret', until: 1).toString(), isNot(contains('secret')));
   });
+
+  test('the passwordHistory of a web body is read into the previous passwords and written no more', () {
+    final login = Login.fromJson({
+      'id': 'l',
+      'name': 'n',
+      'password': 'now',
+      'previousPasswords': [
+        {'password': 'b', 'until': 2000},
+      ],
+      'passwordHistory': [
+        {'password': 'a', 'replacedAt': '1970-01-01T00:00:03.000Z'},
+        {'password': 'b', 'replacedAt': '1970-01-01T00:00:02.000Z'},
+        {'password': 'now', 'replacedAt': '1970-01-01T00:00:01.000Z'},
+      ],
+      'addedAt': 1,
+    });
+
+    expect(login.previousPasswords, const [PreviousPassword(password: 'a', until: 3000), PreviousPassword(password: 'b', until: 2000)]);
+    expect(login.toJson(), isNot(contains('passwordHistory')));
+  });
+
+  test('a passwordHistory that cannot be read whole is kept as it was', () {
+    final held = [
+      {'secret': 'x'},
+    ];
+    final login = Login.fromJson({'id': 'l', 'name': 'n', 'passwordHistory': held, 'addedAt': 1});
+
+    expect(login.previousPasswords, isNull);
+    expect(login.toJson()['passwordHistory'], held);
+  });
 }

@@ -177,6 +177,48 @@ void main() {
     });
   });
 
+  group('a list that spells a host another way', () {
+    Login read(List<String> websites, List<Map<String, Object?>> uris) =>
+        Login.fromJson({'id': 'l', 'name': 'n', 'websites': websites, 'uris': uris, 'addedAt': 1});
+
+    test('a host kept with its www. keeps the rule and the full address', () {
+      for (final match in [WebsiteMatch.host, WebsiteMatch.startsWith, WebsiteMatch.exact, null]) {
+        final login = read(
+          ['www.bank.example'],
+          [
+            {'uri': 'https://www.bank.example/login', 'match': ?match},
+          ],
+        );
+
+        expect(_uris(login), ['https://www.bank.example/login:$match']);
+        expect(login.websites, ['bank.example']);
+      }
+    });
+
+    test('letters outside ASCII are the same host as their Punycode', () {
+      final login = read(
+        ['bücher.example'],
+        [
+          {'uri': 'https://bücher.example/a', 'match': WebsiteMatch.exact},
+        ],
+      );
+
+      expect(_uris(login), ['https://bücher.example/a:3']);
+      expect(login.websites, ['xn--bcher-kva.example']);
+    });
+
+    test('a host of one label is not added a second time', () {
+      final login = read(
+        ['nas'],
+        [
+          {'uri': 'http://nas:5000'},
+        ],
+      );
+
+      expect(_uris(login), ['http://nas:5000:null']);
+    });
+  });
+
   group('copyWith', () {
     test('websites alone is what an older build does: the rules of the hosts kept stay', () {
       final changed = _sso.copyWith(websites: ['example-co.okta.com']);

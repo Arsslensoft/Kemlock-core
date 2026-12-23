@@ -162,6 +162,7 @@ KeePassEntry _entry(XmlElement element, Map<XmlElement, Uint8List> decrypted, _P
   final times = element.getElement('Times');
   return KeePassEntry(
     strings: strings,
+    uuid: element.getElement('UUID')?.innerText.trim() ?? '',
     tags: _tags(element.getElement('Tags')?.innerText ?? ''),
     created: _time(times?.getElement('CreationTime')?.innerText),
     modified: _time(times?.getElement('LastModificationTime')?.innerText),

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:kemlock_core/features/import/formats/dashlane_csv.dart';
+import 'package:kemlock_core/features/import/formats/foreign_items.dart' show isoDate;
 import 'package:kemlock_core/features/import/formats/generic_csv.dart';
 import 'package:kemlock_core/features/import/formats/import_extras.dart';
 import 'package:kemlock_core/features/import/import_file.dart';
@@ -30,6 +31,49 @@ Matcher _throwsCode(ImportErrorCode code) => throwsA(isA<ImportError>().having((
 List<(String, String, String)> _fields(List<CustomField> fields) => [for (final f in fields) (f.name, f.value, f.kind)];
 
 void main() {
+  test('a 1Password identity keeps its second phone number and a birth date before 1970', () async {
+    Map<String, Object?> field(String id, String title, String kind, Object value) => {'id': id, 'title': title, 'value': {kind: value}};
+    final file = {
+      'accounts': [
+        {
+          'attrs': <String, Object?>{},
+          'vaults': [
+            {
+              'attrs': {'name': 'Personal'},
+              'items': [
+                {
+                  'categoryUuid': '004',
+                  'overview': {'title': 'Me'},
+                  'details': {
+                    'sections': [
+                      {
+                        'fields': [
+                          field('birthdate', 'birth date', 'date', -157766400),
+                          field('cellphone', 'cell', 'phone', '+1 555 0100'),
+                          field('homephone', 'home', 'phone', '+1 555 0199'),
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    final me = (await _read(ImportSource.onePassword, jsonEncode(file))).identities.single;
+
+    expect((me.birthDate, me.phone), ('1965-01-01', '+1 555 0100'));
+    expect(me.fields.map((f) => f.value), contains('+1 555 0199'));
+  });
+
+  test('a date no calendar holds reads as none', () {
+    expect(isoDate(99999999999999, seconds: true), isNull);
+    expect(isoDate(double.nan), isNull);
+  });
+
   group('Bitwarden JSON', () {
     late ForeignImport result;
     setUpAll(() async => result = await _read(ImportSource.bitwarden, _fixture('bitwarden.json')));
@@ -460,6 +504,23 @@ void main() {
       ]);
       expect(result.notes.firstWhere((n) => n.title == 'Plain note').text, 'just a plain note');
     });
+  });
+
+  test('a LastPass form value over several lines is kept whole', () async {
+    const key = '-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nQUJD\n-----END RSA PRIVATE KEY-----';
+    const csv =
+        'url,username,password,totp,extra,name,grouping,fav\n'
+        'http://sn,,,,"NoteType:SSH Key\nLanguage:en-US\nPrivate Key:$key\nPublic Key:ssh-rsa AAAA\nNotes:mine",Key,,0\n';
+
+    final result = await _read(ImportSource.lastPass, csv);
+
+    final note = result.notes.single;
+    expect(note.text, 'mine');
+    expect(_fields(note.fields), [
+      ('Type', 'SSH Key', CustomFieldKind.text),
+      ('Private Key', key, CustomFieldKind.hidden),
+      ('Public Key', 'ssh-rsa AAAA', CustomFieldKind.text),
+    ]);
   });
 
   group('Dashlane', () {
