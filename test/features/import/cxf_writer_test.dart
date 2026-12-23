@@ -814,6 +814,7 @@ void main() {
       const login = Login(
         id: 'l',
         name: 'Dev',
+        username: 'u',
         uris: [WebsiteRule('bank.example'), WebsiteRule('localhost'), WebsiteRule('nas:5000'), WebsiteRule('http://plain.example')],
         addedAt: _added,
       );
