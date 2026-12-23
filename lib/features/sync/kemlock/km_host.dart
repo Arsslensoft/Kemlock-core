@@ -543,7 +543,18 @@ class KmHost implements KemlockBackend {
         if (held != null && held.server == connection.server.toString() && held.push == push) {
           return;
         }
-        await connection.call((token) => KmAuthApi(connection.api).registerPushToken(connection.server, token, push));
+        Future<void> register(KmPushToken what) =>
+            connection.call((token) => KmAuthApi(connection.api).registerPushToken(connection.server, token, what));
+        try {
+          await register(push);
+        } on KmError catch (e) {
+          // A server from before push keys refuses members it doesn't know: it still takes the endpoint alone, and
+          // pushes to it with no type
+          if (e.status != 400 || push.keys == null) {
+            rethrow;
+          }
+          await register((kind: push.kind, token: push.token, keys: null));
+        }
         _registered = (server: connection.server.toString(), push: push);
       });
     } on Object {

@@ -49,7 +49,7 @@ class _Rig {
   late final KmHost host;
 
   /// The token the phone's push channel gives now, or null for none.
-  KmPushToken? token = (kind: 'fcm', token: 'fcm-token-1');
+  KmPushToken? token = (kind: 'fcm', token: 'fcm-token-1', keys: null);
 
   Future<void> sync({bool push = true}) async {
     await host.sync(
@@ -156,17 +156,46 @@ void main() {
       await rig.sync();
       await rig.sync();
 
-      expect(rig.server.pushTokens, [(kind: 'fcm', token: 'fcm-token-1')]);
+      expect(rig.server.pushTokens, [(kind: 'fcm', token: 'fcm-token-1', keys: null)]);
     });
 
     test('a token that changed is sent again', () async {
       final rig = await _rig();
       await rig.sync();
 
-      rig.token = (kind: 'fcm', token: 'fcm-token-2');
+      rig.token = (kind: 'fcm', token: 'fcm-token-2', keys: null);
       await rig.sync();
 
-      expect(rig.server.pushTokens, [(kind: 'fcm', token: 'fcm-token-1'), (kind: 'fcm', token: 'fcm-token-2')]);
+      expect(rig.server.pushTokens, [(kind: 'fcm', token: 'fcm-token-1', keys: null), (kind: 'fcm', token: 'fcm-token-2', keys: null)]);
+    });
+
+    test('the keys of an endpoint go with it, and it is sent again once the phone has them', () async {
+      final rig = await _rig();
+      const endpoint = 'https://ntfy.example/up1';
+      rig.token = (kind: 'unifiedpush', token: endpoint, keys: null);
+      await rig.sync();
+
+      // As after an update of the app: the same endpoint, whose keys were never sent
+      const keys = (p256dh: 'BPublicKey', auth: 'secret');
+      rig.token = (kind: 'unifiedpush', token: endpoint, keys: keys);
+      await rig.sync();
+      await rig.sync();
+
+      expect(rig.server.pushTokens, [
+        (kind: 'unifiedpush', token: endpoint, keys: null),
+        (kind: 'unifiedpush', token: endpoint, keys: keys),
+      ]);
+    });
+
+    test('a server from before push keys is given the endpoint alone, once', () async {
+      final rig = await _rig();
+      rig.server.takesPushKeys = false;
+      rig.token = (kind: 'unifiedpush', token: 'https://ntfy.example/up1', keys: (p256dh: 'BPublicKey', auth: 'secret'));
+
+      await rig.sync();
+      await rig.sync();
+
+      expect(rig.server.pushTokens, [(kind: 'unifiedpush', token: 'https://ntfy.example/up1', keys: null)]);
     });
 
     test('a phone with no token sends nothing', () async {
@@ -185,7 +214,7 @@ void main() {
       expect(rig.server.pushTokens, isEmpty);
 
       await rig.sync();
-      expect(rig.server.pushTokens, [(kind: 'fcm', token: 'fcm-token-1')]);
+      expect(rig.server.pushTokens, [(kind: 'fcm', token: 'fcm-token-1', keys: null)]);
     });
 
     test('a server that refuses it does not fail the run, and the next run tries again', () async {
@@ -201,7 +230,7 @@ void main() {
 
       rig.server.respond = null;
       await rig.sync();
-      expect(rig.server.pushTokens, [(kind: 'fcm', token: 'fcm-token-1')]);
+      expect(rig.server.pushTokens, [(kind: 'fcm', token: 'fcm-token-1', keys: null)]);
     });
 
     test('turning the switch off takes the token back from the server, and the next run asks for it again', () async {
@@ -212,7 +241,7 @@ void main() {
       expect(rig.server.pushTokens.last, isNull);
 
       await rig.sync();
-      expect(rig.server.pushTokens.last, (kind: 'fcm', token: 'fcm-token-1'));
+      expect(rig.server.pushTokens.last, (kind: 'fcm', token: 'fcm-token-1', keys: null));
     });
   });
 }
