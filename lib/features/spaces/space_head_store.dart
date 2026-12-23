@@ -414,7 +414,10 @@ final class SpaceAnchors {
   /// These anchors with [restore] recorded for [space], or added to the copy of it held. An anchor from before it goes,
   /// with its comparison.
   SpaceAnchors restoring(String space, ChainRestore restore) {
-    final restores = {..._restores, space: ChainRestore.merge(restoresOf(space), [restore])};
+    final restores = {
+      ..._restores,
+      space: ChainRestore.merge(restoresOf(space), [restore]),
+    };
     return _withRestores(restores);
   }
 
@@ -489,15 +492,10 @@ final class SpaceAnchors {
             for (final entry in _forgotten.entries)
               if (entry.key != space) entry.key: entry.value,
           };
-    return SpaceAnchors(
-      {..._anchors, space: anchor},
-      extra,
-      {..._compared, if (compared) space},
-      _exportPolicies,
-      nextForgotten,
-      {..._rememberedAt, space: stamped},
-      restores,
-    );
+    return SpaceAnchors({..._anchors, space: anchor}, extra, {..._compared, if (compared) space}, _exportPolicies, nextForgotten, {
+      ..._rememberedAt,
+      space: stamped,
+    }, restores);
   }
 
   /// The export policy remembered for [space], or null.
@@ -695,7 +693,9 @@ final class SpaceAnchors {
     if (_restores.isNotEmpty)
       _restoredKey: {
         'v': spaceAnchorsRestoredFormat,
-        'spaces': {for (final MapEntry(:key, :value) in _restores.entries) key: [for (final restore in value) restore.toJson()]},
+        'spaces': {
+          for (final MapEntry(:key, :value) in _restores.entries) key: [for (final restore in value) restore.toJson()],
+        },
       },
   };
 }
