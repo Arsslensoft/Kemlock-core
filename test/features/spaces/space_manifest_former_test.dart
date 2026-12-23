@@ -93,6 +93,7 @@ void main() {
     chain
       ..invite(alice, carol, grants: {everyone: CollectionPermission.view})
       ..confirm(alice, carol)
+      ..seal(alice, keys)
       ..remove(alice, carol, replace: keys);
     expect(chain.state.spaceKeyMarked, isTrue);
     expect((await check(chain.state, bob, 3, held: record(2))).problem, SpaceManifestProblem.signerNotAllowed);

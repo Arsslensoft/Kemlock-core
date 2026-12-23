@@ -1237,11 +1237,11 @@ void main() {
     expect(spaceSeenCollectionsOf(rig.state.extra)![entryId], finance);
   });
 
-  /// The one login of [rig] as another client writes it over with [password]: what it replaced is kept among the item's
-  /// versions, so a device that merges it discards nothing and writes nothing back.
+  /// The one login of [rig] as another client writes it over with [password]: what it replaced is kept among the earlier
+  /// passwords and the item's versions, so a device that merges it discards nothing and writes nothing back.
   Login theirEdit(_SpaceRig rig, String password) {
     final mine = rig.local.logins.single;
-    return stampChanged([_login(mine.id, name: 'Mail', password: password)], [mine], now: 2000).single;
+    return stampChanged([mine.withPassword(password, 2000)], [mine], now: 2000).single;
   }
 
   test('what another member writes between the items and the manifest is read, not taken for older data', () async {

@@ -176,25 +176,25 @@ void main() {
     });
 
     test('a Send whose making lost its answer is given, not made a second time', () async {
-    final rig = await _rig();
-    var down = true;
-    rig.server.respond = (request) async {
-      if (down && request.url.path.contains('/sends') && request.method == 'GET') throw http.ClientException('still down');
-      final answer = await rig.server.handle(request);
-      if (down && request.method == 'POST' && request.url.path.endsWith('/sends')) throw http.ClientException('the answer was lost');
-      return answer;
-    };
-    await expectLater(rig.service.make(NewSend.text(name: 'a', text: 'b')), throwsA(isA<KmError>()));
-    down = false;
+      final rig = await _rig();
+      var down = true;
+      rig.server.respond = (request) async {
+        if (down && request.url.path.contains('/sends') && request.method == 'GET') throw http.ClientException('still down');
+        final answer = await rig.server.handle(request);
+        if (down && request.method == 'POST' && request.url.path.endsWith('/sends')) throw http.ClientException('the answer was lost');
+        return answer;
+      };
+      await expectLater(rig.service.make(NewSend.text(name: 'a', text: 'b')), throwsA(isA<KmError>()));
+      down = false;
 
-    final made = await rig.service.make(NewSend.text(name: 'a', text: 'b'));
+      final made = await rig.service.make(NewSend.text(name: 'a', text: 'b'));
 
-    expect(rig.sends.sends, hasLength(1));
-    expect(made.send.id, rig.sends.sends.keys.single);
-    expect(made.link, contains('/#/send/'));
-  });
+      expect(rig.sends.sends, hasLength(1));
+      expect(made.send.id, rig.sends.sends.keys.single);
+      expect(made.link, contains('/#/send/'));
+    });
 
-  test('an empty password is no password', () async {
+    test('an empty password is no password', () async {
       final rig = await _rig();
       await rig.service.make(NewSend.text(name: 'a', text: 'b', password: ''));
       expect(rig.sends.sends.values.single.proof, isNull);

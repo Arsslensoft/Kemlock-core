@@ -186,7 +186,8 @@ SettingValue<T> _pick<T extends Object>(SettingValue<T> a, SettingValue<T> b, bo
   return jsonEncode(a.toJson()).compareTo(jsonEncode(b.toJson())) >= 0 ? a : b;
 }
 
-List<String> _spaces(Object? json) => json is List<Object?> ? _sorted({...json.whereType<String>().where((id) => id.isNotEmpty)}) : const [];
+List<String> _spaces(Object? json) =>
+    json is List<Object?> ? _sorted({...json.whereType<String>().where((id) => id.isNotEmpty)}) : const [];
 
 List<String> _sorted(Set<String> ids) => ids.toList()..sort();
 

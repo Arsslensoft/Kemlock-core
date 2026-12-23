@@ -154,8 +154,7 @@ void main() {
         _note('n1', [a.entry]),
       ],
     );
-    server.respond = (request) async =>
-        request.method == 'PUT' && request.url.path.endsWith(syncedFileName(a.entry.id))
+    server.respond = (request) async => request.method == 'PUT' && request.url.path.endsWith(syncedFileName(a.entry.id))
         ? throw StateError('the line gave up')
         : server.handle(request);
 

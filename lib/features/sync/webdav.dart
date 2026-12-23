@@ -170,7 +170,13 @@ class WebDav {
   /// The file's bytes, or null when the folder doesn't have it. A file
   /// longer than [maxBytes] is a `server` problem.
   Future<Uint8List?> readBytes(DavAccount account, String name, {required int maxBytes}) async {
-    final res = await _request('GET', fileUrl(account, name), {'Authorization': _basicAuth(account)}, maxBytes: maxBytes, expected: maxBytes);
+    final res = await _request(
+      'GET',
+      fileUrl(account, name),
+      {'Authorization': _basicAuth(account)},
+      maxBytes: maxBytes,
+      expected: maxBytes,
+    );
     if (res.statusCode == 404) return null;
     if (res.statusCode < 200 || res.statusCode >= 300) throw _failure(res.statusCode);
     return res.bodyBytes;

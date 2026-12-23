@@ -480,7 +480,7 @@ SyncDoc _withoutUnsent(SyncDoc doc, SyncDoc? remote, Set<String> unsent) {
     keys: doc.keys,
     notes: [
       for (final note in doc.notes)
-        if (!note.files.any((file) => unsent.contains(file.id))) note else if (notes[note.id] case final before?) before,
+        if (!note.files.any((file) => unsent.contains(file.id))) note else ?notes[note.id],
     ],
     passkeys: doc.passkeys,
     keyAccounts: doc.keyAccounts,
@@ -490,7 +490,7 @@ SyncDoc _withoutUnsent(SyncDoc doc, SyncDoc? remote, Set<String> unsent) {
     identities: doc.identities,
     files: [
       for (final item in doc.files)
-        if (!unsent.contains(item.file.id)) item else if (files[item.id] case final before?) before,
+        if (!unsent.contains(item.file.id)) item else ?files[item.id],
     ],
     settings: doc.settings,
     deleted: doc.deleted,

@@ -183,7 +183,7 @@ class KmMoveServer {
     try {
       final json = jsonDecode(utf8.decode(await crypto.openItem(wire.toKem1())));
       if (!kmReadable(wire.kind, json, wire.id, crypto.owner) || !kmModels(wire.kind, json as Map<String, Object?>)) return opaque();
-      final entry = json as Map<String, Object?>;
+      final entry = json;
       return KmCachedItem(
         revision: wire.revision,
         kind: wire.kind,
