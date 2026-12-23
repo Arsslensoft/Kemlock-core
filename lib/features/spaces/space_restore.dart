@@ -30,6 +30,7 @@ final class ChainRestore {
     required this.at,
     this.generation = 1,
     this.lifted = false,
+    this.compared = false,
     Set<String> returned = const {},
     Set<String> cleared = const {},
     Set<String> unchecked = const {},
@@ -48,6 +49,7 @@ final class ChainRestore {
     final at = json['at'];
     final generation = json['generation'];
     final lifted = json['lifted'] ?? false;
+    final compared = json['compared'] ?? false;
     final returned = json['returned'] ?? const <Object?>[];
     final cleared = json['cleared'] ?? const <Object?>[];
     final unchecked = json['unchecked'] ?? const <Object?>[];
@@ -57,6 +59,7 @@ final class ChainRestore {
         at is! int ||
         generation is! int ||
         lifted is! bool ||
+        compared is! bool ||
         returned is! List<Object?> ||
         cleared is! List<Object?> ||
         unchecked is! List<Object?> ||
@@ -71,6 +74,7 @@ final class ChainRestore {
       at: at,
       generation: generation,
       lifted: lifted,
+      compared: compared,
       returned: {...returned.cast<String>()},
       cleared: {...cleared.cast<String>()},
       unchecked: {...unchecked.cast<String>()},
@@ -89,6 +93,10 @@ final class ChainRestore {
 
   /// Set once a chain holding the record was accepted again, so the server has it after all: this restore drops no anchor.
   final bool lifted;
+
+  /// Set once a fingerprint was compared on a device that knew of this restore. Until then no comparison recorded for the
+  /// space counts: one from before may be in an anchor that ends before the record and so is not dropped.
+  final bool compared;
 
   /// The members this device knew as removed who are in the space in the shorter chain, and those of [unchecked].
   final Set<String> returned;
@@ -118,17 +126,19 @@ final class ChainRestore {
     at: at > other.at ? at : other.at,
     generation: generation,
     lifted: lifted || other.lifted,
+    compared: compared || other.compared,
     returned: {...returned, ...other.returned},
     cleared: {...cleared, ...other.cleared},
     unchecked: {...unchecked, ...other.unchecked},
   );
 
-  ChainRestore copyWith({bool? lifted, Set<String>? cleared}) => ChainRestore(
+  ChainRestore copyWith({bool? lifted, bool? compared, Set<String>? cleared}) => ChainRestore(
     seq: seq,
     link: link,
     at: at,
     generation: generation,
     lifted: lifted ?? this.lifted,
+    compared: compared ?? this.compared,
     returned: returned,
     cleared: cleared ?? this.cleared,
     unchecked: unchecked,
@@ -140,6 +150,7 @@ final class ChainRestore {
     'at': at,
     'generation': generation,
     if (lifted) 'lifted': true,
+    if (compared) 'compared': true,
     if (returned.isNotEmpty) 'returned': returned.toList()..sort(),
     if (cleared.isNotEmpty) 'cleared': cleared.toList()..sort(),
     if (unchecked.isNotEmpty) 'unchecked': unchecked.toList()..sort(),

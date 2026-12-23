@@ -160,8 +160,11 @@ final class SpaceAnchors {
     Map<String, List<ChainRestore>> restores = const {},
   ]) : _anchors = Map.unmodifiable(anchors),
        _restores = Map.unmodifiable(restores),
-       // A record of a comparison means nothing without the anchor it was made for, nor does a remembered export policy
-       _compared = Set.unmodifiable(compared.where(anchors.containsKey)),
+       // A record of a comparison means nothing without the anchor it was made for, nor does a remembered export policy.
+       // One made before a restore doesn't count either, until a comparison is made knowing of it
+       _compared = Set.unmodifiable(
+         compared.where((space) => anchors.containsKey(space) && !(restores[space]?.any((r) => !r.lifted && !r.compared) ?? false)),
+       ),
        _exportPolicies = Map.unmodifiable({
          for (final entry in exportPolicies.entries)
            if (anchors.containsKey(entry.key)) entry.key: entry.value,
@@ -456,18 +459,27 @@ final class SpaceAnchors {
   SpaceAnchors remembering(String space, ChainAnchor anchor, {bool afterFence = false, bool compared = false, int? at}) {
     final held = _anchors[space];
     final wasCompared = _compared.contains(space);
+    // A comparison made now was made knowing of every restore held
+    Map<String, List<ChainRestore>> seen(Map<String, List<ChainRestore>> restores) => !compared || !restores.containsKey(space)
+        ? restores
+        : {
+            ...restores,
+            space: [for (final restore in restores[space]!) restore.copyWith(compared: true)],
+          };
     if (held != null && !afterFence && held.seq > anchor.seq) {
       return compared && !wasCompared
-          ? SpaceAnchors(_anchors, extra, {..._compared, space}, _exportPolicies, _forgotten, _rememberedAt, _restores)
+          ? SpaceAnchors(_anchors, extra, {..._compared, space}, _exportPolicies, _forgotten, _rememberedAt, seen(_restores))
           : this;
     }
     // A verified chain that holds a record a restore gave up: the server has it after all, and that restore drops no more
-    final restores = !_restores.containsKey(space)
-        ? _restores
-        : {
-            ..._restores,
-            space: [for (final restore in restoresOf(space)) restore.holdsRecord(anchor) ? restore.copyWith(lifted: true) : restore],
-          };
+    final restores = seen(
+      !_restores.containsKey(space)
+          ? _restores
+          : {
+              ..._restores,
+              space: [for (final restore in restoresOf(space)) restore.holdsRecord(anchor) ? restore.copyWith(lifted: true) : restore],
+            },
+    );
     if (held != null) {
       // Routine head advancement for an already-live space: keep `_rememberedAt` unchanged so a lagging device
       // syncing the space cannot stamp a newer timestamp and resurrect a space another device already forgot.

@@ -72,4 +72,21 @@ void main() {
       throwsA(isA<MalformedException>()),
     );
   });
+
+  test('a comparison a lagging device made before a restore does not count after it', () {
+    // Its anchor ends before the record given up, so the restore does not drop it
+    final lagging = SpaceAnchors().remembering(space, anchor([1, 2]), compared: true);
+    final restored = before.restoring(space, restore).remembering(space, anchor([1, 2]));
+
+    for (final merged in [restored.mergedWith(lagging).anchors, lagging.mergedWith(restored).anchors]) {
+      expect(merged.hasCompared(space), isFalse);
+      expect(SpaceAnchors.fromJson(merged.toJson()).hasCompared(space), isFalse);
+    }
+    expect(lagging.restoring(space, restore).hasCompared(space), isFalse);
+
+    // Compared again, knowing of the restore: it counts, on the lagging device's copy too
+    final again = lagging.mergedWith(restored).anchors.remembering(space, anchor([1, 2]), compared: true);
+    expect(again.hasCompared(space), isTrue);
+    expect(lagging.mergedWith(again).anchors.hasCompared(space), isTrue);
+  });
 }
