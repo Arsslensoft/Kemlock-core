@@ -807,17 +807,19 @@ class VaultStore {
   /// key alone has no password to change: its mode is changed with
   /// [setUnlockMode].
   Future<VaultSession> changePassword(VaultSession session, String newPassword, {OwnerProof? proof}) async {
-    final config = _readConfig();
+    // Read once: another vault may be opened while the password is derived, and nothing of this one goes to it
+    final vault = _vaults.active;
+    final config = _readConfig(vault);
     if (config == null) throw const VaultMissingError('No vault config found.');
     final unlock = KeyUnlock.of(config);
     if (proof != null) {
-      await _check(_vaults.active, config, proof, session);
+      await _check(vault, config, proof, session);
       if (unlock != null && !unlock.mode.hasPassword) throw StateError('A vault that opens with a key alone has no password to change.');
     } else if (unlock != null) {
       throw const ProofIncompleteError();
     }
-    if (await passwordOpensAVault(newPassword, except: _vaults.active)) throw const PasswordInUseError();
-    return _writePassword(config, unlock, session, newPassword, proof);
+    if (await passwordOpensAVault(newPassword, except: vault)) throw const PasswordInUseError();
+    return _writePassword(vault, config, unlock, session, newPassword, proof);
   }
 
   /// Gives the active vault, opened in [session] by its Recovery Kit, a new
@@ -827,18 +829,20 @@ class VaultStore {
   /// with every enrolled key, is removed. A vault without keys gets what
   /// [changePassword] writes, byte for byte.
   Future<VaultSession> resetToPassword(VaultSession session, String newPassword) async {
-    final config = _readConfig();
+    final vault = _vaults.active;
+    final config = _readConfig(vault);
     if (config == null) throw const VaultMissingError('No vault config found.');
-    if (await passwordOpensAVault(newPassword, except: _vaults.active)) throw const PasswordInUseError();
-    return _writePassword(config, KeyUnlock.of(config), session, newPassword, null);
+    if (await passwordOpensAVault(newPassword, except: vault)) throw const PasswordInUseError();
+    return _writePassword(vault, config, KeyUnlock.of(config), session, newPassword, null);
   }
 
-  /// The private key under [newPassword], with the vault's own salt
+  /// The private key of [vault] under [newPassword], with the vault's own salt
   /// ([_keptSalt]): with [proof], in the vault's mode, and without one,
   /// alone, `keyUnlock` going with the keys. A vault from before
   /// authenticated values moves over on the way, the new wrap being its
   /// commit.
   Future<VaultSession> _writePassword(
+    String vault,
     Map<String, Object?> config,
     KeyUnlock? unlock,
     VaultSession session,
@@ -857,7 +861,7 @@ class VaultStore {
         changed = unlock.copyWith(check: passwordCheck(kek, unlock.salt));
         wrapKey = bothModeWrapKey(kek, keySecret, unlock.salt);
       }
-      if (moving) await _moveValues(_vaults.active, session);
+      if (moving) await _moveValues(vault, session);
       wrapped = await aesGcmEncrypt(wrapKey, session.secretKey, nonce: authenticatedWrapNonce());
     } finally {
       _wipe(kek);
@@ -876,8 +880,8 @@ class VaultStore {
       // The Recovery Kit's reset: the plain wrap, and no key left enrolled
       next.remove('keyUnlock');
     }
-    if (moving) await _authenticateKitWrap(_vaults.active, next, session);
-    _writeConfig(next);
+    if (moving) await _authenticateKitWrap(vault, next, session);
+    _writeConfig(next, vault);
     if (moving) session._authenticated = true;
     return session;
   }
