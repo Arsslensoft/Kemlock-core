@@ -95,8 +95,35 @@ class OpenedImport {
   final ExportArchive? archive;
 }
 
-/// The text of the file [bytes]: the export inside a `.zip` archive, or the bytes as UTF-8 text without a byte order mark.
-/// Throws [ImportReadError] for an archive that can't be imported.
+/// What Windows-1252 has at 0x80 to 0x9F; the five bytes it leaves undefined stay the control codes they are in Latin-1.
+const _windows1252 = [
+  0x20AC, 0x81, 0x201A, 0x192, 0x201E, 0x2026, 0x2020, 0x2021, 0x2C6, 0x2030, 0x160, 0x2039, 0x152, 0x8D, 0x17D, 0x8F, //
+  0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x2DC, 0x2122, 0x161, 0x203A, 0x153, 0x9D, 0x17E, 0x178,
+];
+
+/// The text of a file that isn't an archive. UTF-8; else UTF-16 when it starts with that byte order mark (Excel's "Unicode
+/// text"); else Windows-1252, what Excel writes as plain CSV, so that a password with `é` or `£` in it doesn't arrive with
+/// replacement characters. A file that is UTF-8 but for some damaged bytes stays UTF-8: read as Windows-1252, every letter
+/// outside ASCII would be lost instead of the damaged ones.
+String _decodeText(Uint8List bytes) {
+  try {
+    return utf8.decode(bytes);
+  } on FormatException {
+    // Not UTF-8, or not all of it
+  }
+  if (bytes.length >= 2 && ((bytes[0] == 0xFF && bytes[1] == 0xFE) || (bytes[0] == 0xFE && bytes[1] == 0xFF))) {
+    final little = bytes[0] == 0xFF;
+    return String.fromCharCodes([
+      for (var i = 2; i + 1 < bytes.length; i += 2) little ? bytes[i] | bytes[i + 1] << 8 : bytes[i] << 8 | bytes[i + 1],
+    ]);
+  }
+  final lenient = utf8.decode(bytes, allowMalformed: true);
+  if (lenient.runes.any((rune) => rune > 0x7F && rune != 0xFFFD && rune != 0xFEFF)) return lenient;
+  return String.fromCharCodes([for (final byte in bytes) byte >= 0x80 && byte < 0xA0 ? _windows1252[byte - 0x80] : byte]);
+}
+
+/// The text of the file [bytes]: the export inside a `.zip` archive, or the bytes as text ([_decodeText]) without a byte order
+/// mark. Throws [ImportReadError] for an archive that can't be imported.
 OpenedImport openImportFile(Uint8List bytes) {
   ExportArchive? archive;
   if (isExportArchive(bytes)) {
@@ -109,7 +136,7 @@ OpenedImport openImportFile(Uint8List bytes) {
       throw const ImportReadError(ImportProblem.archive);
     }
   }
-  var text = archive?.exportJson ?? utf8.decode(bytes, allowMalformed: true);
+  var text = archive?.exportJson ?? _decodeText(bytes);
   if (text.startsWith('\u{FEFF}')) text = text.substring(1);
   return OpenedImport(text: text, archive: archive);
 }
