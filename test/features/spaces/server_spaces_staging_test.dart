@@ -1237,13 +1237,20 @@ void main() {
     expect(spaceSeenCollectionsOf(rig.state.extra)![entryId], finance);
   });
 
+  /// The one login of [rig] as another client writes it over with [password]: what it replaced is kept among the item's
+  /// versions, so a device that merges it discards nothing and writes nothing back.
+  Login theirEdit(_SpaceRig rig, String password) {
+    final mine = rig.local.logins.single;
+    return stampChanged([_login(mine.id, name: 'Mail', password: password)], [mine], now: 2000).single;
+  }
+
   test('what another member writes between the items and the manifest is read, not taken for older data', () async {
     final rig = await newRig();
     final entryId = uuid(0x138);
     final itemId = await listedLogin(rig, entryId);
     await rig.runSync();
 
-    final theirs = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-theirs', updatedAt: 2000), revision: 2);
+    final theirs = await rig.sealLogin(theirEdit(rig, 'pw-theirs'), revision: 2);
     rig.server.beforeManifest = () async {
       rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: theirs);
       rig.server.setManifest(alice, 2, [ServerItemState.live(itemId: uuidBytes(itemId), revision: 2, ciphertext: theirs.ciphertext)]);
@@ -1252,6 +1259,24 @@ void main() {
 
     expect(result.doc.logins.single.password, 'pw-theirs');
     expect(rig.cache.items[itemId]!.revision, 2);
+  });
+
+  test('a replacement holds an accepted item whose bytes the server swapped at the same revision', () async {
+    final rig = await newRig();
+    final entryId = uuid(0x144);
+    final itemId = await listedLogin(rig, entryId);
+    await rig.runSync();
+    final swapped = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'swapped', updatedAt: 2000), revision: 1);
+    rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 1, sealed: swapped);
+    rig.chain.remove(alice, bob, replace: [const KeyRef.space(), KeyRef.collection(everyone)]);
+
+    final outcome = await rig.sync.replaceKeys(now: rig.nowMs, readNames: names, makeKey: newKeys);
+
+    expect(rig.server.appended.single['held'], [itemId]);
+    expect(outcome.rewritten, 0);
+    expect(outcome.held, 1);
+    expect(rig.server.items[itemId]!.keyVersion, 1);
+    expect(rig.cache.items[itemId]!.entry?['password'], 'pw-1');
   });
 
   test('a chain served in pages is read to its end', () async {
@@ -1300,7 +1325,7 @@ void main() {
     final itemId = await listedLogin(rig, entryId);
     await rig.runSync();
 
-    final theirs = await rig.sealLogin(_login(entryId, name: 'Mail', password: 'pw-2', updatedAt: 2000), revision: 2);
+    final theirs = await rig.sealLogin(theirEdit(rig, 'pw-2'), revision: 2);
     rig.server.putSealed(id: itemId, kind: KmKind.login, collectionId: everyone, revision: 2, sealed: theirs);
     await signStored(rig, itemId, alice, aliceSig1Priv);
 
