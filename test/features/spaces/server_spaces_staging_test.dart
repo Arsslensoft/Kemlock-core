@@ -23,6 +23,7 @@ import 'package:kemlock_core/features/spaces/space_keys.dart';
 import 'package:kemlock_core/features/spaces/space_manifest.dart';
 import 'package:kemlock_core/features/spaces/space_move.dart';
 import 'package:kemlock_core/features/spaces/space_mover.dart';
+import 'package:kemlock_core/features/spaces/space_names.dart';
 import 'package:kemlock_core/features/spaces/space_replace.dart';
 import 'package:kemlock_core/features/spaces/space_report_seal.dart';
 import 'package:kemlock_core/features/spaces/space_restore.dart';
@@ -2174,6 +2175,18 @@ void main() {
       expect(rig.server.items[gone]!.ciphertext, isNull, reason: accepted);
       expect(rig.cache.restoredDeletions, isEmpty, reason: accepted);
     }
+  });
+
+  test('no name is opened, nor asked for, before a fingerprint was compared', () async {
+    final rig = await newRig();
+    await rig.sync.rememberAnchor((await rig.sync.chainForContact()).anchor!);
+    rig
+      ..compared = false
+      ..server.down = true;
+    expect(await rig.sync.openNames(rig.chain.state), noSpaceNames);
+
+    rig.compared = true;
+    await expectLater(rig.sync.openNames(rig.chain.state), throwsA(isA<KmError>()));
   });
 
   test('a restore this device cannot compare holds every write until each member is confirmed', () async {

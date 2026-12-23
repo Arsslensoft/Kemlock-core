@@ -2025,11 +2025,12 @@ class KmSpaceSync {
 
   /// The names of the space, its collections and its groups, for the screens: each opened only through the chain's commitment
   /// (`openCommittedName`), so a name the server made up, or one of another key version, is left out and the screen shows the start of
-  /// the id. Nothing is opened for an account that isn't a confirmed member, which holds no space key before that. A [KmError] when
-  /// the server's keys can't be read.
+  /// the id. Nothing is opened for an account that isn't a confirmed member, which holds no space key before that, nor before a
+  /// fingerprint was compared ([isCompared]): until then the chain, its commitments and the keys may all be the server's own. A
+  /// [KmError] when the server's keys can't be read.
   Future<SpaceNames> openNames(SpaceState chain) async {
     final me = chain.member(account.accountId);
-    if (me == null || !me.isConfirmed || await awaitsRestoreComparison()) {
+    if (me == null || !me.isConfirmed || !await isCompared()) {
       return noSpaceNames;
     }
     final served = await _serveSpace();
