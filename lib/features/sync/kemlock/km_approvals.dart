@@ -216,7 +216,8 @@ class KmApprovalCompare {
   Future<KmSignedIn> confirm(List<String> groups) async {
     if (_done) throw StateError('the comparison was already answered');
     final own = fingerprint.split(' ');
-    if (groups.length != asked.length || [for (final (index, group) in asked.indexed) own[group - 1] == groups[index].trim()].contains(false)) {
+    final matches = groups.length == asked.length && asked.indexed.every((group) => own[group.$2 - 1] == groups[group.$1].trim());
+    if (!matches) {
       await reject();
       throw const KmApprovalError(KmApprovalIssue.fingerprintMismatch);
     }

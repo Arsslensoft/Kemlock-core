@@ -64,7 +64,10 @@ class _Sync implements KmSpaceSync {
 
 /// A connection whose every answer is lost.
 KmConnection _lost() => KmConnection(
-  api: KmApi(MockClient((request) async => throw http.ClientException('the answer was lost')), proofs: KmDpop(SoftwareDeviceKey.generate())),
+  api: KmApi(
+    MockClient((request) async => throw http.ClientException('the answer was lost')),
+    proofs: KmDpop(SoftwareDeviceKey.generate()),
+  ),
   server: Uri.parse('https://kem.example.com'),
   session: KmSession(
     userId: 'u',
