@@ -125,6 +125,10 @@ const maxListingBytes = 16 * 1024 * 1024;
 /// The most of any other answer, whose body sync doesn't use.
 const _otherAnswerBytes = 1024 * 1024;
 
+/// The slowest line a file is still moved over: a transfer is given the time its bytes need at this rate, on top of
+/// [WebDav.timeout].
+const _slowestBytesPerSecond = 64 * 1024;
+
 /// Reads and writes files in WebDAV folders through [client], which tests
 /// replace with a `MockClient`.
 ///
@@ -135,7 +139,7 @@ class WebDav {
 
   final http.Client client;
 
-  /// How long a request may take before it counts as a `network` problem.
+  /// How long a request may take before it counts as a `network` problem, besides what its bytes need to move.
   final Duration timeout;
 
   /// The file and its ETag, or null when the folder doesn't have it yet.
@@ -166,7 +170,7 @@ class WebDav {
   /// The file's bytes, or null when the folder doesn't have it. A file
   /// longer than [maxBytes] is a `server` problem.
   Future<Uint8List?> readBytes(DavAccount account, String name, {required int maxBytes}) async {
-    final res = await _request('GET', fileUrl(account, name), {'Authorization': _basicAuth(account)}, maxBytes: maxBytes);
+    final res = await _request('GET', fileUrl(account, name), {'Authorization': _basicAuth(account)}, maxBytes: maxBytes, expected: maxBytes);
     if (res.statusCode == 404) return null;
     if (res.statusCode < 200 || res.statusCode >= 300) throw _failure(res.statusCode);
     return res.bodyBytes;
@@ -241,6 +245,7 @@ class WebDav {
     Map<String, String> headers, {
     Object? body,
     int maxBytes = _otherAnswerBytes,
+    int expected = 0,
   }) async {
     // A redirect is never followed: it would take the phone wherever the server said, another host
     // or plain http. WebDAV needs none, and one is answered as the server's error it is.
@@ -252,7 +257,7 @@ class WebDav {
     if (body is List<int>) request.bodyBytes = body;
     Future<http.Response> send() async => readAnswer(await client.send(request), maxBytes);
     try {
-      return await send().timeout(timeout);
+      return await send().timeout(timeout + Duration(seconds: (request.bodyBytes.length + expected) ~/ _slowestBytesPerSecond));
     } on AnswerTooLarge {
       throw const DavError(DavProblem.server);
     } catch (_) {

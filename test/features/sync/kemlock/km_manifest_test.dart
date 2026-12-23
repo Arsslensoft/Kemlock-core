@@ -263,6 +263,25 @@ void main() {
     expect(one.lists.accounts.single.label, 'from two');
   });
 
+  test('a note the web wrote without the members the model always writes is not written again', () async {
+    final w = _world();
+    final phone = KmPhone(w.server, clock: w.clock);
+    final sealed = await phone.crypto.sealItem(
+      itemId: _a,
+      revision: 1,
+      kind: 'note',
+      plaintext: Uint8List.fromList(utf8.encode(jsonEncode({'id': _a, 'text': 'from the web'}))),
+    );
+    w.server.write(id: _a, kind: 'note', revision: 1, ciphertext: sealed.ciphertext, itemKey: sealed.itemKey);
+    await _publish(w.server, phone.crypto);
+
+    await phone.run();
+    await phone.run();
+
+    expect(phone.lists.notes.single.text, 'from the web');
+    expect(w.server.items[_a]!.revision, 1);
+  });
+
   group('a phone away until the server dropped a deletion', () {
     Future<http.Response> Function(http.Request) expired(FakeKemlockServer server) =>
         (request) async => request.url.path.endsWith('/sync') && request.url.queryParameters['since'] != null
@@ -288,6 +307,24 @@ void main() {
 
       expect(phone.ids, [_a]);
       expect(w.server.items.keys, [_a], reason: 'not created again');
+    });
+
+    test('a full read soon after the last run sends again what the server lost and no manifest lists', () async {
+      final w = _world();
+      final phone = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [acct(_a), acct(_b)]),
+      );
+      await phone.run();
+      w.server.items.remove(_b);
+      await _publish(w.server, phone.crypto);
+      w.server.respond = expired(w.server);
+
+      await phone.run();
+
+      expect(phone.ids, [_a, _b]);
+      expect(w.server.items.keys, containsAll([_a, _b]));
     });
 
     test('reports an item missing that the manifest still lists', () async {

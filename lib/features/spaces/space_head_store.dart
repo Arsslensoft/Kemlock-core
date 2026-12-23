@@ -648,6 +648,8 @@ class SpaceAnchorStore implements SpaceAnchorStorage {
   /// remembered doesn't know. A value that can't be read is saved over as it always was. Returns what was saved. Takes no lock:
   /// the caller holds it.
   Future<SpaceAnchors> _write(SpaceAnchors anchors, VaultSession session) async {
+    // A run that ends after a lock holds a key of zeros: it reads nothing, and what it seals nobody could
+    if (session.wiped) return anchors;
     var kept = anchors;
     try {
       kept = anchors.withPoliciesOf(await load(session));
@@ -710,7 +712,7 @@ class SyncedSpaceAnchorStore implements SpaceAnchorStorage {
   /// holds it.
   Future<void> _write(SpaceAnchors anchors, VaultSession session) async {
     final kept = await _device._write(anchors, session);
-    if (_syncs()) {
+    if (_syncs() && !session.wiped) {
       final merged = kept.mergedWith(await _carried(session)).anchors;
       await _store.saveEncryptedValue(keySpaceAnchorsSynced, merged.toJson(), session);
     }

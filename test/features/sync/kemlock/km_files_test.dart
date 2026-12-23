@@ -151,7 +151,13 @@ void main() {
     expect(kmServerFileId(one.lists.notes.single.files.single), isNull);
   });
 
-  for (final (status, slug) in const [(403, 'forbidden'), (404, 'not-found'), (422, 'invalid-request')]) {
+  for (final (status, slug) in const [
+    (403, 'forbidden'),
+    (404, 'not-found'),
+    (413, 'storage-limit-reached'),
+    (422, 'invalid-request'),
+    (423, 'space-keys-pending'),
+  ]) {
     test('a file the server refuses with $status is reported, and the run goes on', () async {
       final w = _world();
       w.server.respond = (request) async =>

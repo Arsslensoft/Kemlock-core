@@ -161,6 +161,9 @@ class VaultSession {
 
   /// Zeroes the in-memory private key. Call when locking the vault or discarding the session.
   void wipe() => secretKey.fillRange(0, secretKey.length, 0);
+
+  /// Whether [wipe] ran: nothing is opened with this session any more, and nothing is to be saved with it.
+  bool get wiped => secretKey.every((byte) => byte == 0);
 }
 
 /// A Recovery Kit's key and how it was split.
@@ -487,6 +490,10 @@ class VaultStore {
 
   /// Saves under way, which a replacement lets land before it starts.
   var _saving = 0;
+
+  /// By storage key: how many saves and removals were started, and the last of them that reached the store.
+  final _turns = <String, int>{};
+  final _written = <String, int>{};
   Completer<void>? _saved;
 
   /// The public key each key pair replaced while the app ran was replaced
@@ -1373,10 +1380,15 @@ class VaultStore {
       }
     }
     _saving++;
+    final turn = _turns[storageKey] = (_turns[storageKey] ?? 0) + 1;
     final tempAuthKey = authKey == null ? sealAuthKey(session.secretKey) : null;
     try {
       final sealed = await sealValue(utf8.encode(jsonEncode(value)), publicKey, storageKey: storageKey, authKey: authKey ?? tempAuthKey!);
-      _store.setItem(storageKey, jsonEncode(sealed));
+      // A value saved or removed later may be done first, as a large one takes longer to seal: not to be undone
+      if ((_written[storageKey] ?? 0) < turn) {
+        _written[storageKey] = turn;
+        _store.setItem(storageKey, jsonEncode(sealed));
+      }
     } finally {
       if (tempAuthKey != null) _wipe(tempAuthKey);
       if (--_saving == 0) {
@@ -1462,7 +1474,11 @@ class VaultStore {
   /// to the previous one opens too.
   Future<Object?> loadEncryptedValue(String base, VaultSession session) => _loadFrom(_vaults.vaultKey(base), session, _vaults.active);
 
-  void removeEncryptedValue(String base) => _store.removeItem(_vaults.vaultKey(base));
+  void removeEncryptedValue(String base) {
+    final key = _vaults.vaultKey(base);
+    _written[key] = _turns[key] = (_turns[key] ?? 0) + 1;
+    _store.removeItem(key);
+  }
 
   Future<List<Object?>> _loadList(String base, VaultSession session) async =>
       (await loadEncryptedValue(base, session) as List<Object?>?) ?? [];

@@ -45,6 +45,7 @@ void main() {
   late KmAccountChanges changes;
   late MemoryKmSecretKeyStore pins;
   var preloginSecretKeyVersion = 0;
+  var loseAnswer = false;
 
   Future<http.Response> server(http.Request request, Object? body) async {
     final route = '${request.method} ${request.url.path.replaceFirst('/kem/v1', '')}';
@@ -61,6 +62,7 @@ void main() {
       case 'POST /account/credentials/start':
         return jsonResponse({'response': b64urlEncode(Uint8List(32)), 'ticket': 'TICKET'});
       case 'PUT /account/password':
+        if (loseAnswer) throw http.ClientException('the answer was lost');
         return jsonResponse({'tokens': map['signOutOthers'] == true ? _tokens : null});
       case 'POST /account/email':
         return jsonResponse({'pendingEmail': map['email'], 'expiresAt': '2026-12-08T10:00:00Z'});
@@ -163,6 +165,16 @@ void main() {
     await live.profile();
     expect(authHeaders, ['DPoP new-access']);
     expect(seen.any((s) => s.path == '/auth/token'), isFalse);
+  });
+
+  test('a change whose answer is lost says it may have been made', () async {
+    loseAnswer = true;
+    addTearDown(() => loseAnswer = false);
+
+    await expectLater(
+      changes.changePassword(profile: _profile(), account: testAccount(), current: 'old password 12', next: 'new password 34'),
+      throwsA(isA<KmAccountError>().having((e) => e.issue, 'issue', KmAccountIssue.unconfirmed)),
+    );
   });
 
   test('a wrong current password stops before anything is registered', () async {

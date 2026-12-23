@@ -124,21 +124,28 @@ final class DeletedItems {
   /// A copy that also holds [itemId] deleted at [revision], seen at [now]. A
   /// higher revision replaces a lower one; the first sighting's time stays.
   DeletedItems recording(List<int> itemId, int revision, DateTime now) {
+    final existing = _items[_hex(itemId)];
+    if (existing != null && existing.revision >= revision) return this;
+    return DeletedItems(_items).._record(itemId, revision, now);
+  }
+
+  void _record(List<int> itemId, int revision, DateTime now) {
     final key = _hex(itemId);
     final existing = _items[key];
-    if (existing != null && existing.revision >= revision) return this;
-    return DeletedItems({..._items, key: DeletedItem(revision: revision, seenAt: existing?.seenAt ?? now.millisecondsSinceEpoch)});
+    if (existing != null && existing.revision >= revision) return;
+    _items[key] = DeletedItem(revision: revision, seenAt: existing?.seenAt ?? now.millisecondsSinceEpoch);
   }
 
   /// A copy that also holds every tombstone in [manifest] and every tombstone
   /// the server answered with, seen at [now].
   DeletedItems recordingAll({Manifest? manifest, Iterable<ServerItemState> answer = const [], required DateTime now}) {
-    var out = this;
+    // One copy for all of them: a first sync with thousands of deletions would otherwise copy the record for each
+    final out = DeletedItems(_items);
     for (final entry in manifest?.entries ?? const <ManifestEntry>[]) {
-      if (entry.deleted) out = out.recording(entry.itemId, entry.revision, now);
+      if (entry.deleted) out._record(entry.itemId, entry.revision, now);
     }
     for (final item in answer) {
-      if (item.deleted) out = out.recording(item.itemId, item.revision, now);
+      if (item.deleted) out._record(item.itemId, item.revision, now);
     }
     return out;
   }

@@ -95,9 +95,12 @@ class AttachmentSync {
 
   /// Steps 1 and 2: lists the folder and uploads each of [local]'s files
   /// this phone has and the folder lacks, or holds cut short. Throws, before
-  /// the document is written, when an upload fails. Returns the names the
+  /// the document is written, when an upload fails. With [failed], the ids of
+  /// the files that didn't go up are added to it instead, for a document that
+  /// leaves their items out: after one failure no other file is tried, so a
+  /// line that can't carry them holds the run up once. Returns the names the
   /// folder holds now.
-  Future<Set<String>> upload(DavAccount dav, Lists local, {String? scope}) async {
+  Future<Set<String>> upload(DavAccount dav, Lists local, {String? scope, Set<String>? failed}) async {
     final files = attachmentsOf(local).toList();
     if (files.isEmpty) return const {};
     final listed = {for (final entry in await webDav.listFolder(dav)) entry.name: entry.size};
@@ -108,10 +111,20 @@ class AttachmentSync {
       final Uint8List? sealed = await store.readSealed(vaultId, storageKey(file.id, scope: scope));
       // Not on this phone either: another phone has it to upload
       if (sealed == null) continue;
-      if (names.contains(name)) {
-        await webDav.replaceBytes(dav, name, sealed);
-      } else {
-        await webDav.writeBytesIfAbsent(dav, name, sealed);
+      if (failed != null && failed.isNotEmpty) {
+        failed.add(file.id);
+        continue;
+      }
+      try {
+        if (names.contains(name)) {
+          await webDav.replaceBytes(dav, name, sealed);
+        } else {
+          await webDav.writeBytesIfAbsent(dav, name, sealed);
+        }
+      } on DavError {
+        if (failed == null) rethrow;
+        failed.add(file.id);
+        continue;
       }
       names.add(name);
     }

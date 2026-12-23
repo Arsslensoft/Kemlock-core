@@ -45,4 +45,17 @@ void main() {
     final extension = devices.last;
     expect(extension.current, isFalse);
   });
+
+  test('signing out a device that is gone already is done, any other refusal is not', () async {
+    final server = FakeKemlockAccountServer(userId: 'u');
+    final key = SoftwareDeviceKey.generate();
+    final token = server.issueTokens(FakeKemlockServer.thumbprint(key.publicJwk))['accessToken']! as String;
+    final auth = KmAuthApi(KmApi(server.client, proofs: KmDpop(key)));
+
+    server.respond = (request) async => server.problem(404, 'not-found');
+    await auth.signOutDevice(FakeKemlockServer.url, token, 'dev-2');
+
+    server.respond = (request) async => server.problem(403, 'forbidden');
+    await expectLater(auth.signOutDevice(FakeKemlockServer.url, token, 'dev-2'), throwsA(isA<KmError>()));
+  });
 }

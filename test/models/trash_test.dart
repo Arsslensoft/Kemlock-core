@@ -128,6 +128,12 @@ void main() {
     });
   });
 
+  test('a number no date can hold is read as the last change, and writing it out never throws', () {
+    expect(readTrashedAt(9000000000000000, fallback: 5), 5);
+    expect(readTrashedAt(9e15, fallback: 5), 5);
+    expect(writeTrashedAt(9000000000000000), writeTrashedAt(8640000000000000));
+  });
+
   group('writeTrashedAt', () {
     test('writes the ISO 8601 UTC time the web vault writes', () {
       expect(writeTrashedAt(_ms), _iso);

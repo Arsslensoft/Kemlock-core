@@ -357,7 +357,18 @@ class FakeSends {
   http.Response _update(http.Request request, FakeSend send) {
     final body = jsonDecode(utf8.decode(request.bodyBytes));
     if (body is! Map<String, Object?>) return server.problem(400, 'invalid-request');
-    const known = {'meta', 'payload', 'maxAccess', 'hideEmail', 'disabled', 'expiresAt', 'deletionAt', 'password', 'removePassword'};
+    const known = {
+      'meta',
+      'payload',
+      'maxAccess',
+      'hideEmail',
+      'disabled',
+      'expiresAt',
+      'deletionAt',
+      'password',
+      'removePassword',
+      'keyVersion',
+    };
     if (body.keys.any((key) => !known.contains(key))) {
       return server.problem(400, 'invalid-request', extra: {'detail': 'unknown field'});
     }

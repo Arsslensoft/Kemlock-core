@@ -7,6 +7,9 @@ const trashDays = 30;
 /// [trashDays] in ms.
 const trashRetentionMs = trashDays * 24 * 60 * 60 * 1000;
 
+/// The latest time a `DateTime` holds, epoch ms. A body can hold any number: one past this is no time.
+const _latestMs = 8640000000000000;
+
 /// The `trashedAt` an item's body holds, as epoch ms: the time the item was moved to the Trash, or null while it is live.
 ///
 /// The web vault writes an ISO 8601 time (`2026-12-07T10:00:00.000Z`) and this version writes the same; a whole number is read
@@ -20,17 +23,20 @@ int? readTrashedAt(Object? value, {required int fallback}) {
       if (value.trim().isEmpty) return null;
       return DateTime.tryParse(value.trim())?.millisecondsSinceEpoch ?? fallback;
     case int():
-      return value > 0 ? value : null;
+      if (value <= 0) return null;
+      return value > _latestMs ? fallback : value;
     case double() when value.isFinite:
       final at = asInt(value);
-      return at != null && at > 0 ? at : null;
+      if (at == null || at <= 0) return null;
+      return at > _latestMs ? fallback : at;
     default:
       return null;
   }
 }
 
 /// [at], epoch ms, as the ISO 8601 UTC time a body holds as `trashedAt`; null for null.
-String? writeTrashedAt(int? at) => at == null ? null : DateTime.fromMillisecondsSinceEpoch(at, isUtc: true).toIso8601String();
+String? writeTrashedAt(int? at) =>
+    at == null ? null : DateTime.fromMillisecondsSinceEpoch(at.clamp(-_latestMs, _latestMs), isUtc: true).toIso8601String();
 
 /// An item that can be moved to the Trash: its body holds a `trashedAt` while it is there (docs/trash.md).
 ///

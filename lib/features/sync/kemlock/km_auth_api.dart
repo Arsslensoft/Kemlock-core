@@ -925,9 +925,14 @@ class KmAuthApi {
     await api.call('DELETE', server, '/devices/push-token', token: accessToken);
   }
 
-  /// Ends [deviceId]'s session and deletes its key copy.
+  /// Ends [deviceId]'s session and deletes its key copy. A device the server no longer has is signed out already, so a
+  /// loop over a list read earlier goes on past it.
   Future<void> signOutDevice(Uri server, String token, String deviceId) async {
-    await api.call('POST', server, '/devices/sign-out', token: token, body: {'deviceId': deviceId});
+    try {
+      await api.call('POST', server, '/devices/sign-out', token: token, body: {'deviceId': deviceId});
+    } on KmError catch (e) {
+      if (e.status != 404 || e.slug != 'not-found') rethrow;
+    }
   }
 
   // ─── Post-breach resilience (OPRF epoch re-key, passwordless) ──

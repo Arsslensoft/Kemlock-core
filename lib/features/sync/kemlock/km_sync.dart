@@ -506,7 +506,8 @@ class KmScopeSync {
         .pruned(at);
     await _tagStored(work, now);
     work.knew = kmKnownKinds();
-    await saveCache(work);
+    // Sealing the whole cache is a stall worth saving on the runs that found nothing
+    if (jsonEncode(work.toJson()) != jsonEncode(stored.toJson())) await saveCache(work);
     // Only once the writes are listed and what this phone had of each item is stored: a resolve that fails is made again from there
     await _resolve(joined.resolve, plan.writes);
     // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
@@ -651,14 +652,15 @@ class KmScopeSync {
     }
   }
 
-  /// After a read of the whole vault: a live item the answer lacks was deleted so long ago that the server dropped the
-  /// deletion (a device away for more than 180 days). It becomes a deletion here, dated as one first seen now; when a
-  /// manifest still lists it as live, the manifest check reports it missing.
+  /// After a read of the whole vault: a live item the answer lacks. On a device away as long as the server keeps a
+  /// deletion, it was deleted and the deletion dropped: it becomes a deletion here, dated as one first seen now. On any
+  /// other it was never deleted (a server restored from a backup): its cached copy goes, so what this device holds is
+  /// sent again. Either way a manifest that still lists it reports it missing.
   void _forget(KmCache work, Map<String, KmWireItem> pulled, int seenAt, int now) {
     for (final id in [...work.items.keys]) {
       final item = work.items[id]!;
       if (item.deleted || item.foreign || pulled.containsKey(id)) continue;
-      if (item.entryId == null || item.heldSince != null) {
+      if (item.entryId == null || item.heldSince != null || now - seenAt < tombstoneTtlMs) {
         work.items.remove(id);
         continue;
       }
@@ -772,7 +774,7 @@ class KmScopeSync {
           heldSince: existing?.heldSince,
         );
       }
-      if (!kmReadable(wire.kind, json, wire.id, crypto.owner)) return opaque();
+      if (!kmReadable(wire.kind, json, wire.id, crypto.owner) || !kmModels(wire.kind, json as Map<String, Object?>)) return opaque();
       final entry = json as Map<String, Object?>;
       return KmCachedItem(
         revision: wire.revision,
@@ -1049,6 +1051,11 @@ class KmScopeSync {
 
   // ─── Step 4: the diff ──────────────────────────────────────────────────
 
+  /// What the server holds of [cached] as this version's model writes it, so that it compares with a local entry by what
+  /// it says: the web leaves out members the model always writes, and a write for those alone would change nothing.
+  Map<String, Object?> _asWritten(KmCachedItem cached) =>
+      kmEntriesOf(kmDocOf([(kind: cached.kind, json: cached.entry!)])).firstOrNull?.json ?? cached.entry!;
+
   ({List<_Write> writes, int removals, int removedHere, int scope}) _plan(
     KmCache work,
     Lists local,
@@ -1069,7 +1076,7 @@ class KmScopeSync {
       if (cached != null && (cached.opaque || cached.heldSince != null)) continue;
       // An item whose siblings were merged is written even when the merge changed nothing: the server drops its
       // siblings only for a head written after it listed them
-      if (cached != null && cached.applied && !forced.contains(uuid) && canonical(cached.entry) == canonical(entry.json)) continue;
+      if (cached != null && cached.applied && !forced.contains(uuid) && canonical(_asWritten(cached)) == canonical(entry.json)) continue;
       // What the server holds of it: nothing of an item it forgot
       final held = cached == null || cached.forgotten ? null : cached.revision;
       puts.add(_Write(id: uuid, kind: cached?.kind ?? entry.kind, revision: (held ?? 0) + 1, expected: held, json: entry.json));
