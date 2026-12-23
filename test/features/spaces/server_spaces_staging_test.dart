@@ -12,6 +12,7 @@ import 'package:kemlock_core/crypto/account/kem1.dart';
 import 'package:kemlock_core/crypto/account/kx1.dart';
 import 'package:kemlock_core/crypto/account/manifest.dart';
 import 'package:kemlock_core/crypto/account/manifest_compare.dart';
+import 'package:kemlock_core/crypto/account/sig1.dart';
 import 'package:kemlock_core/crypto/bytes.dart' show constantTimeEquals;
 import 'package:kemlock_core/features/spaces/server_spaces.dart';
 import 'package:kemlock_core/features/spaces/space_chain.dart';
@@ -25,6 +26,7 @@ import 'package:kemlock_core/features/spaces/space_verify.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_account.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_cache.dart';
+import 'package:kemlock_core/features/sync/kemlock/km_item_signer.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_kinds.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_session.dart';
 import 'package:kemlock_core/features/sync/sync.dart';
@@ -82,6 +84,9 @@ class _StoredSpaceItem {
   Uint8List? itemKey;
   bool held;
 
+  /// The write signature's three members, as the writer sent them.
+  Map<String, Object?> signature = const {};
+
   bool get deleted => ciphertext == null;
 
   String get ciphertextHashB64 => deleted ? '' : b64urlEncode(sha256.convert(ciphertext!).bytes);
@@ -98,6 +103,7 @@ class _StoredSpaceItem {
     if (itemKey != null) 'itemKey': b64urlEncode(itemKey!),
     'collectionId': collectionId,
     'held': held,
+    ...signature,
   };
 }
 
@@ -259,7 +265,9 @@ class _FakeSpaceServer {
           ciphertext: deleted ? null : b64urlDecode(raw['ciphertext']! as String),
           itemKey: deleted ? null : b64urlDecode(raw['itemKey']! as String),
           held: false,
-        );
+        )..signature = {
+          for (final name in const ['writer', 'writerKeyVersion', 'writeSignature']) name: ?raw[name],
+        };
         items[id] = next;
         stored.add(next);
         batchWrites.add(write);
@@ -454,14 +462,16 @@ void main() {
   late Person bob;
   late Uint8List aliceKx1Priv;
   late Uint8List aliceSig1Priv;
+  late Uint8List bobSig1Priv;
   late SealRegistry seals;
 
   setUpAll(() async {
     aliceKx1Priv = _seq(96, 17);
     final bobKx1Priv = _seq(96, 29);
     aliceSig1Priv = _seq(64, 53);
-    alice = Person(1, kx1PublicKey: await Kx1.publicKeyOf(aliceKx1Priv));
-    bob = Person(2, kx1PublicKey: await Kx1.publicKeyOf(bobKx1Priv));
+    bobSig1Priv = _seq(64, 71);
+    alice = Person(1, kx1PublicKey: await Kx1.publicKeyOf(aliceKx1Priv), sig1PublicKey: await Sig1.publicKeyOf(aliceSig1Priv));
+    bob = Person(2, kx1PublicKey: await Kx1.publicKeyOf(bobKx1Priv), sig1PublicKey: await Sig1.publicKeyOf(bobSig1Priv));
     seals = SealRegistry(
       space,
       keyOf: (ref, version) => Uint8List.fromList(
@@ -1221,5 +1231,16 @@ void main() {
     expect(rig.chain.entries.length, greaterThan(2));
     expect(result.chain.headSeq, rig.chain.state.headSeq);
     expect(result.doc.logins.single.password, 'pw-1');
+  });
+
+  test('every item a run writes carries a write signature of this account', () async {
+    final rig = await newRig();
+    rig.local = Lists(logins: [_login(uuid(0x13a), name: 'Mail', password: 'pw-1')]);
+
+    await rig.runSync();
+
+    final wire = KmWireItem.fromJson(rig.server.items.values.single.toJson());
+    expect(wire.writer, alice.id);
+    expect(await kmVerifyItemWrite(wire, publicKey: alice.bundle.sig1PublicKey), isTrue);
   });
 }

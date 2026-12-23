@@ -67,6 +67,7 @@ import '../sync/kemlock/km_account.dart';
 import '../sync/kemlock/km_api.dart';
 import '../sync/kemlock/km_cache.dart';
 import '../sync/kemlock/km_files.dart';
+import '../sync/kemlock/km_item_signer.dart';
 import '../sync/kemlock/km_kinds.dart';
 import '../sync/kemlock/km_move_plan.dart' show kmEntryHash;
 import '../sync/removal_guard.dart';
@@ -2187,7 +2188,12 @@ class KmSpaceSync {
     for (var start = 0; start < writes.length; start += KmApi.batchSize) {
       final chunk = writes.sublist(start, min(start + KmApi.batchSize, writes.length));
       final sealed = [for (final write in chunk) await _seal(write, crypto, keyring)];
-      final sentById = {for (final entry in sealed) entry.item.id: entry.item};
+      final sentById = {for (final item in sealed) item.id: item};
+      // Every write is signed by this account (docs/crypto.md, "Signed item writes"), a batch at a time
+      final signed = await KmItemSigner.of(account).signedAll(
+        [for (final item in sealed) KmWireItem.of(item, collectionId: byId[item.id]!.collection)],
+        owner: owner.toWire(),
+      );
       await _remember(work, sentById.values);
       final answer = await connection.call(
         (token) => _api.call(
@@ -2196,7 +2202,13 @@ class KmSpaceSync {
           '/items:batch',
           token: token,
           body: {
-            'writes': [for (final entry in sealed) entry.body],
+            'writes': [
+              for (final item in signed)
+                {
+                  'expectedRevision': byId[item.id]!.expected,
+                  'item': {...item.toJson(), 'collectionId': byId[item.id]!.collection},
+                },
+            ],
           },
         ),
       );
@@ -2251,24 +2263,17 @@ class KmSpaceSync {
     return true;
   }
 
-  /// One write of a batch: `{expectedRevision, item}`, the item with the `collectionId` the server needs.
-  Future<({Kem1Item item, Map<String, Object?> body})> _seal(_Write write, SpaceItemCrypto crypto, SpaceKeyring keyring) async {
+  /// The envelope of one write.
+  Future<Kem1Item> _seal(_Write write, SpaceItemCrypto crypto, SpaceKeyring keyring) async {
     final json = write.json;
     final plain = write.plain;
     if (json == null && plain == null) {
-      final tombstone = Kem1Item.tombstone(
+      return Kem1Item.tombstone(
         id: write.id,
         owner: owner,
         kind: write.kind,
         revision: write.revision,
         keyVersion: keyring.currentVersion(write.collection)!,
-      );
-      return (
-        item: tombstone,
-        body: {
-          'expectedRevision': write.expected,
-          'item': {...tombstone.toJson(), 'collectionId': write.collection},
-        },
       );
     }
     final sealed = await crypto.sealItem(
@@ -2278,7 +2283,7 @@ class KmSpaceSync {
       collection: write.collection,
       plaintext: plain ?? Uint8List.fromList(utf8.encode(jsonEncode(json))),
     );
-    final item = Kem1Item(
+    return Kem1Item(
       id: write.id,
       owner: owner,
       kind: write.kind,
@@ -2286,13 +2291,6 @@ class KmSpaceSync {
       keyVersion: sealed.keyVersion,
       ciphertext: sealed.ciphertext,
       itemKey: sealed.itemKey,
-    );
-    return (
-      item: item,
-      body: {
-        'expectedRevision': write.expected,
-        'item': {...item.toJson(), 'collectionId': write.collection},
-      },
     );
   }
 }
