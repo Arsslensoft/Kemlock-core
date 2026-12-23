@@ -154,6 +154,15 @@ Future<MessageRead> readMessage(
   }
 }
 
+/// The most session key packets of one message. Each may cost a private key operation or a passphrase's derivation,
+/// and no message a person makes has this many recipients or passphrases.
+const _maxPkesks = 256;
+const _maxSkesks = 32;
+
+void _limit(int count, int most) {
+  if (count >= most) throw const PgpException(PgpProblem.unsupported, detail: 'too many session key packets');
+}
+
 Future<MessageRead> _readMessage(
   ByteSource input, {
   required ByteSink output,
@@ -170,8 +179,10 @@ Future<MessageRead> _readMessage(
   try {
     for (packet = packets.next(); packet != null; packet = packets.next()) {
       if (packet.tag == PgpTag.pkesk) {
+        _limit(pkesks.length, _maxPkesks);
         pkesks.add(parsePkesk(packet.body.rest(max: _maxSmallPacket)));
       } else if (packet.tag == PgpTag.skesk) {
+        _limit(skesks.length, _maxSkesks);
         skesks.add(parseSkesk(packet.body.rest(max: _maxSmallPacket)));
       } else if (packet.tag != PgpTag.marker) {
         break;
@@ -294,6 +305,10 @@ Future<(SessionKey, OpenedWith)> _sessionKey(List<Pkesk> pkesks, List<Skesk> ske
     }
   }
 
+  // Each key is unlocked once for the message, not once for each packet that may be for it
+  final unlocked = <KeyPacket, PgpSecret>{};
+  final refused = <KeyPacket, PgpException>{};
+
   // Keys whose secret is here first: a card is asked for only when none of them opens it
   for (final elsewhere in [false, true]) {
     for (final pkesk in pkesks) {
@@ -303,14 +318,22 @@ Future<(SessionKey, OpenedWith)> _sessionKey(List<Pkesk> pkesks, List<Skesk> ske
           if (onCard != elsewhere) continue;
           // A hidden recipient is not worth bringing a card out for
           if (onCard && pkesk.hidden) continue;
-          final PgpSecret secret;
-          try {
-            secret = await secretOf(key, passphrase: access.passphrase, elsewhere: access.elsewhere);
-          } on PgpException catch (e) {
-            // A hidden recipient may be anybody: a locked key is asked for
-            // only when the message names it
-            if (!pkesk.hidden || e.problem == PgpProblem.unsupported) remember(e, access, aboutKey: true);
-            continue;
+          var secret = unlocked[key];
+          if (secret == null) {
+            var refusal = refused[key];
+            if (refusal == null) {
+              try {
+                secret = unlocked[key] = await secretOf(key, passphrase: access.passphrase, elsewhere: access.elsewhere);
+              } on PgpException catch (e) {
+                refusal = refused[key] = e;
+              }
+            }
+            if (secret == null) {
+              // A hidden recipient may be anybody: a locked key is asked for
+              // only when the message names it
+              if (!pkesk.hidden || refusal!.problem == PgpProblem.unsupported) remember(refusal!, access, aboutKey: true);
+              continue;
+            }
           }
           try {
             return (await openPkesk(pkesk, key, secret), OpenedWith.key(access.certificate, key));
