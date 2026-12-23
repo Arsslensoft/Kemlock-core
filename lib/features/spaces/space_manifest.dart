@@ -132,15 +132,15 @@ final class SpaceManifestCheck {
 /// [state] is the verified chain's state, which says who may sign. [record] is the highest manifest this device
 /// verified, [deleted] the ids it saw deleted and [answer] every item of the space the server sent, whether or not
 /// the device can open its collection. [fetched] is null when the server has no manifest for the space.
-/// [replacing] says that items of the space are still under a key version older than their collection's, as a key
-/// replacement that stopped leaves them.
 ///
 /// **Who signed.** The bytes [record] holds were verified once and need nothing more, whatever became of their signer.
 /// Any other manifest is signed by a member who may write now, or by a removed member who could write when removed
-/// ([SpaceMember.formerBundle]): the space has no other manifest until its keys are replaced, since the server takes none
-/// while a key is marked. A removed member's is taken only then, while a replacement is unfinished, or by a device that
-/// holds none; after that their signature counts for nothing again. A member who is still in the space and may no
-/// longer write is refused.
+/// ([SpaceMember.formerBundle]): the space has no other manifest until its space key is replaced, since the server takes
+/// none while that key is marked. A removed member's is taken only until then, or by a device that holds none; after that
+/// their signature counts for nothing again, however many items a replacement that stopped left under old keys: they hold
+/// those keys, so a server working with them could make such a manifest up. A device behind such a replacement refuses the
+/// space as older data until a member who holds the manifest signs the next one. A member who is still in the space and
+/// may no longer write is refused.
 ///
 /// The signer's rights are not checked item by item. The last signer can't be blamed for an item: it re-lists every
 /// item of the space, so an item that changed since this device last synced may be another member's honest write (this
@@ -156,7 +156,6 @@ Future<SpaceManifestCheck> checkSpaceManifest({
   required DeletedItems deleted,
   required Iterable<ServerItemState> answer,
   required SpaceManifestCrypto crypto,
-  bool replacing = false,
 }) async {
   Manifest? candidate;
   if (fetched != null && record != null && constantTimeEquals(fetched.manifest, record.manifest.bytes)) {
@@ -167,9 +166,7 @@ Future<SpaceManifestCheck> checkSpaceManifest({
   } else if (fetched != null) {
     final signer = state.member(fetched.signer);
     final writer = signer != null && mayWriteItems(state, signer.id) ? signer.bundle : null;
-    final former = signer != null && signer.formerWriter && (record == null || replacing || state.keysNeedReplacing)
-        ? signer.formerBundle
-        : null;
+    final former = signer != null && signer.formerWriter && (record == null || !signer.formerReplaced) ? signer.formerBundle : null;
     final keys = [?writer?.sig1PublicKey, ?former?.sig1PublicKey];
     if (keys.isEmpty) {
       return _refused(record, owner, SpaceManifestProblem.signerNotAllowed, '${fetched.signer} may not sign this space\'s manifest');
