@@ -50,11 +50,13 @@ String registrableDomain(String host, {PublicSuffixList? suffixes}) {
 }
 
 /// What a rule that fills may take [host] to be under, for the `registrable` of `fillsOn` and `phoneDomains`: null when
-/// the Public Suffix List says [host] is itself a suffix anyone can open a site under, which fills on itself alone, and else as
+/// the Public Suffix List says [host] is itself a suffix anyone can open a site under, or it is a name with no dot, which fill on
+/// themselves alone, and else as
 /// [registrableDomain]. Everything that fills, or offers to, asks here: [registrableDomain] never says null, so a login saved on
 /// such a host would be offered to every site under it.
 String? fillingDomain(String host, {PublicSuffixList? suffixes}) {
-  if (suffixes != null && host.contains('.') && suffixes.registrableDomain(host) == null) return null;
+  // A name with no dot (`localhost`, or a bare top-level name) has no sites under it to fill on
+  if (!host.contains('.') || (suffixes != null && suffixes.registrableDomain(host) == null)) return null;
   return registrableDomain(host, suffixes: suffixes);
 }
 

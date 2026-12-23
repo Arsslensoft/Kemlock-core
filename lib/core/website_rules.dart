@@ -836,16 +836,21 @@ bool _schemeAllowed(_Address saved, _Address seen, {bool allowHttp = false}) {
 bool _sameButWww(String a, String b) => a == b || a == 'www.$b' || b == 'www.$a';
 
 /// Whether [host] is an address, or under a host anyone can open a site under.
-bool _fillsOnItself(String host, bool Function(String host)? isShared) => _ipv4.hasMatch(host) || (isShared?.call(host) ?? false);
+/// Whether [host] is one address and no name with others around it: an IPv4 address, or a name with no dot, under which a bare
+/// top-level name would have everything.
+bool _isOneAddress(String host) => _ipv4.hasMatch(host) || !host.contains('.');
+
+bool _fillsOnItself(String host, bool Function(String host)? isShared) => _isOneAddress(host) || (isShared?.call(host) ?? false);
 
 /// Whether [rule] fills on [address], a whole address as a browser shows it.
 ///
 /// Default and Base domain fill on the registrable domain of the saved host
 /// and every host under it, [registrable] telling what the Public Suffix List
 /// says (when it returns null for a public suffix, the host matches only itself;
-/// without [registrable], the saved host itself); a host [isShared] holds, and an
-/// IP address, fill on themselves only, whatever the rule. Host compares host
-/// and port, a default port being none. Starts with compares scheme (when saved),
+/// without [registrable], the saved host itself); a host [isShared] holds fills on
+/// itself and its `www.` only, and an IP address on itself, whatever the rule. Host
+/// compares host and port, a default port being none, a saved host without `www.`
+/// filling its `www.` too. A name with no dot fills on itself, as an address does. Starts with compares scheme (when saved),
 /// exact authority, and path/query prefix when saved. Exact compares scheme (when
 /// saved), exact authority, and exact path/query. Regular expression is a search
 /// ignoring case. Never, and a rule of a later version, fill nowhere. An address
@@ -875,7 +880,9 @@ bool fillsOn(
     case null || WebsiteMatch.baseDomain:
       if (!_schemeAllowed(saved, seen, allowHttp: allowHttp)) return false;
       final host = saved.host;
-      if (_fillsOnItself(host, isShared)) return seen.host == host;
+      if (_isOneAddress(host)) return seen.host == host;
+      // A platform's own host, and a site on it, are offered on their `www.` too, which is theirs; another site's never is
+      if (isShared?.call(host) ?? false) return _sameButWww(seen.host, host);
       if (registrable != null) {
         final base = registrable(host);
         // A public suffix fills on itself alone, not on the sites anyone can open under it
@@ -885,7 +892,9 @@ bool fillsOn(
       return seen.host == host || seen.host.endsWith('.$host');
     case WebsiteMatch.host:
       if (!_schemeAllowed(saved, seen, allowHttp: allowHttp)) return false;
-      return seen.host == saved.host && seen.effectivePort == saved.effectivePort;
+      // Rules saved before Host kept `www.` lost it, so a rule without one fills there too; one with it fills there alone
+      final sameHost = seen.host == saved.host || (!_ipv4.hasMatch(saved.host) && seen.host == 'www.${saved.host}');
+      return sameHost && seen.effectivePort == saved.effectivePort;
     case WebsiteMatch.startsWith:
       final schemeOk = saved.scheme == null ? _schemeAllowed(saved, seen, allowHttp: allowHttp) : seen.scheme == saved.scheme;
       if (!schemeOk || seen.authority != saved.authority) return false;
@@ -926,7 +935,10 @@ List<String> phoneDomains(
       case null || WebsiteMatch.baseDomain:
         final base = registrable != null ? registrable(host) : host;
         if (exact) {
-          found = ['=$host'];
+          // A platform's own host has its `www.` too; a site on a platform stays as it is
+          final dot = host.indexOf('.');
+          final platform = (isShared?.call(host) ?? false) && dot > 0 && !isShared!(host.substring(dot + 1));
+          found = ['=$host', if (platform) '=www.$host'];
         } else if (base == null) {
           // A public suffix: itself alone, with its `www.` and without
           found = ['=$host', '=www.$host'];

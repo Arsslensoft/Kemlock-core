@@ -10,7 +10,8 @@ void main() {
     expect(fillingDomain('co.uk', suffixes: suffixes), isNull);
     expect(fillingDomain('alice.hostme.com', suffixes: suffixes), 'alice.hostme.com');
     expect(fillingDomain('mail.bank.com', suffixes: suffixes), 'bank.com');
-    expect(fillingDomain('localhost', suffixes: suffixes), 'localhost');
+    expect(fillingDomain('localhost', suffixes: suffixes), isNull);
+    expect(fillingDomain('com'), isNull);
     expect(fillingDomain('hostme.com'), 'hostme.com');
   });
 }

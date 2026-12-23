@@ -3,6 +3,7 @@ library;
 
 // Exact and Starts with compare an address as the browser shows it: a bare origin has a `/` path, and a default port is no port.
 import 'package:kemlock_core/core/website_rules.dart';
+import 'package:kemlock_core/features/duplicates/duplicate_sites.dart' show isSharedHost;
 import 'package:kemlock_core/models/website_rule.dart';
 import 'package:test/test.dart';
 
@@ -63,6 +64,33 @@ void main() {
     for (final kind in WebsiteKind.values) {
       expect(phoneDomains(const [rule], kind, registrable: registrable), ['=pythonanywhere.example', '=www.pythonanywhere.example']);
     }
+  });
+
+  test("a platform's own address and a site on it fill on their www. too, and never on another site", () {
+    const own = WebsiteRule('https://www.zendesk.com/login');
+    expect(fillsOn(own, 'https://www.zendesk.com/', isShared: isSharedHost), isTrue);
+    expect(fillsOn(own, 'https://zendesk.com/', isShared: isSharedHost), isTrue);
+    expect(fillsOn(own, 'https://acme.zendesk.com/', isShared: isSharedHost), isFalse);
+    const site = WebsiteRule('acme.zendesk.com');
+    expect(fillsOn(site, 'https://www.acme.zendesk.com/', isShared: isSharedHost), isTrue);
+    expect(fillsOn(site, 'https://evil.zendesk.com/', isShared: isSharedHost), isFalse);
+    expect(fillsOn(site, 'https://zendesk.com/', isShared: isSharedHost), isFalse);
+    expect(phoneDomains(const [WebsiteRule('zendesk.com')], WebsiteKind.login, isShared: isSharedHost), ['=zendesk.com', '=www.zendesk.com']);
+  });
+
+  test('a Host rule saved without the www. it once lost fills there too, and one with it fills there alone', () {
+    const bare = WebsiteRule('bank.example', match: WebsiteMatch.host);
+    expect(fillsOn(bare, 'https://www.bank.example/'), isTrue);
+    expect(fillsOn(bare, 'https://app.bank.example/'), isFalse);
+    expect(fillsOn(const WebsiteRule('www.bank.example', match: WebsiteMatch.host), 'https://bank.example/'), isFalse);
+  });
+
+  test('a name with no dot fills on itself alone', () {
+    const rule = WebsiteRule('com');
+    expect(fillsOn(rule, 'https://com/', registrable: (host) => host), isTrue);
+    expect(fillsOn(rule, 'https://bank.com/', registrable: (host) => host), isFalse);
+    expect(fillsOn(rule, 'https://www.com/', registrable: (host) => host), isFalse);
+    expect(phoneDomains(const [WebsiteRule('nas')], WebsiteKind.login), ['=nas']);
   });
 
   test('phones get the host of a Host, Starts with or Exact rule as the address has it', () {
