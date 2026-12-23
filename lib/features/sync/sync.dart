@@ -444,6 +444,8 @@ Future<({SyncDoc doc, List<String> known, int? seq})> syncScope(
       now: at,
       anchors: anchors,
       deletedAt: deletedAt,
+      // A file that counts as [seen] is the one this device saw last: a deletion here is not older than what it holds
+      seenChanges: count != null && count == seen ? entryChanges(remoteDoc) : null,
     );
     final written = _withoutUnsent(merged.doc, remoteDoc, unsentFiles);
     // An uncounted file the person let in is written even unchanged, or the next run would stop on it again

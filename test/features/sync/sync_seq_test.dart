@@ -109,4 +109,14 @@ void main() {
     final written = await decryptSyncFile(server.files[_path]!.text, key);
     expect(written.seq, 1);
   });
+
+  test('a deletion here beats the copy this device saw, however far ahead its writer’s clock ran', () async {
+    final ahead = OtpAccount(id: 'b', issuer: 'b', label: '', secret: 'Sb', addedAt: 1, updatedAt: 200000);
+    final first = await syncScope(webDav, target, Lists(accounts: [_acct('a'), ahead]), const [], now: 1000);
+
+    final second = await syncScope(webDav, target, Lists(accounts: [_acct('a')]), first.known, now: 2000, seen: first.seq);
+
+    expect(second.doc.accounts.map((a) => a.id), ['a']);
+    expect((await decryptSyncFile(server.files[_path]!.text, key)).accounts.map((a) => a.id), ['a']);
+  });
 }
