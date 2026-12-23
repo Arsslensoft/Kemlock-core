@@ -24,6 +24,9 @@ import '../sync_merge.dart' show tombstoneTtlMs;
 /// The revision and ciphertext hash (empty for a tombstone) of a write this phone sent.
 typedef KmSent = ({int revision, String hash});
 
+/// The key of a held item's extra that keeps the copy this phone had accepted before it ([KmCachedItem.toJson]).
+const kmAcceptedKey = 'accepted';
+
 /// One item as this phone holds it.
 class KmCachedItem {
   const KmCachedItem({
@@ -111,7 +114,7 @@ class KmCachedItem {
           entryId: entryId,
           deletedAt: deletedAt,
           opaque: opaque,
-          extra: extra,
+          extra: extra.containsKey(kmAcceptedKey) ? ({...extra}..remove(kmAcceptedKey)) : extra,
         );
 
   /// The same item with [extra] as its other keys.

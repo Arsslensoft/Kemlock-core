@@ -301,7 +301,32 @@ class KmHost implements KemlockBackend {
   /// once they went up: the caller keeps that entry in its vault), its revision, and the attachment ids that could not be sent.
   /// Throws what [sync] throws: a [KmError] (a `stale` one when the item changed during the call: call it again), a [KmSyncError]
   /// when the server's state is older than this phone saw.
-  Future<KmPushResult> pushEntry(KemlockTarget target, KmEntry entry, {int? now, int? lastSyncAt}) async {
+  Future<KmPushResult> pushEntry(KemlockTarget target, KmEntry entry, {int? now, int? lastSyncAt}) {
+    final at = now ?? clock().millisecondsSinceEpoch;
+    return _outsideRun(target, (scope) => scope.pushEntry(entry, now: at, lastSyncAt: lastSyncAt));
+  }
+
+  /// The items of the own vault that are held out of the merge, since neither a signed manifest nor a write
+  /// signature of this account vouches for them. Read from the sealed cache, so it works offline; a run's `skipped`
+  /// counts them with the items this version doesn't read.
+  Future<List<KmHeldItem>> heldItems() async => KmScopeSync.heldIn(KmCache.fromJson(await values.load(keyKemlockCache)));
+
+  /// Keeps the held item [id] (a [KmHeldItem.id]): writes the held copy again, or the one accepted before it, signed
+  /// and listed in the manifest. The next [sync] merges it. Throws what [pushEntry] throws, and a [KmHeldError].
+  Future<void> keepHeld(KemlockTarget target, String id, {int? now, int? lastSyncAt}) {
+    final at = now ?? clock().millisecondsSinceEpoch;
+    return _outsideRun(target, (scope) => scope.releaseHeld(id, keep: true, now: at, lastSyncAt: lastSyncAt));
+  }
+
+  /// Deletes the held item [id] with a signed tombstone. The next [sync] removes this phone's copy. Throws what
+  /// [keepHeld] throws.
+  Future<void> deleteHeld(KemlockTarget target, String id, {int? now, int? lastSyncAt}) {
+    final at = now ?? clock().millisecondsSinceEpoch;
+    return _outsideRun(target, (scope) => scope.releaseHeld(id, keep: false, now: at, lastSyncAt: lastSyncAt));
+  }
+
+  /// [action] with the scope engine of the server in use, for a write made outside a run.
+  Future<T> _outsideRun<T>(KemlockTarget target, Future<T> Function(KmScopeSync scope) action) async {
     final stored = await _load();
     final ended = stored.session.extra[endedKey];
     if (ended is String) throw KmError(KmProblem.sessionEnded, reason: ended);
@@ -309,19 +334,10 @@ class KmHost implements KemlockBackend {
     if (proofs == null) throw const KmError(KmProblem.sessionEnded, reason: 'device-key-lost');
     final failover = _failoverFor(target);
     final accountSession = stored.account.openSession();
-    final at = now ?? clock().millisecondsSinceEpoch;
     try {
       if (!failover.onHome) await failover.checkHome((home) => _probe(target, home, proofs));
-      return await failover.send<KmPushResult>(
-        (server) => _onScope(
-          failover,
-          server,
-          stored,
-          proofs,
-          accountSession,
-          target,
-          (scope) => scope.pushEntry(entry, now: at, lastSyncAt: lastSyncAt),
-        ),
+      return await failover.send<T>(
+        (server) => _onScope(failover, server, stored, proofs, accountSession, target, action),
         signInTo: (server) => _signInTo(failover, server, stored.session, proofs),
         perRequest: true,
       );

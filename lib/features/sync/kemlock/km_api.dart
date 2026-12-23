@@ -947,11 +947,14 @@ class KmApi {
   /// and `tagVersion` (the server takes both or neither, and drops them when server matching is off for the owner
   /// or they were made under another key version: the item is written either way). Returns the items as stored and
   /// the ids of those whose tags the server stored. A write with no entry in [tags] clears the item's tags there.
+  /// [signed] gives the signed form of a write by item id: its `writer`, `writerKeyVersion` and `writeSignature`
+  /// go beside the item.
   Future<({List<KmWireItem> items, Set<String> tagged})> batchTagged(
     Uri server,
     String token,
     List<KmWrite> writes, {
     Map<String, KmTagSet> tags = const {},
+    Map<String, KmWireItem> signed = const {},
   }) async {
     if (writes.isEmpty || writes.length > batchSize) throw ArgumentError.value(writes.length, 'writes', 'between 1 and $batchSize');
     final res = await _send(
@@ -963,7 +966,7 @@ class KmApi {
           for (final write in writes)
             {
               'expectedRevision': write.expected,
-              'item': {...write.item.toJson(), ..._tagFields(tags[write.item.id])},
+              'item': {...write.item.toJson(), ..._signatureFields(signed[write.item.id]), ..._tagFields(tags[write.item.id])},
             },
         ],
       },
@@ -1215,6 +1218,11 @@ bool _isInvalidToken(http.Response res) {
   final challenge = _header(res.headers, 'www-authenticate');
   return challenge != null && _dpopInvalidToken.hasMatch(challenge);
 }
+
+/// The signature members of [item], which a write of an item carries beside it; none for an unsigned one.
+Map<String, Object?> _signatureFields(KmWireItem? item) => item == null || !item.isSigned
+    ? const {}
+    : {'writer': item.writer, 'writerKeyVersion': item.writerKeyVersion, 'writeSignature': b64urlEncode(item.writeSignature!)};
 
 /// `tags` and `tagVersion` of [set], which an item of a write carries beside its ciphertext; none for no tags.
 Map<String, Object?> _tagFields(KmTagSet? set) => set == null

@@ -74,6 +74,14 @@ class KmMoveWrite {
   final Map<String, Object?> json;
 }
 
+/// The signatures of the writes [items] by item id, for [KmApi.batchTagged]; none for a [crypto] that holds no
+/// signing key.
+Future<Map<String, KmWireItem>> kmSignWrites(KmItemCrypto crypto, Iterable<Kem1Item> items) async {
+  if (crypto is! KmWriteSigning) return const {};
+  final signed = await crypto.signWrites([for (final item in items) KmWireItem.of(item)]);
+  return {for (final item in signed) item.id: item};
+}
+
 /// The Kemlock API as the move's steps use it.
 class KmMoveServer {
   KmMoveServer({required this.connection, required this.server, required this.crypto, this.tags, this.beforeSend});
@@ -150,7 +158,8 @@ class KmMoveServer {
     final sentById = {for (final entry in sealed) entry.item.id: entry.item};
     final tagged = kmWriteTags(tags, [for (final write in writes) (itemId: write.itemId, kind: write.kind, json: write.json)]);
     await beforeSend?.call([...sentById.values]);
-    final items = (await connection.call((token) => api.batchTagged(server, token, sealed, tags: tagged))).items;
+    final signed = await kmSignWrites(crypto, sentById.values);
+    final items = (await connection.call((token) => api.batchTagged(server, token, sealed, tags: tagged, signed: signed))).items;
     if (items.length != sealed.length) {
       throw const KmError(KmProblem.server, message: 'batch answer item count mismatch');
     }

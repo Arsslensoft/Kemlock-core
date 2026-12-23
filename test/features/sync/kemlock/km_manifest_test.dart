@@ -261,7 +261,7 @@ void main() {
       expect(phone.cache.items[_c]!.heldSince, isNull);
     });
 
-    test('does not stop the run for a day, then is a problem', () async {
+    test('never stops the run, however long it stays held', () async {
       final w = _world();
       final phone = KmPhone(
         w.server,
@@ -273,11 +273,38 @@ void main() {
       w.server.write(id: _c, kind: 'otp', revision: 1, ciphertext: ciphertext, itemKey: key);
       await phone.run();
 
-      w.clock.ms += const Duration(hours: 23).inMilliseconds;
-      await phone.run();
-      w.clock.ms += const Duration(hours: 2).inMilliseconds;
+      w.clock.ms += const Duration(days: 30).inMilliseconds;
+      phone.lists = Lists(
+        accounts: [acct(_a, label: 'still syncing', updatedAt: w.clock.ms + 1)],
+      );
+      final late = await phone.run();
 
-      await expectLater(phone.run(), throwsA(_older));
+      expect(late.skipped, 1);
+      expect(w.server.items[_a]!.revision, 2, reason: 'the rest of the vault syncs');
+      expect(phone.ids, [_a]);
+    });
+
+    test('deleting it here while it is held is not forgotten', () async {
+      final w = _world();
+      final one = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [acct(_a), acct(_b)]),
+      );
+      await one.run();
+      final (ciphertext, key) = await _sealed(one.crypto, _b, 2, 'otp', jsonEncode(acct(_b, label: 'unlisted', updatedAt: 5).toJson()));
+      w.server.write(id: _b, kind: 'otp', revision: 2, ciphertext: ciphertext, itemKey: key);
+      await one.run();
+
+      one.lists = Lists(accounts: [acct(_a)]);
+      await one.run();
+      expect(one.state.known, contains(_b), reason: 'the deletion is still to send');
+
+      await _publish(w.server, one.crypto);
+      await one.run();
+
+      expect(one.ids, [_a]);
+      expect(w.server.items[_b]!.deleted, isTrue);
     });
 
     test('is not listed by the manifest the phone signs, since it does not vouch for what nothing listed', () async {

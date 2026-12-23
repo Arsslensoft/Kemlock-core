@@ -39,6 +39,9 @@ class FakeItem {
   /// When the server deleted it, by its own clock, as the contract's `deletedAt` says; null when it dates none.
   int? deletedAtMs;
 
+  /// The `writer`, `writerKeyVersion` and `writeSignature` of a signed write, served back as they came.
+  Map<String, Object?> signature = const {};
+
   bool get deleted => ciphertext == null;
 
   Map<String, Object?> toJson() => {
@@ -52,6 +55,7 @@ class FakeItem {
     if (itemKey != null) 'itemKey': b64urlEncode(itemKey!),
     'deleted': deleted,
     if (deleted && deletedAtMs != null) 'deletedAt': DateTime.fromMillisecondsSinceEpoch(deletedAtMs!, isUtc: true).toIso8601String(),
+    ...signature,
   };
 }
 
@@ -200,6 +204,7 @@ class FakeKemlockServer {
     Uint8List? ciphertext,
     Uint8List? itemKey,
     int keyVersion = 1,
+    Map<String, Object?> signature = const {},
   }) {
     final item = items[id];
     final deletedAt = ciphertext == null ? deletionTime : null;
@@ -213,7 +218,9 @@ class FakeKemlockServer {
         seq: ++_seq,
         ciphertext: ciphertext,
         itemKey: itemKey,
-      )..deletedAtMs = deletedAt;
+      )
+        ..deletedAtMs = deletedAt
+        ..signature = signature;
     }
     item
       ..revision = revision
@@ -221,7 +228,8 @@ class FakeKemlockServer {
       ..ciphertext = ciphertext
       ..itemKey = itemKey
       ..seq = ++_seq
-      ..deletedAtMs = deletedAt;
+      ..deletedAtMs = deletedAt
+      ..signature = signature;
     return item;
   }
 
@@ -530,6 +538,10 @@ class FakeKemlockServer {
       keyVersion: body['keyVersion']! as int,
       ciphertext: ciphertext == null ? null : b64urlDecode(ciphertext),
       itemKey: itemKey == null ? null : b64urlDecode(itemKey),
+      signature: {
+        for (final name in const ['writer', 'writerKeyVersion', 'writeSignature'])
+          if (body[name] != null) name: body[name],
+      },
     );
   }
 
