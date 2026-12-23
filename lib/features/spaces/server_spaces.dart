@@ -512,14 +512,8 @@ class KmSpaceSync {
     // and it opens no key and merges no item until the person has compared (first contact). Whether this account is in it is
     // the server's word until then, so it is no "left": the run says so apart, and the caller leaves the space as it is
     // A run that stops gives back what it was given, so a host that applies it, whatever signal it reads, changes nothing
-    SpaceSyncResult stopped(BridgeSignal signal, {bool confirmed = false}) => (
-      doc: listsAsDoc(local),
-      known: state.known,
-      state: withBridgeSignal(base, signal),
-      skipped: 0,
-      chain: chain,
-      confirmed: confirmed,
-    );
+    SpaceSyncResult stopped(BridgeSignal signal, {bool confirmed = false}) =>
+        (doc: listsAsDoc(local), known: state.known, state: withBridgeSignal(base, signal), skipped: 0, chain: chain, confirmed: confirmed);
     if (!compared) {
       return stopped(BridgeSignal.uncompared);
     }

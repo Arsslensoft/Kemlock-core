@@ -1987,7 +1987,9 @@ void main() {
   test('after a restored server is accepted, nothing is lost before or after the comparison, on either device', () async {
     final rig = await newRig();
     final mailId = await listedLogin(rig, uuid(0x156));
-    rig.local = Lists(logins: [_login(uuid(0x157), name: 'Old', password: 'old-pw')]);
+    rig.local = Lists(
+      logins: [_login(uuid(0x157), name: 'Old', password: 'old-pw')],
+    );
     await rig.runSync();
     // The backup: the chain, the items and the manifest as they are now
     final chainAt = rig.chain.entries.length;
