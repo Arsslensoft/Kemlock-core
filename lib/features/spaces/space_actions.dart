@@ -32,6 +32,7 @@ import 'dart:typed_data';
 import '../../crypto/account/bundle.dart';
 import '../../crypto/account/confirm.dart';
 import '../../crypto/account/encoding.dart';
+import '../../crypto/account/sig2.dart' show SigSuite;
 import 'chain_body.dart' show SealCommitment;
 import 'space_chain.dart';
 import 'space_chain_client.dart';
@@ -242,7 +243,9 @@ Future<ChainAction> buildConfirmAction({
     throw StateError('the bundle is not $member\'s');
   }
   final statement = ConfirmStatement.forBundle(space: uuidBytes(state.space), bundle: bundle, confirmer: uuidBytes(by));
-  final signature = await signConfirmation(statement, confirmerSig1PrivateKey);
+  // With the suite of the key the chain records for the confirmer, which is what others check it against
+  final suite = state.member(by)?.bundle?.sigSuite ?? SigSuite.sig1;
+  final signature = await signConfirmation(statement, confirmerSig1PrivateKey, suite: suite);
   return ChainAction(
     entry: SpaceChainEntry(
       space: state.space,

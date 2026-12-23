@@ -39,6 +39,7 @@ import 'dart:typed_data';
 import '../../crypto/account/encoding.dart';
 import '../../crypto/account/manifest.dart';
 import '../../crypto/account/manifest_compare.dart';
+import '../../crypto/account/sig2.dart' show SigSuite;
 import '../../crypto/bytes.dart' show constantTimeEquals;
 import 'space_state.dart';
 
@@ -52,12 +53,15 @@ abstract interface class SpaceManifestCrypto {
   Future<Manifest> verify(Uint8List bytes, Uint8List signature, Uint8List signerPublicKey);
 }
 
-/// [SpaceManifestCrypto] with `sig1`, under the context "manifest".
+/// [SpaceManifestCrypto] with the signatures of the account's key, under the context "manifest".
 final class RealSpaceManifestCrypto implements SpaceManifestCrypto {
-  const RealSpaceManifestCrypto();
+  const RealSpaceManifestCrypto({this.suite = SigSuite.sig1});
+
+  /// The suite of the private key [sign] is given: its bundle's.
+  final SigSuite suite;
 
   @override
-  Future<Uint8List> sign(Manifest manifest, Uint8List sig1PrivateKey) => signManifest(manifest, sig1PrivateKey);
+  Future<Uint8List> sign(Manifest manifest, Uint8List sig1PrivateKey) => signManifest(manifest, sig1PrivateKey, suite: suite);
 
   @override
   Future<Manifest> verify(Uint8List bytes, Uint8List signature, Uint8List signerPublicKey) =>

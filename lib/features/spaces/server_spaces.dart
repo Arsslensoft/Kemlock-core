@@ -61,6 +61,7 @@ import '../../crypto/account/encoding.dart';
 import '../../crypto/account/kem1.dart';
 import '../../crypto/account/manifest.dart';
 import '../../crypto/account/manifest_compare.dart';
+import '../../crypto/account/sig2.dart' show SigSuite;
 import '../../crypto/bytes.dart' show constantTimeEquals;
 import '../../models/json.dart' show asInt;
 import '../sync/kemlock/km_account.dart';
@@ -281,8 +282,8 @@ class KmSpaceSync {
     required this.saveAnchor,
     this.files,
     this.chainCrypto = const RealChainCrypto(),
-    this.manifestCrypto = const RealSpaceManifestCrypto(),
-    this.signRecord = signChainEntry,
+    SpaceManifestCrypto? manifestCrypto,
+    Future<SignedChainEntry> Function(SpaceChainEntry entry, Uint8List sig1PrivateKey)? signRecord,
     this.clock = DateTime.now,
     this.onChain,
     this.onComparedChain,
@@ -290,7 +291,11 @@ class KmSpaceSync {
     this.carriesClosure = false,
     this.homeDown,
     this.homeUrl,
-  }) : owner = _spaceOwner(space);
+  }) : owner = _spaceOwner(space),
+       manifestCrypto = manifestCrypto ?? RealSpaceManifestCrypto(suite: SigSuite.fromPublicKeyLength(account.sig1PublicKey.length)),
+       signRecord =
+           signRecord ??
+           ((entry, key) => signChainEntry(entry, key, suite: SigSuite.fromPublicKeyLength(account.sig1PublicKey.length)));
 
   final KmConnection connection;
   final Uri server;
