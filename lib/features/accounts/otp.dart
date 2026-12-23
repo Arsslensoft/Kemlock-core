@@ -171,6 +171,7 @@ final _generators = Expando<_CachedGenerator>('otp generators');
 _Generator? _generatorFor(OtpAccount account) => (_generators[account] ??= _CachedGenerator(_newGenerator(account))).generate;
 
 _Generator? _newGenerator(OtpAccount account) {
+  if (account.hasUnknownType) return null;
   final Uint8List key;
   try {
     key = base32Decode(account.secret);
