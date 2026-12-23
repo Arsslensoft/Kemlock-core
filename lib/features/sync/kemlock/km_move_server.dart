@@ -130,6 +130,7 @@ class KmMoveServer {
       String? cursor;
       try {
         var limit = KmApi.batchSize;
+        var pages = 0;
         while (true) {
           final KmSyncPage? page;
           try {
@@ -141,6 +142,7 @@ class KmMoveServer {
             continue;
           }
           if (page == null) break;
+          kmCheckPage(page, since: since, pages: ++pages);
           for (final wire in page.items) {
             items[wire.id] = await _open(wire);
           }

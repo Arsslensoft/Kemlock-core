@@ -4,6 +4,8 @@ library;
 // Batches and pages are limited by their size too, not by the count of items only.
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+import 'package:kemlock_core/features/sync/kemlock/km_api.dart';
 import 'package:kemlock_core/features/sync/sync_merge.dart';
 import 'package:kemlock_core/models/secure_note.dart';
 import 'package:test/test.dart';
@@ -37,6 +39,22 @@ void main() {
     expect(w.server.items, hasLength(300));
     expect(sizes.length, greaterThan(2));
     expect(sizes.every((size) => size < 2 * 1024 * 1024), isTrue);
+  });
+
+  test('a server that always says more follows ends the run', () async {
+    final w = _world();
+    var pages = 0;
+    w.server.respond = (request) async => request.url.path.endsWith('/sync')
+        ? http.Response(
+            jsonEncode({'items': <Object?>[], 'cursor': 'again-${pages++}', 'more': true}),
+            200,
+            headers: {'content-type': 'application/json'},
+          )
+        : w.server.handle(request);
+    final phone = KmPhone(w.server, clock: w.clock);
+
+    await expectLater(phone.run(), throwsA(isA<KmError>()));
+    expect(pages, 1);
   });
 
   test('a page too large to read is asked for again with fewer items', () async {

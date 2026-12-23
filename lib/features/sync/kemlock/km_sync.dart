@@ -611,6 +611,7 @@ class KmScopeSync {
       whole = true;
     }
     var limit = KmApi.batchSize;
+    var pages = 0;
     while (true) {
       final KmSyncPage? page;
       try {
@@ -635,6 +636,7 @@ class KmScopeSync {
       if (page == null) {
         return siblings;
       }
+      kmCheckPage(page, since: since, pages: ++pages);
       for (final item in page.items) {
         if (item.owner == crypto.owner.toWire()) pulled[item.id] = item;
         await _apply(work, item, seenAt, now, reopen);

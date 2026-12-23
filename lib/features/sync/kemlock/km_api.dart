@@ -615,6 +615,15 @@ class KmSiblingSet {
   final List<KmWireItem> versions;
 }
 
+/// Stops a read of the changes that would never end: a page that says more follow but holds nothing or doesn't move
+/// the cursor, or more pages than [KmApi.maxSyncPages]. [since] is the cursor the page was asked with, [pages] how many
+/// came so far.
+void kmCheckPage(KmSyncPage page, {String? since, required int pages}) {
+  if (page.more && (page.items.isEmpty || page.cursor == since || pages >= KmApi.maxSyncPages)) {
+    throw const KmError(KmProblem.server, message: 'the server keeps saying more follows');
+  }
+}
+
 /// One page of the delta.
 class KmSyncPage {
   const KmSyncPage({required this.items, required this.cursor, required this.more, this.siblings = const []});
@@ -693,6 +702,9 @@ class KmApi {
 
   /// The most items one batch carries, the server's limit.
   static const batchSize = 500;
+
+  /// The most pages one read of the changes takes: enough for any vault, and an end to a server that always has one more.
+  static const maxSyncPages = 100000;
 
   /// About the most bytes of one batch: the server takes 6 MiB, and a slow line should get one through in time.
   static const batchBytes = 1024 * 1024;
