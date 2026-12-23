@@ -2178,9 +2178,23 @@
             "$ref": "#/components/schemas/KdfDto",
             "description": "The settings and salt of the master key: the defaults and a new 16-byte salt."
           },
+          "keyProof": {
+            "description": "For an account with nothing to prove who it is with, instead of `proof`: the signature of\nthis request by the account's signing key, base64url (docs/crypto.md, \"Proof for a first\npassword\").",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "proof": {
-            "$ref": "#/components/schemas/FreshProof",
-            "description": "A fresh answer of a passkey or security key."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FreshProof",
+                "description": "A fresh answer of a passkey or security key. Left out with `keyProof`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "secretKeyVersion": {
             "format": "int32",
@@ -2207,8 +2221,7 @@
           "upload",
           "kdf",
           "wrappedRootKey",
-          "ticket",
-          "proof"
+          "ticket"
         ],
         "type": "object"
       },
@@ -4937,7 +4950,7 @@
             ]
           },
           "itemId": {
-            "description": "`stale-revision` (409): the item whose write was stale; in a batch, the write that failed.",
+            "description": "`stale-revision` (409): the item whose write was stale; in a batch, the write that failed.\n`already-exists` (409) of an item write: the id sent that another owner holds.",
             "format": "uuid",
             "type": [
               "string",
@@ -9027,7 +9040,7 @@
                 }
               }
             },
-            "description": "The proof is not a passkey's or security key's answer, or is wrong or spent; the ticket or the records are not valid"
+            "description": "Neither or both of `proof` and `keyProof`; the proof is not a passkey's or security key's answer, or is wrong or spent; `keyProof` does not verify, or the account has a passkey, security key or second step to use instead; the ticket or the records are not valid"
           },
           "401": {
             "content": {
@@ -9061,7 +9074,7 @@
                 }
               }
             },
-            "description": "`no-password`: not an account this server became the home of"
+            "description": "`no-password`: not an account this server became the home of, or, with `keyProof`, a device that may not sign in by its key"
           },
           "409": {
             "content": {
@@ -10448,7 +10461,7 @@
                 }
               }
             },
-            "description": "No proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)"
+            "description": "`code-wrong`: wrong address or code. Or no proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)"
           },
           "401": {
             "content": {
@@ -10458,7 +10471,7 @@
                 }
               }
             },
-            "description": "Wrong address or code"
+            "description": "No session"
           },
           "409": {
             "content": {
@@ -10963,7 +10976,7 @@
                 }
               }
             },
-            "description": "The proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey), so a second step can only follow its first passkey"
+            "description": "`code-wrong`: wrong code. Or the proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey), so a second step can only follow its first passkey"
           },
           "401": {
             "content": {
@@ -10973,7 +10986,7 @@
                 }
               }
             },
-            "description": "Wrong code"
+            "description": "No session"
           },
           "429": {
             "content": {
@@ -12683,6 +12696,16 @@
             },
             "description": "Signed in. `prf` is the root key wrapped under the PRF output, when the passkey has a copy for the account's key version"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the options are too old, ask for new ones; `invalid-request`: not a challenge this server made, or one already used"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13325,6 +13348,16 @@
             },
             "description": "Signed in"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13333,7 +13366,7 @@
                 }
               }
             },
-            "description": "Wrong code"
+            "description": "`code-wrong`: wrong or used code; `unauthorized`: another device key, or the account has no authenticator app"
           },
           "429": {
             "content": {
@@ -13404,6 +13437,16 @@
             },
             "description": "Signed in"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13412,7 +13455,7 @@
                 }
               }
             },
-            "description": "Wrong, used or expired code"
+            "description": "`code-wrong`: wrong, used or expired code; `unauthorized`: another device key, or the account has no email method"
           },
           "429": {
             "content": {
@@ -13476,7 +13519,7 @@
                 }
               }
             },
-            "description": "The server can't mail codes"
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made, or the server can't mail codes"
           },
           "401": {
             "content": {
@@ -13549,6 +13592,16 @@
             },
             "description": "Signed in; every two-step method of the account is off and the code is spent"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13557,7 +13610,7 @@
                 }
               }
             },
-            "description": "Wrong or spent code, or another device key"
+            "description": "`code-wrong`: wrong or spent code; `unauthorized`: another device key"
           },
           "429": {
             "content": {
@@ -13619,6 +13672,16 @@
               }
             },
             "description": "Signed in"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
           },
           "401": {
             "content": {
@@ -13690,6 +13753,16 @@
               }
             },
             "description": "Options for `navigator.credentials.get`; asking again replaces the challenge"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
           },
           "401": {
             "content": {
@@ -16393,7 +16466,7 @@
                 }
               }
             },
-            "description": "Stale write: the current revision is in `currentRevision`; or a space item sealed under a replaced collection key"
+            "description": "Stale write: the current revision is in `currentRevision`; or `already-exists`: another owner holds the id, which is in `itemId`, so give the item a new one; or a space item sealed under a replaced collection key"
           },
           "422": {
             "content": {
@@ -17441,7 +17514,7 @@
                 }
               }
             },
-            "description": "A write was stale; nothing was stored. `itemId` names it"
+            "description": "A write was stale, or `already-exists`: another owner holds its id, so give the item a new one; nothing was stored. `itemId` names the write"
           },
           "422": {
             "content": {
