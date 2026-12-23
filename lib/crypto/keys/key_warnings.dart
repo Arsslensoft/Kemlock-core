@@ -3,7 +3,7 @@
 //
 // Two severities distinguish classically weak or deprecated primitives
 // ([CryptoWarningSeverity.weak]: RSA < 3072, DSA, Elgamal, SHA-1/MD5,
-// 3DES/CAST5/AES-128/CBC, SEIPD v1 CFB without AEAD, low KDF rounds) from
+// 3DES/CAST5/AES-128/CBC, low KDF rounds) from
 // modern classical primitives that are not quantum-resistant
 // ([CryptoWarningSeverity.notPostQuantum]: Ed25519, X25519, ECDSA, RSA >= 3072,
 // or PGP keys whose signing or encryption half remains classical).
@@ -14,7 +14,6 @@ import 'algorithms.dart' show PublicHalf, RsaPublicHalf;
 import 'keys.dart';
 import 'openpgp/data_signature.dart' show SignatureResult, SignatureVerdict;
 import 'openpgp/key_info.dart';
-import 'openpgp/message.dart' show EncryptedForm;
 import 'openpgp/modes.dart';
 import 'openpgp/packets.dart';
 import 'openpgp/pgp_error.dart';
@@ -67,7 +66,7 @@ enum CryptoWarningKind {
   pgpPartialPostQuantum,
 
   /// Weak or unauthenticated symmetric cipher or mode (`detail` names it, e.g.
-  /// `aes128-cbc`, `AES-128`, `CAST5`, `SEIPD v1 (CFB)`).
+  /// `aes128-cbc`, `AES-128`, `CAST5`).
   weakCipher,
 
   /// Weak passphrase derivation (`detail` names it, e.g. `bcrypt (4 rounds)`,
@@ -359,8 +358,10 @@ void _inspectSecretPacketProtection(KeyPacket key, void Function(CryptoWarning) 
   }
 }
 
-/// Warnings for an OpenPGP [message] after decryption: legacy non-AEAD SEIPD v1,
-/// weak symmetric ciphers, or a classical/weak encryption subkey.
+/// Warnings for an OpenPGP [message] after decryption: weak symmetric ciphers,
+/// or a classical/weak encryption subkey. SEIPD v1 is not one: what it holds is
+/// protected against changes by its modification detection code, RFC 9580 only
+/// deprecates packets without one, and GnuPG and this package write it.
 List<CryptoWarning> warningsForPgpDecrypted(PgpDecrypted message) {
   if (!message.encrypted) return const [];
   final out = <CryptoWarning>[];
@@ -368,9 +369,6 @@ List<CryptoWarning> warningsForPgpDecrypted(PgpDecrypted message) {
     if (!out.contains(w)) out.add(w);
   }
 
-  if (message.form == EncryptedForm.seipd1) {
-    addUnique(const CryptoWarning(CryptoWarningSeverity.weak, CryptoWarningKind.weakCipher, detail: 'SEIPD v1 (CFB)'));
-  }
   final cipher = message.cipher;
   if (cipher != null && cipher != 'AES-256' && cipher != 'AES-192') {
     addUnique(CryptoWarning(CryptoWarningSeverity.weak, CryptoWarningKind.weakCipher, detail: cipher));

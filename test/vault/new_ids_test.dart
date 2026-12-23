@@ -26,20 +26,15 @@ void main() {
           'data': {'name': 'Old'},
         },
       ];
-      final login = Login(
-        id: _id(1),
-        name: 'Bank',
-        accountId: _id(2),
-        addedAt: 1,
-        links: [ItemLink(_id(3))],
-        extra: {'history': history},
-      );
+      final login = Login(id: _id(1), name: 'Bank', accountId: _id(2), addedAt: 1, links: [ItemLink(_id(3))], extra: {'history': history});
       final code = OtpAccount(id: _id(2), issuer: 'Bank', label: '', secret: 'JBSWY3DPEHPK3PXP', addedAt: 1, linkedLoginId: _id(1));
       final other = Login(
         id: _id(3),
         name: 'Mail',
         addedAt: 1,
-        links: [ItemLink(_id(1), extra: const {'note': 'kept'})],
+        links: [
+          ItemLink(_id(1), extra: const {'note': 'kept'}),
+        ],
         extra: {
           healthIgnoreKey: {
             'reused': {'at': 5, 'context': '${_id(1)},${_id(3)}'},
@@ -48,11 +43,7 @@ void main() {
       );
       final untouched = Login(id: _id(4), name: 'Shop', addedAt: 1);
 
-      final out = withNewIds(
-        Lists(accounts: [code], logins: [login, other, untouched]),
-        {_id(1): _id(8), _id(2): _id(9)},
-        now: 1000,
-      );
+      final out = withNewIds(Lists(accounts: [code], logins: [login, other, untouched]), {_id(1): _id(8), _id(2): _id(9)}, now: 1000);
 
       final [bank, mail, shop] = out.logins;
       expect(bank.id, _id(8));
@@ -72,7 +63,12 @@ void main() {
       final other = Login(id: _id(3), name: 'Mail', addedAt: 1, links: [ItemLink(_id(1))]);
 
       final out = withNewIds(
-        Lists(logins: [Login(id: _id(1), name: 'Bank', addedAt: 1), other]),
+        Lists(
+          logins: [
+            Login(id: _id(1), name: 'Bank', addedAt: 1),
+            other,
+          ],
+        ),
         {_id(1): _id(8)},
         mayWrite: (entry) => entry.id != _id(3),
       );

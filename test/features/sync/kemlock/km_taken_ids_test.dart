@@ -76,12 +76,14 @@ void main() {
 
     test('throws a refusal no write can be the cause of, and every other error', () async {
       final server = _Server({_id(1)}, named: false);
+      await expectLater(KmTakenIds().send(writes, itemId: (id) => id, entryOf: (_) => null, send: server.send), throwsA(isA<KmError>()));
       await expectLater(
-        KmTakenIds().send(writes, itemId: (id) => id, entryOf: (_) => null, send: server.send),
-        throwsA(isA<KmError>()),
-      );
-      await expectLater(
-        KmTakenIds().send(writes, itemId: (id) => id, entryOf: (id) => id, send: (_) async => throw const KmError(KmProblem.stale, status: 409)),
+        KmTakenIds().send(
+          writes,
+          itemId: (id) => id,
+          entryOf: (id) => id,
+          send: (_) async => throw const KmError(KmProblem.stale, status: 409),
+        ),
         throwsA(isA<KmError>()),
       );
     });

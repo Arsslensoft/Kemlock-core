@@ -119,7 +119,16 @@ Future<BridgedRun> runBridged({
     // which came first.
     try {
       final alone = await readWebDavOnce(webDav, target, local, state, now);
-      return (doc: alone.doc, known: alone.known, state: alone.state, skipped: 0, takenIds: const <String>[], signal: null, reason: null, failure: failure);
+      return (
+        doc: alone.doc,
+        known: alone.known,
+        state: alone.state,
+        skipped: 0,
+        takenIds: const <String>[],
+        signal: null,
+        reason: null,
+        failure: failure,
+      );
     } catch (_) {
       throw failure!;
     }
