@@ -1,5 +1,9 @@
 import 'dart:async';
 
+/// Runs what `runInBackground` is given on the calling isolate instead. For tests only: another isolate's answer never
+/// arrives under a widget test's fake time.
+bool runInBackgroundHere = false;
+
 /// A computation started by `startBackgroundJob` that can be stopped.
 abstract interface class BackgroundJob<T extends Object> {
   /// The computation's value, or null once [cancel] stopped it. Fails with a
