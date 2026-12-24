@@ -11,7 +11,7 @@ typedef Json = Map<String, Object?>;
 
 // Cases written by hand from the CXF 1.0 specification; see the README next to them.
 final _cases = (jsonDecode(File('test/fixtures/import/cxf/cases.json').readAsStringSync()) as Json)['cases']! as List<Object?>;
-final _example = File('test/fixtures/import/cxf/fido-example.json').readAsStringSync();
+final _sample = File('test/fixtures/import/cxf/sample.json').readAsStringSync();
 
 /// The large part of a case that [name] stands for, built here so the repo holds no 40 MiB file.
 String _generate(String name, Json payload) {
@@ -56,16 +56,16 @@ String _generate(String name, Json payload) {
 List<CxfCredential> _credentials(CxfDocument document) => document.credentials.toList();
 
 void main() {
-  group('the specification\'s example', () {
+  group('the sample', () {
     test('is read, with one credential of each of the 15 types', () {
-      final document = parseCxf(_example);
+      final document = parseCxf(_sample);
 
       expect(document.major, 1);
-      expect(document.exporterRpId, 'exporter.example.com');
-      expect(document.exporterDisplayName, 'Exporter app');
-      expect(document.timestamp, 1705228800);
+      expect(document.exporterRpId, 'vault.larkspur.example');
+      expect(document.exporterDisplayName, 'Larkspur Vault');
+      expect(document.timestamp, 1772625600);
       expect(document.accounts, hasLength(1));
-      expect(document.accounts.single.displayName, 'Jane Smith');
+      expect(document.accounts.single.displayName, 'Noor Lindqvist');
       expect(document.accounts.single.items, hasLength(14));
       expect(
         {for (final credential in _credentials(document)) credential.type},
@@ -91,27 +91,27 @@ void main() {
     });
 
     test('reads the fields, scope, tags and collection of its first item', () {
-      final account = parseCxf(_example).accounts.single;
-      final github = account.items.first;
+      final account = parseCxf(_sample).accounts.single;
+      final library = account.items.first;
 
-      expect(github.title, 'GitHub Login');
-      expect(github.urls, ['https://github.com']);
-      expect(github.androidApps, 0);
-      expect(github.tags, ['development', 'git', 'work']);
-      expect(github.createdAt, 1705142400);
-      final auth = github.credentials.first as CxfBasicAuth;
-      expect(auth.valueOf('username'), 'johndoe');
+      expect(library.title, 'Harbour Library');
+      expect(library.urls, ['https://library.harbour.example']);
+      expect(library.androidApps, 0);
+      expect(library.tags, ['books', 'town']);
+      expect(library.createdAt, 1767268800);
+      final auth = library.credentials.first as CxfBasicAuth;
+      expect(auth.valueOf('username'), 'noor.lindqvist');
       expect(auth.fields['password']!.concealed, isTrue);
-      final totp = github.credentials.last as CxfTotp;
+      final totp = library.credentials.last as CxfTotp;
       expect(totp.algorithm, 'sha256');
-      expect(account.collections.single.path, ['Work Accounts']);
-      expect(account.collections.single.links.map((link) => link.item), contains('9OF-QjVDQo2Wp2xWPw6ZhA'));
+      expect(account.collections.single.path, ['Weather station']);
+      expect(account.collections.single.links.map((link) => link.item), contains('AE9Aad8xQrSbYOLwikVLeg'));
     });
 
     test('reads a passkey\'s extensions and keeps no value of its key in its description', () {
-      final passkey = _credentials(parseCxf(_example)).whereType<CxfPasskey>().single;
+      final passkey = _credentials(parseCxf(_sample)).whereType<CxfPasskey>().single;
 
-      expect(passkey.rpId, 'webauthn.io');
+      expect(passkey.rpId, 'tidewater.example');
       expect(passkey.fido2Extensions!.hmacCredentials, isTrue);
       expect(passkey.fido2Extensions!.credBlob, isTrue);
       expect(passkey.fido2Extensions!.largeBlob, isTrue);
@@ -119,10 +119,10 @@ void main() {
     });
 
     test('is recognised by its keys', () {
-      expect(looksLikeCxf(jsonDecode(_example) as Json), isTrue);
+      expect(looksLikeCxf(jsonDecode(_sample) as Json), isTrue);
       expect(looksLikeCxf({'version': 1, 'accounts': <Object?>[]}), isFalse);
       expect(looksLikeCxf({'items': <Object?>[], 'encrypted': false}), isFalse);
-      expect(cxfExporterName(jsonDecode(_example) as Json), 'Exporter app');
+      expect(cxfExporterName(jsonDecode(_sample) as Json), 'Larkspur Vault');
     });
   });
 

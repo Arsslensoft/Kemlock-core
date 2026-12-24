@@ -1,0 +1,303 @@
+{
+  "version": {"major": 1, "minor": 0},
+  "exporterRpId": "vault.larkspur.example",
+  "exporterDisplayName": "Larkspur Vault",
+  "timestamp": 1772625600,
+  "accounts": [
+    {
+      "id": "JgIBAABw7bu4z8_AUpwRyA",
+      "username": "noor",
+      "email": "noor@lindqvist.example",
+      "fullName": "Noor Lindqvist",
+      "collections": [
+        {
+          "id": "TSbKnWlDf3nEVfSpHYADqw",
+          "title": "Weather station",
+          "subtitle": "What the volunteers need",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "items": [
+            {"item": "AE9Aad8xQrSbYOLwikVLeg", "account": "JgIBAABw7bu4z8_AUpwRyA"},
+            {"item": "tjjx7HEnRgeYcQcPZyQ1XA", "account": "JgIBAABw7bu4z8_AUpwRyA"},
+            {"item": "KaDhvDxo_OWnJPYilis-nw", "account": "JgIBAABw7bu4z8_AUpwRyA"}
+          ]
+        }
+      ],
+      "items": [
+        {
+          "id": "AE9Aad8xQrSbYOLwikVLeg",
+          "title": "Harbour Library",
+          "subtitle": "Reading room and loans",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "scope": {"urls": ["https://library.harbour.example"], "androidApps": []},
+          "tags": ["books", "town"],
+          "credentials": [
+            {
+              "type": "basic-auth",
+              "username": {"label": "Card holder", "fieldType": "string", "value": "noor.lindqvist"},
+              "password": {"label": "Passphrase", "fieldType": "concealed-string", "value": "tide-table-46-lantern"}
+            },
+            {
+              "type": "totp",
+              "issuer": "Harbour Library",
+              "username": "noor@lindqvist.example",
+              "secret": "D54DGJ5XOBQA3PLKCJ7Q222IN34GIKO2",
+              "algorithm": "sha256",
+              "digits": 6,
+              "period": 30
+            }
+          ]
+        },
+        {
+          "id": "ta6OO5EQQexoegFk6Ijd_w",
+          "title": "Greenhouse",
+          "subtitle": "what to do in a frost",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "note",
+              "content": {
+                "label": "Instructions",
+                "fieldType": "string",
+                "value": "Close the north vent, then turn the heater to 2."
+              }
+            }
+          ]
+        },
+        {
+          "id": "x1_u030OXJKKZUoSqnB3lw",
+          "title": "Tidewater Forum",
+          "subtitle": "noor_l",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "passkey",
+              "rpId": "tidewater.example",
+              "credentialId": "MfLM0u3F_7-tvPdwH1iVi7qaa_uPdoLi",
+              "userHandle": "aHhiAbUL_l0ylJjCZAQabgIfBfiTBy4HKg_onLlVJvc",
+              "username": "noor_l",
+              "userDisplayName": "Noor Lindqvist",
+              "key": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgWLSHLPgtp_FVXAp6SC-fees4WZwB7hgeTEPvQSx8SW6hRANCAARCxmN2Iqze2HDoJahupNXd5Pp0hKr0rAWVdIymIuiUt6twsmvaNj9y32lg54x3ZuGTI1_gBfaYVnuKVskcjkAc",
+              "fido2Extensions": {
+                "payments": true,
+                "credBlob": "bWVtYmVyIDQxODIgc2luY2UgMjAxOQ",
+                "largeBlob": {
+                  "uncompressedSize": 107,
+                  "data": "q1ZKyy8qzVWyUlAqyUxJLU8sSS1S0lFQyk3NTQKyrBRMDC2MgPyi_PzcYiA3WikpP7GkGKSkPDWxJAOiGiymADRJoTgxJxVJUqE8sSgvMy-9WCm2FgA"
+                },
+                "hmacCredentials": {
+                  "algorithm": "hmac-sha256",
+                  "credWithUV": "UTfVCNN9lew4fUJxeFjyZmk96JfYQCsc7EIrMBR1I1Y",
+                  "credWithoutUV": "qR9V1F_pfLDbx0GYbKQYSlp3tpfBYvEMCRPyj5aNGrQ"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "Orm7m0gWGbmmWQop7GtudQ",
+          "title": "Passport, burgundy",
+          "subtitle": "valid until 2033",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "passport",
+              "fullName": {"label": "Name", "fieldType": "string", "value": "Noor Lindqvist"},
+              "passportNumber": {"label": "No.", "fieldType": "string", "value": "ZX4071925"},
+              "passportType": {"label": "Type", "fieldType": "string", "value": "P"},
+              "nationality": {"label": "Citizenship", "fieldType": "string", "value": "Canadian"},
+              "issuingCountry": {"label": "Issued in", "fieldType": "country-code", "value": "CA"},
+              "issuingAuthority": {"label": "Issued by", "fieldType": "string", "value": "Passport office, Halifax"},
+              "nationalIdentificationNumber": {"label": "Personal no.", "fieldType": "string", "value": "NL-880-214"},
+              "birthDate": {"label": "Born on", "fieldType": "date", "value": "1988-02-14"},
+              "birthPlace": {"label": "Born in", "fieldType": "string", "value": "Lunenburg"},
+              "sex": {"label": "Sex", "fieldType": "string", "value": "X"},
+              "issueDate": {"label": "Issued on", "fieldType": "date", "value": "2023-09-08"},
+              "expiryDate": {"label": "Valid until", "fieldType": "date", "value": "2033-09-08"}
+            }
+          ]
+        },
+        {
+          "id": "WXOgQq-y4psZqDevXJ0BDw",
+          "title": "Cabin network",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "wifi",
+              "ssid": {"label": "Network", "fieldType": "string", "value": "spruce-cabin"},
+              "passphrase": {"label": "Key", "fieldType": "concealed-string", "value": "eleven quiet loons"},
+              "networkSecurityType": {"label": "Protection", "fieldType": "wifi-network-security-type", "value": "wpa3-personal"},
+              "hidden": {"label": "Not broadcast", "fieldType": "boolean", "value": "true"}
+            }
+          ]
+        },
+        {
+          "id": "gvx3Ve2WKEwL21AOGMd91Q",
+          "title": "Ferry and fuel card",
+          "subtitle": "Coast Credit Union",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "tags": ["travel", "boat"],
+          "credentials": [
+            {
+              "type": "credit-card",
+              "cardType": {"label": "Network", "fieldType": "string", "value": "Mastercard"},
+              "number": {"label": "Number", "fieldType": "concealed-string", "value": "5555555555554444"},
+              "fullName": {"label": "Name on card", "fieldType": "string", "value": "N LINDQVIST"},
+              "verificationNumber": {"label": "Security code", "fieldType": "concealed-string", "value": "907"},
+              "pin": {"label": "PIN", "fieldType": "concealed-string", "value": "6183"},
+              "validFrom": {"label": "From", "fieldType": "year-month", "value": "2025-11"},
+              "expiryDate": {"label": "Until", "fieldType": "year-month", "value": "2029-10"}
+            }
+          ]
+        },
+        {
+          "id": "tjjx7HEnRgeYcQcPZyQ1XA",
+          "title": "Deploy key",
+          "subtitle": "weather station",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "ssh-key",
+              "keyType": "ssh-rsa",
+              "privateKey": "MIIG_QIBADANBgkqhkiG9w0BAQEFAASCBucwggbjAgEAAoIBgQDnQRWI4RMQD9-DXmKc3pY-REEYjfmAShyQ3vF6P69Qzt3PcEdUudeltJYYwO9-lnqoDg4Ywn9Umq30E-3W55lsJG-WrRaBoBv33eYs-VI4kEevs-yOogDr4YITst9dV8EmpB3U_iKscYXyihVntYc7zKmGFNPbhI0F1YS9DBSs8pRFKb1pHFWfbzdkvrGwrWHvCQT_FUE8aeVSRoVI1ZlTmK7gUN-EvUuMBuTS4kkRR2tRJP3xCXpIB40BlWgsv3tiYrKUMzbMWLXooKfcEzuFkgD3ZlV2nXIz2lXRlsVxZS5lKA0SqWw0dHAUXfzXeJnSamMU_faKwmnDBC7H1YsF_9JH5NshJ0jNOYWG3UFD0HX4zTd2fwozDrqhICktS5tdrehnNMV0d6_uBjihv2RGSqP2obuuBbkRwY0MNpSnd-KFRZVpXd8rx0tUW_4TTR7VOGLBPrZBXuc37h--4Ia7PYpbkjVrL9JGo7sNR-EV7GZu2oCaUz51GVrVI6jPMJkCAwEAAQKCAYBH9Xem_Sp6YAYUEcWrvJOR0plS87LEmcsjxUvs125NPeHFj9GSarXQyU2_bCHaCScnrh_y0mrev7cLcTwcGDskbH4Qq9GKCnFJgtICAp70HOlBokIk7AJPY_-e85UPraPby0vBIEdX04dzvkYE3Ha1Q-0oXMjD0Q4014kTbnPskRtUHjXjRD7cerYI8lHGgV0tDWhxm4KOMwF5xZnp3RV17tfT0zaKToD4lJiVinZkGw4o1NL0MxfK3BajfINLEVXTAHeBiapK3KSG5QOkTvBdjaiKgBJIAadRodobsAFMe9pNSvW4hkn3t1gEkVCM3cBwrbSWCUe4QkRmrMT6kyHdVfqVaRXRuaQrrAsD9XBGaJQI0W-Lo1ERwO_4IM1Vt47g5D1l8FWH-qKKM3VeIpIHDPCzNj-HPJohfs2faGRY_nphVlCjg3OL_TNR1k5fnKwvdv0dqySJsFlssdGvZsA0clWZ54Y_x-pyHubDQjfqk8LOYlBrUXf_dys-05WSHFUCgcEA-c8HbSVv_Wt4F-a7AZyvnAG-0-GMb1LSKtEZLnTHzCuKNGZ8NyTSDUc7rc0fhrZQ_PdUGpOwYAZr7RaRTO84zJh0Si0VpFxbMjjWJ4DFjrZa6kVY91l71j72yazPl1KyvTUotQOGCs0nHnkR5P9vKAociT7EDtAWJcDHkk4iD-UCVpp_g9fMBFXdi8N_fbw6BzeWdWbNs1ModNddp3W16zS5vUTnVeAvC-K1kmWIFahlMiSO5Laxl5yZHsfmrDYHAoHBAOz8VPLkgN36nlGN5NpUiy2W9ezt2_7eeWFIqNcTt8R37wTdzFEHkJmSNkwcobwvvuR2HkJCbtIFKBdEH93-h_JULJOIjjR60GpBY4mvdTG1SMvNzJUHZOXk0gaqoQUyNQiGU--huDjYG-mmVrVrYjlRRAbNK_NdifCF5d-qQvKGV8FLhHF-AJUJa6_LhWbXiKySSKdhBpwRwbyVTbG61eTtz-ZbQyuqnwx9mVTCjEJDNYuIE6iB26AmUW940Ha8XwKBwEyQ5u7ONbgP03xH7PN-idigNFQO4pNQaDhVZIl3o7Fxeue6rcHdGECXn7QSleIdSU9voyiOMdYMwdGmRBy3icozxBjkHqkE4bLP9tuevW6Td-QsIyuVEr7FB7EitXHlGAGkJHjuvova-218oD53CCPWjY6HXWJI5zDlGIZASnJit8fBjOnlH5QImWH4JsBsC8EgiY4sV0nqaBD_3aWxD3Qq8e8QCnOoxeK3tv1K_13cAkBPMjjpwh79EXV8wbfwywKBwQCXAp-a-zKGwKlbrIBVA6SAU364EEWsXdWYwTUdgCoMnqQHRNJqG9jvkvTYgTIqeX45lG7pp-14FOMcGEP6MLQuHaceB9kd5diirLIhzVVvbGZLwAMKP-DygWG378iVSA31NauMuk9qoYL_2wfLqPa5MWiYsOq9tDAuvRPi91qbsjF_MYDe1PzH-23MYnLKOrOTy89SIQiWMNZ0NeuBQl4D9-oPjr35uEqLKgmnsiSwIKWhGP_103HA1kn0L1cfIh8CgcAu9cC-SJN0AM6KD5KDa3pQusFL2j6JUrlBkgJHfoqs1jZP_aPCeEQN5PRUEugK2nPtIn6yWw_Ryy0rhNdE32bbtTlP8h1BtogHipljmG_U5yODqZhFHBreJrSlptIb5nPxLg1ljnVFqIFI8n603qNiO3NP0B7KB0Ww2vU5_cGiwqE5OPndcBJ4lrbgnrkyT2y6pw4EJs8qvkZ5dANZ03jj7Nr4wWr3cZFlrQ4hBD1a8-JzyGnjZ6_nuBx-2rJE-DI",
+              "keyComment": "noor@weather-station",
+              "creationDate": {"label": "Made on", "fieldType": "date", "value": "2025-12-02"},
+              "expiryDate": {"label": "Replace by", "fieldType": "date", "value": "2027-12-02"},
+              "keyGenerationSource": {"label": "Made with", "fieldType": "string", "value": "openssl genpkey"}
+            }
+          ]
+        },
+        {
+          "id": "qc9QfPTTJ2By0Xdm79corw",
+          "title": "Cabin",
+          "subtitle": "post goes to the road",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "address",
+              "streetAddress": {"label": "Street", "fieldType": "string", "value": "18 Spruce Point Road"},
+              "city": {"label": "Town", "fieldType": "string", "value": "Mahone Bay"},
+              "territory": {"label": "Province", "fieldType": "subdivision-code", "value": "CA-NS"},
+              "postalCode": {"label": "Postcode", "fieldType": "string", "value": "B0J 2E0"},
+              "country": {"label": "Country", "fieldType": "country-code", "value": "CA"},
+              "tel": {"label": "Phone", "fieldType": "string", "value": "+1-902-555-0143"}
+            }
+          ]
+        },
+        {
+          "id": "lJngzELjSqc9wvANeLb0GA",
+          "title": "Signed lease",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "file",
+              "id": "ojkpHy5cQGe6pEK-YVGMWw",
+              "name": "lease-2026.txt",
+              "decryptedSize": 38,
+              "integrityHash": "zoFeoC4YR31UXTiICTFQxpMk5Kw4Qsx0mUKCbTmg1t0"
+            }
+          ]
+        },
+        {
+          "id": "8TtZph6PrY9qcBMUWr9tBw",
+          "title": "Driving licence",
+          "subtitle": "Nova Scotia",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "drivers-license",
+              "licenseNumber": {"label": "Licence no.", "fieldType": "string", "value": "LINDQ140288007"},
+              "licenseClass": {"label": "Class", "fieldType": "string", "value": "5"},
+              "fullName": {"label": "Name", "fieldType": "string", "value": "Noor Lindqvist"},
+              "birthDate": {"label": "Born on", "fieldType": "date", "value": "1988-02-14"},
+              "issuingAuthority": {"label": "Issued by", "fieldType": "string", "value": "Registry of Motor Vehicles, Bridgewater"},
+              "territory": {"label": "Province", "fieldType": "subdivision-code", "value": "CA-NS"},
+              "country": {"label": "Country", "fieldType": "country-code", "value": "CA"},
+              "issueDate": {"label": "Issued on", "fieldType": "date", "value": "2024-02-20"},
+              "expiryDate": {"label": "Valid until", "fieldType": "date", "value": "2029-02-14"}
+            }
+          ]
+        },
+        {
+          "id": "wylykc06ifA9qjBeQmzMMA",
+          "title": "Boat radio operator",
+          "subtitle": "the short name goes on air",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "person-name",
+              "title": {"label": "Style", "fieldType": "string", "value": "Capt."},
+              "given": {"label": "First", "fieldType": "string", "value": "Noor"},
+              "given2": {"label": "Middle", "fieldType": "string", "value": "Elise"},
+              "givenInformal": {"label": "Called", "fieldType": "string", "value": "Nono"},
+              "surnamePrefix": {"label": "Particle", "fieldType": "string", "value": "af"},
+              "surname": {"label": "Last", "fieldType": "string", "value": "Lindqvist"},
+              "surname2": {"label": "Second last", "fieldType": "string", "value": "Boudreau"},
+              "generation": {"label": "Suffix", "fieldType": "string", "value": "II"},
+              "credentials": {"label": "After the name", "fieldType": "string", "value": "ROC-M"}
+            }
+          ]
+        },
+        {
+          "id": "KaDhvDxo_OWnJPYilis-nw",
+          "title": "Weather station feed",
+          "subtitle": "reads only",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "api-key",
+              "key": {"label": "Token", "fieldType": "concealed-string", "value": "sample-feed-key-0417"},
+              "keyType": {"label": "Sent as", "fieldType": "string", "value": "Header"},
+              "username": {"label": "Station", "fieldType": "string", "value": "station-7"},
+              "url": {"label": "Address", "fieldType": "string", "value": "https://feed.weather.example/v2"},
+              "validFrom": {"label": "From", "fieldType": "date", "value": "2026-02-01"},
+              "expiryDate": {"label": "Until", "fieldType": "date", "value": "2027-02-01"}
+            }
+          ]
+        },
+        {
+          "id": "TCDR6B2YcwMmIm8u2mnAHQ",
+          "title": "Residence card",
+          "subtitle": "town hall",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [
+            {
+              "type": "identity-document",
+              "documentNumber": {"label": "Card no.", "fieldType": "string", "value": "RC-55-20719"},
+              "identificationNumber": {"label": "Personal no.", "fieldType": "string", "value": "NL-880-214"},
+              "fullName": {"label": "Name", "fieldType": "string", "value": "Noor Lindqvist"},
+              "nationality": {"label": "Citizenship", "fieldType": "string", "value": "Canadian"},
+              "birthDate": {"label": "Born on", "fieldType": "date", "value": "1988-02-14"},
+              "birthPlace": {"label": "Born in", "fieldType": "string", "value": "Lunenburg"},
+              "sex": {"label": "Sex", "fieldType": "string", "value": "X"},
+              "issuingCountry": {"label": "Issued in", "fieldType": "country-code", "value": "CA"},
+              "issuingAuthority": {"label": "Issued by", "fieldType": "string", "value": "Town of Mahone Bay"},
+              "issueDate": {"label": "Issued on", "fieldType": "date", "value": "2025-06-30"},
+              "expiryDate": {"label": "Valid until", "fieldType": "date", "value": "2030-06-29"}
+            }
+          ]
+        },
+        {
+          "id": "hK5Qxph6Q_zUBC8oqgxd4Q",
+          "title": "Spare for the router",
+          "creationAt": 1767268800,
+          "modifiedAt": 1772539200,
+          "credentials": [{"type": "generated-password", "password": "plum-Kettle-91-orbit"}]
+        }
+      ]
+    }
+  ]
+}

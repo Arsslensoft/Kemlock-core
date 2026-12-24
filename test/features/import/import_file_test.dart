@@ -75,7 +75,7 @@ void main() {
     test("tells another app's file from its content", () {
       expect(detectImport('otpauth://totp/Example:me?secret=JBSWY3DPEHPK3PXP&issuer=Example')!.source, ImportSource.uris);
       expect(detectImport('name,url,username,password\nGitHub,https://github.com,me,pw\n')!.source, ImportSource.csv);
-      final cxf = detectImport(_text('import/cxf/fido-example.json'))!;
+      final cxf = detectImport(_text('import/cxf/sample.json'))!;
       expect(cxf.source, ImportSource.cxf);
       expect(cxf.exporter, isNotNull);
     });
@@ -147,7 +147,7 @@ void main() {
     });
 
     test('reads a Credential Exchange file with its logins, and gives it a preview that names its places', () async {
-      final text = _text('import/cxf/fido-example.json');
+      final text = _text('import/cxf/sample.json');
 
       final preview = await readImport(text, detectImport(text)!, now: 1);
 

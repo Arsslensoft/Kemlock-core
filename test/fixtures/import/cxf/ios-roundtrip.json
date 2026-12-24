@@ -1,23 +1,23 @@
 {
-  "note": "What fido-example.json holds that Apple's types can carry, item by item: the credential types of each, in order. Apple's ASImportableCredential has no file type, so the file credential of the second \"ID card\" item is taken out before the example is decoded into ASExportedCredentialData; that item stays, with none. ios/RunnerTests/CredentialExchangeTests.swift decodes the example, encodes it again with CredentialExchangeJSON and compares this list, and test/features/import/cxf_ios_roundtrip_test.dart holds the list to what the Dart reader reads from the example. Written by hand from the example, not recorded from a device: task 4.3 of docs/plans/add-credential-exchange.md checks what Passwords really sends.",
+  "note": "What sample.json holds that Apple's types can carry, item by item: the credential types of each, in order. Apple's ASImportableCredential has no file type, so the file credential of the \"Signed lease\" item is taken out before the sample is decoded into ASExportedCredentialData; that item stays, with none. ios/RunnerTests/CredentialExchangeTests.swift decodes the sample, encodes it again with CredentialExchangeJSON and compares this list, and test/features/import/cxf_ios_roundtrip_test.dart holds the list to what the Dart reader reads from the sample. Written by hand from the sample, not recorded from a device: task 4.3 of docs/plans/add-credential-exchange.md checks what Passwords really sends.",
   "accounts": [
     {
-      "id": "DZSXp7iBQY-Fg-OofakQtQ",
+      "id": "JgIBAABw7bu4z8_AUpwRyA",
       "items": [
-        {"title": "GitHub Login", "types": ["basic-auth", "totp"]},
-        {"title": "WebAuthn.io", "types": ["passkey"]},
-        {"title": "Visa Credit Card", "types": ["credit-card"]},
-        {"title": "Wifi", "types": ["wifi"]},
-        {"title": "Home alarm", "types": ["note"]},
-        {"title": "Driver License", "types": ["drivers-license"]},
-        {"title": "House Address", "types": ["address"]},
-        {"title": "SSH Key", "types": ["ssh-key"]},
-        {"title": "ID card", "types": []},
-        {"title": "ID card", "types": ["identity-document"]},
-        {"title": "Passport", "types": ["passport"]},
-        {"title": "John Doe", "types": ["person-name"]},
-        {"title": "API key", "types": ["api-key"]},
-        {"title": "Generated Password", "types": ["generated-password"]}
+        {"title": "Harbour Library", "types": ["basic-auth", "totp"]},
+        {"title": "Greenhouse", "types": ["note"]},
+        {"title": "Tidewater Forum", "types": ["passkey"]},
+        {"title": "Passport, burgundy", "types": ["passport"]},
+        {"title": "Cabin network", "types": ["wifi"]},
+        {"title": "Ferry and fuel card", "types": ["credit-card"]},
+        {"title": "Deploy key", "types": ["ssh-key"]},
+        {"title": "Cabin", "types": ["address"]},
+        {"title": "Signed lease", "types": []},
+        {"title": "Driving licence", "types": ["drivers-license"]},
+        {"title": "Boat radio operator", "types": ["person-name"]},
+        {"title": "Weather station feed", "types": ["api-key"]},
+        {"title": "Residence card", "types": ["identity-document"]},
+        {"title": "Spare for the router", "types": ["generated-password"]}
       ]
     }
   ]

@@ -8,28 +8,27 @@ collected on devices with test accounts, one folder per app
 the date and what was set up). That is task 7.2 of
 `docs/plans/add-credential-exchange.md`.
 
-## fido-example.json
+## sample.json
 
-Appendix A, "Example Payload", of the FIDO Alliance's *Credential Exchange
-Format 1.0* errata of 9 March 2026
+Klavidor's own sample of a whole payload, written for these tests from the
+member names and types of the Credential Exchange Format 1.0
 (<https://fidoalliance.org/specs/cx/cxf-v1.0-ps-errata-20260309.html>). The
-errata correct only this example. The text is the content of the page's
-`<pre>` block, with its markup removed and nothing else changed; it ends with
-one line feed. The folder is `-text` in `.gitattributes`, so the bytes stay as
-they are in every checkout.
+people, places, numbers and secrets are made up, and nothing in it is copied
+from the specification's own example, which is published with all rights
+reserved. The folder is `-text` in `.gitattributes`, so the bytes stay as they
+are in every checkout.
 
-It holds one account, "jane_smith", with 14 items and 15 credential types
-(one of each): `basic-auth` and `totp` (in the GitHub item), `passkey` (with
-every `fido2Extensions` member), `credit-card`, `wifi`, `note`,
-`drivers-license`, `address`, `ssh-key` (RSA), `file`, `identity-document`,
-`passport`, `person-name`, `api-key` and `generated-password`. It has no
-`custom-fields` or `item-reference` credential. It has one collection, "Work
-Accounts", which is not nested. The plan's task 2.1 calls it a nested
-collection; nesting is covered by cases of `cases.json`.
+It holds one account, "noor", with 14 items and 15 credential types (one of
+each): `basic-auth` and `totp` (in the library item), `note`, `passkey` (with
+every `fido2Extensions` member), `passport`, `wifi`, `credit-card`, `ssh-key`
+(RSA), `address`, `file`, `drivers-license`, `person-name`, `api-key`,
+`identity-document` and `generated-password`. It has no `custom-fields` or
+`item-reference` credential. It has one collection, "Weather station", which
+is not nested; nesting is covered by cases of `cases.json`.
 
-The example's passkey key is a P-256 key in PKCS#8, and its SSH key an RSA
-key, so both are real keys the reader can open. The values are the
-specification's, made up for implementers.
+The passkey's key is a P-256 key and the SSH key a 3072-bit RSA key, both
+PKCS#8 and both made with `openssl genpkey` on 24 December 2026 for this file
+and used nowhere else, so both are real keys the reader can open.
 
 ## cases.json
 
@@ -49,8 +48,7 @@ repo.
 
 Four private keys in PKCS#8 (base64url, as CXF carries them) with the public
 line `ssh-keygen -y` printed for each: Ed25519, ECDSA P-256, ECDSA P-384 and
-the RSA key of `fido-example.json`. The first three are throwaway keys made
-for these tests with `openssl genpkey`, so they are not the specification's
-and not a real exporter's. The SSH key tests check the public half Kemlock
+the RSA key of `sample.json`. All four are throwaway keys made for these
+tests with `openssl genpkey`, not a real exporter's. The SSH key tests check the public half Kemlock
 derives against the recorded line, and the passkey tests use the same keys
 to check that only P-256 is kept.
