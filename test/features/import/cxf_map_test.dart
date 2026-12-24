@@ -20,8 +20,8 @@ import 'package:test/test.dart';
 
 typedef Json = Map<String, Object?>;
 
-// Written from the CXF 1.0 specification, as are the cases; see the README next to them.
-final _example = File('test/fixtures/import/cxf/fido-example.json').readAsStringSync();
+// Klavidor's own sample, written from the CXF 1.0 specification, as are the cases; see the README next to them.
+final _sample = File('test/fixtures/import/cxf/sample.json').readAsStringSync();
 final _keys = {
   for (final key
       in ((jsonDecode(File('test/fixtures/import/cxf/keys.json').readAsStringSync()) as Json)['keys']! as List<Object?>).cast<Json>())
@@ -86,30 +86,36 @@ final _basic = {'type': 'basic-auth', 'username': _field('string', 'ada'), 'pass
 final _totp = {'type': 'totp', 'secret': 'JBSWY3DPEHPK3PXP', 'period': 30, 'digits': 6, 'algorithm': 'sha1'};
 
 void main() {
-  group('the specification\'s example', () {
+  group('the sample', () {
     late ForeignImport result;
 
-    setUp(() async => result = await _map(jsonDecode(_example)));
+    setUp(() async => result = await _map(jsonDecode(_sample)));
 
     test('gives each kind its entries and lists what Klavidor doesn\'t keep', () {
       expect(result.source, ImportSource.cxf);
-      expect(result.sourceName, 'Exporter app');
+      expect(result.sourceName, 'Larkspur Vault');
       expect(result.logins, hasLength(1));
       expect(result.accounts, hasLength(1));
       expect(result.passkeys, hasLength(1));
       expect(result.cards, hasLength(1));
-      expect(result.identities.map((identity) => identity.name), ['Driver License', 'House Address', 'ID card', 'Passport', 'John Doe']);
+      expect(result.identities.map((identity) => identity.name), [
+        'Passport, burgundy',
+        'Cabin',
+        'Driving licence',
+        'Boat radio operator',
+        'Residence card',
+      ]);
       expect(result.notes, hasLength(1));
       expect(result.keys, hasLength(1));
       expect(result.skips, [
-        const ImportSkip('Wifi', SkipReason.wifi),
-        const ImportSkip('ID card', SkipReason.file, detail: 'example-file.txt'),
-        const ImportSkip('API key', SkipReason.apiKey),
-        const ImportSkip('Generated Password', SkipReason.generatedPassword),
+        const ImportSkip('Cabin network', SkipReason.wifi),
+        const ImportSkip('Signed lease', SkipReason.file, detail: 'lease-2026.txt'),
+        const ImportSkip('Weather station feed', SkipReason.apiKey),
+        const ImportSkip('Spare for the router', SkipReason.generatedPassword),
       ]);
       expect(result.skipped, 4);
-      expect(result.notices, [const ImportNotice('WebAuthn.io', NoticeReason.passkeyExtras)]);
-      expect(result.units, [const ImportUnit(id: 'account:0', name: 'Jane Smith')]);
+      expect(result.notices, [const ImportNotice('Tidewater Forum', NoticeReason.passkeyExtras)]);
+      expect(result.units, [const ImportUnit(id: 'account:0', name: 'Noor Lindqvist')]);
       expect(result.cuts!.any, isFalse);
     });
 
@@ -117,19 +123,19 @@ void main() {
       final login = result.logins.single;
       final code = result.accounts.single;
 
-      expect(login.name, 'GitHub Login');
-      expect(login.username, 'johndoe');
-      expect(login.password, 'securepassword123');
-      expect(login.uris, [const WebsiteRule('https://github.com')]);
-      expect(login.websites, ['github.com']);
-      expect(login.tags, ['Work Accounts', 'development', 'git', 'work']);
-      expect(login.source, 'Exporter app');
-      expect(login.addedAt, 1705142400000);
-      expect(login.passwordChangedAt, 1705228800000);
+      expect(login.name, 'Harbour Library');
+      expect(login.username, 'noor.lindqvist');
+      expect(login.password, 'tide-table-46-lantern');
+      expect(login.uris, [const WebsiteRule('https://library.harbour.example')]);
+      expect(login.websites, ['library.harbour.example']);
+      expect(login.tags, ['Weather station', 'books', 'town']);
+      expect(login.source, 'Larkspur Vault');
+      expect(login.addedAt, 1767268800000);
+      expect(login.passwordChangedAt, 1772539200000);
       expect(login.accountId, code.id);
-      expect(code.issuer, 'GitHub');
-      expect(code.label, 'jane.smith@example.com');
-      expect(code.secret, 'JBSWY3DPEHPK3PXP');
+      expect(code.issuer, 'Harbour Library');
+      expect(code.label, 'noor@lindqvist.example');
+      expect(code.secret, 'D54DGJ5XOBQA3PLKCJ7Q222IN34GIKO2');
       expect(code.algorithm, 'SHA256');
       expect(code.digits, 6);
       expect(code.period, 30);
@@ -139,35 +145,35 @@ void main() {
     test('makes a card from year-month dates', () {
       final card = result.cards.single;
 
-      expect(card.name, 'Visa Credit Card');
-      expect(card.number, '4111111111111111');
-      expect(card.cardholder, 'John Doe');
-      expect(card.brand, 'Visa');
-      expect(card.code, '123');
-      expect(card.pin, '0000');
-      expect((card.expMonth, card.expYear), (8, 2027));
-      expect((card.validFromMonth, card.validFromYear), (2, 2024));
-      expect(card.tags, ['finance', 'credit card', 'personal']);
+      expect(card.name, 'Ferry and fuel card');
+      expect(card.number, '5555555555554444');
+      expect(card.cardholder, 'N LINDQVIST');
+      expect(card.brand, 'Mastercard');
+      expect(card.code, '907');
+      expect(card.pin, '6183');
+      expect((card.expMonth, card.expYear), (10, 2029));
+      expect((card.validFromMonth, card.validFromYear), (11, 2025));
+      expect(card.tags, ['travel', 'boat']);
     });
 
     test('makes a note, an SSH key and a passkey', () {
-      expect(result.notes.single.title, 'Home alarm');
-      expect(result.notes.single.text, 'some instructionts to enable/disable the alarm');
+      expect(result.notes.single.title, 'Greenhouse');
+      expect(result.notes.single.text, 'Close the north vent, then turn the heater to 2.');
 
       final key = result.keys.single;
       expect(key.kind, 'ssh');
       expect(key.algorithm, 'rsa');
       expect(key.bits, 3072);
-      expect(key.name, 'SSH Key');
-      expect(key.note, 'Work SSH Key');
-      expect(key.tags, ['Work Accounts']);
+      expect(key.name, 'Deploy key');
+      expect(key.note, 'noor@weather-station');
+      expect(key.tags, ['Weather station']);
 
       final passkey = result.passkeys.single;
-      expect(passkey.rpId, 'webauthn.io');
-      expect(passkey.credentialId, 'Y3JlZGVudGlhbElkRXhhbXBsZQ');
-      expect(passkey.userHandle, 'cnEzaNHWcYK3coWZjvoaV1Hj9gnI12mKe2dL2HZVFlY');
-      expect(passkey.userName, 'johndoe');
-      expect(passkey.userDisplayName, 'John Doe');
+      expect(passkey.rpId, 'tidewater.example');
+      expect(passkey.credentialId, 'MfLM0u3F_7-tvPdwH1iVi7qaa_uPdoLi');
+      expect(passkey.userHandle, 'aHhiAbUL_l0ylJjCZAQabgIfBfiTBy4HKg_onLlVJvc');
+      expect(passkey.userName, 'noor_l');
+      expect(passkey.userDisplayName, 'Noor Lindqvist');
       expect(passkey.algorithm, -7);
       expect(unb64(passkey.privateKey), hasLength(138));
     });
@@ -175,33 +181,34 @@ void main() {
     test('merges the name, address and document credentials into identities', () {
       final byName = {for (final identity in result.identities) identity.name: identity};
 
-      final licence = result.identities.first;
-      expect(licence.birthDate, '1990-05-15');
+      final licence = byName['Driving licence']!;
+      expect(licence.birthDate, '1988-02-14');
       expect(licence.documents!.single.type, 'driversLicence');
-      expect(licence.documents!.single.number, 'D12345678');
-      expect(licence.documents!.single.issuingCountry, 'US');
-      expect(licence.documents!.single.issuingAuthority, 'Department of Motor Vehicles');
-      expect((licence.documents!.single.issuedOn, licence.documents!.single.expiresOn), ('2020-06-01', '2030-06-01'));
-      expect(licence.note, contains('License Class: C'));
+      expect(licence.documents!.single.number, 'LINDQ140288007');
+      expect(licence.documents!.single.issuingCountry, 'CA');
+      expect(licence.documents!.single.issuingAuthority, 'Registry of Motor Vehicles, Bridgewater');
+      expect((licence.documents!.single.issuedOn, licence.documents!.single.expiresOn), ('2024-02-20', '2029-02-14'));
+      expect(licence.note, contains('Class: 5'));
 
-      final home = byName['House Address']!;
-      expect(home.address!.lines, ['123 Main Street']);
+      final home = byName['Cabin']!;
+      expect(home.address!.lines, ['18 Spruce Point Road']);
       expect(
         (home.address!.city, home.address!.region, home.address!.postalCode, home.address!.country),
-        ('Springfield', 'US-CA', '12345', 'US'),
+        ('Mahone Bay', 'CA-NS', 'B0J 2E0', 'CA'),
       );
-      expect(home.phone, '+1-555-123-4567');
+      expect(home.phone, '+1-902-555-0143');
       expect(home.documents, isNull);
 
-      expect(byName['ID card']!.documents!.single.type, 'idCard');
-      expect(byName['ID card']!.documents!.single.number, '123456789');
-      expect(byName['Passport']!.documents!.single.type, 'passport');
-      expect(byName['Passport']!.documents!.single.number, 'A12345678');
-      expect(byName['Passport']!.note, contains('Nationality: American'));
+      expect(byName['Residence card']!.documents!.single.type, 'idCard');
+      expect(byName['Residence card']!.documents!.single.number, 'RC-55-20719');
+      final passport = byName['Passport, burgundy']!;
+      expect(passport.documents!.single.type, 'passport');
+      expect(passport.documents!.single.number, 'ZX4071925');
+      expect(passport.note, contains('Citizenship: Canadian'));
 
-      final person = byName['John Doe']!;
-      expect((person.title, person.givenName, person.middleName, person.familyName), ('Dr.', 'John', 'Michael', 'van Doe Smith'));
-      expect(person.note, allOf(contains('Informal Given Name: Johnny'), contains('Credentials: PhD'), contains('Generation: III')));
+      final person = byName['Boat radio operator']!;
+      expect((person.title, person.givenName, person.middleName, person.familyName), ('Capt.', 'Noor', 'Elise', 'af Lindqvist Boudreau'));
+      expect(person.note, allOf(contains('Called: Nono'), contains('After the name: ROC-M'), contains('Suffix: II')));
     });
   });
 
@@ -527,13 +534,13 @@ void main() {
 
   group('parseForeignExport', () {
     test('reads a CXF file with the clock and the id maker it is given, and finds it from its content', () async {
-      expect(detectFormat(_example), (source: ImportSource.cxf, encrypted: false));
+      expect(detectFormat(_sample), (source: ImportSource.cxf, encrypted: false));
 
-      final result = await parseForeignExport(_example, newId: _ids(), now: _now);
+      final result = await parseForeignExport(_sample, newId: _ids(), now: _now);
 
       expect(result.source, ImportSource.cxf);
       expect(result.logins.single.id, startsWith('id-'));
-      expect(result.sourceName, 'Exporter app');
+      expect(result.sourceName, 'Larkspur Vault');
     });
 
     test('refuses version 2.0 naming it, and reports a file without an entry as empty', () async {
