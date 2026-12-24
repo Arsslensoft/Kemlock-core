@@ -31,7 +31,7 @@ class CredentialExportPlan {
   const CredentialExportPlan._({required this.all, required this.counts, required this.spaceItems, required this.notCarried});
 
   /// Plans an export of [vault]: the items of shared spaces stay out (see [exportScope]) and are counted. [owner] is the
-  /// Kemlock Server account's user owner, by which a code is found for a login with an old id.
+  /// Klavidor Server account's user owner, by which a code is found for a login with an old id.
   factory CredentialExportPlan.of(Lists vault, {Owner? owner}) {
     final scope = exportScope(vault);
     final lists = scope.lists;

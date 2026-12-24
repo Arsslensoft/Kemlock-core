@@ -121,7 +121,7 @@ class X509Certificate {
   final String publicKeyAlgorithm;
   final String? curve;
 
-  /// The public key, or null for a kind of key Kemlock does not know.
+  /// The public key, or null for a kind of key Klavidor does not know.
   final PublicHalf? publicKey;
 
   /// Basic constraints: whether the certificate is an authority's. Null
@@ -321,7 +321,7 @@ bool verifyX509Signature(PublicHalf? key, String signatureAlgorithm, Uint8List s
 }
 
 /// Whether [certificate] is signed by the key it holds, as a self-signed
-/// certificate is: the one check made before a certificate Kemlock built
+/// certificate is: the one check made before a certificate Klavidor built
 /// is stored. It says nothing of whether the certificate should be
 /// trusted.
 bool verifyOwnSignature(X509Certificate certificate) =>

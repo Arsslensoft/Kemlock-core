@@ -3,7 +3,7 @@
 // name, in any order, so a manager that adds one is still read; a row's kind comes from a `type` column when there is one
 // (Bitwarden's, NordPass's) and from LastPass's `http://sn` address for a note.
 //
-// This is new in Kemlock-core; the app's importers (importers.dart) read authenticator exports and Credential Exchange files and
+// This is new in Klavidor-core; the app's importers (importers.dart) read authenticator exports and Credential Exchange files and
 // no CSV of their own, so the app's sheet reads CSV through `password_managers.dart` and `import_file.dart`, which also name the
 // managers whose CSV carries more than logins (LastPass, 1Password, Dashlane). Pure Dart.
 import '../../../core/ids.dart';

@@ -38,7 +38,7 @@ enum SshsigProblem {
   damaged,
 }
 
-/// Text that is not an SSH signature Kemlock can read; [problem] says why.
+/// Text that is not an SSH signature Klavidor can read; [problem] says why.
 /// [readSshsig] throws this and nothing else.
 class SshsigFormatException implements Exception {
   const SshsigFormatException(this.problem, [this.detail]);
@@ -72,7 +72,7 @@ class SshSignature {
   /// block names.
   final String keyType;
 
-  /// The signer's key, or null for a key type Kemlock does not check
+  /// The signer's key, or null for a key type Klavidor does not check
   /// (`ecdsa-sha2-nistp521`, the `sk-` types, certificates).
   final PublicHalf? publicKey;
 
@@ -108,7 +108,7 @@ enum SshsigVerdict {
   /// The signature was made for another namespace, [SshsigResult.detail].
   wrongNamespace,
 
-  /// A key type or algorithm Kemlock does not check, [SshsigResult.detail].
+  /// A key type or algorithm Klavidor does not check, [SshsigResult.detail].
   unsupported,
 
   /// An RSA signature over SHA-1 (`ssh-rsa`), which is refused.
@@ -193,7 +193,7 @@ SshSignature readSshsigBlob(Uint8List blob) {
   }
 }
 
-/// The key in a public key blob of one of the four types Kemlock checks;
+/// The key in a public key blob of one of the four types Klavidor checks;
 /// null for any other type.
 PublicHalf? _readPublicKey(String type, Uint8List blob) {
   final r = SshReader(blob)..string();
@@ -271,7 +271,7 @@ Uint8List _signedData(String namespace, String hashName, List<int> message) =>
 /// an RSA key signs with `rsa-sha2-256` or `rsa-sha2-512`, and `ssh-rsa`
 /// (SHA-1) is [SshsigVerdict.weak]. A good signature by an RSA key under
 /// [minRsaSignatureBits] is [SshsigVerdict.weakKey]: ssh-keygen refuses
-/// keys under 1024 bits, and Kemlock holds signatures to the bound it
+/// keys under 1024 bits, and Klavidor holds signatures to the bound it
 /// holds PGP's to.
 Future<SshsigResult> sshsigVerify(SshSignature signature, String namespace, List<int> message) async {
   if (signature.namespace != namespace) return SshsigResult(SshsigVerdict.wrongNamespace, signature.namespace);

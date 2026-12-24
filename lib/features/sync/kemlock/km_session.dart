@@ -1,4 +1,4 @@
-/// What a vault keeps of a Kemlock Server sign-in, as sealed values of the
+/// What a vault keeps of a Klavidor Server sign-in, as sealed values of the
 /// vault (`VaultStore.saveEncryptedValue`), per vault and gone with it
 /// (`VaultRegistry.removeVaultData` removes keys by their suffix, and a
 /// key-pair replacement re-seals every sealed value):

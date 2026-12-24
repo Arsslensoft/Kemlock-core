@@ -21,7 +21,7 @@ import 'fake_kemlock_server.dart';
 
 const _password = 'correct horse battery staple';
 const _email = 'me@example.com';
-const _device = KmDeviceInfo(name: 'Kemlock on Pixel 9', kind: 'kemlock-android');
+const _device = KmDeviceInfo(name: 'Klavidor on Pixel 9', kind: 'kemlock-android');
 
 late KmTestAccount _account;
 
@@ -63,7 +63,7 @@ void main() {
       expect(_paths(server), ['/config', '/auth/methods']);
     });
 
-    test('a server that is not a Kemlock Server is an address problem, and the email is never sent', () async {
+    test('a server that is not a Klavidor Server is an address problem, and the email is never sent', () async {
       final server = await _opaqueServer();
       server.respond = (request) async => http.Response('{"hello":"world"}', 200, headers: {'content-type': 'application/json'});
       await expectLater(

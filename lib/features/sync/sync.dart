@@ -1,6 +1,6 @@
 /// Sync, ported from `sync.ts`: one scope at a time, this device's
 /// entries are merged with the encrypted file in a WebDAV folder the user
-/// controls, and the result is written back when it differs. No Kemlock
+/// controls, and the result is written back when it differs. No Klavidor
 /// server is involved.
 ///
 /// The settings here are stored as JSON (see `sync_store.dart`), so each
@@ -127,8 +127,8 @@ class SyncSettings {
   /// Nothing syncs with it: it is no sync target ([syncsOwnEntries]), and it is dropped once the move is done.
   final VaultwardenTarget? vaultwarden;
 
-  /// Where the vault's own entries sync in Kemlock Server, or null. At most one of [personal] and
-  /// this holds them ([ownEntriesClash]). Builds from before Kemlock Server sync keep it among the keys
+  /// Where the vault's own entries sync in Klavidor Server, or null. At most one of [personal] and
+  /// this holds them ([ownEntriesClash]). Builds from before Klavidor Server sync keep it among the keys
   /// they don't know, and see sync as off.
   final KemlockTarget? kemlock;
 
@@ -138,8 +138,8 @@ class SyncSettings {
   /// Whether the vault's own entries sync anywhere.
   bool get syncsOwnEntries => personal != null || kemlock != null;
 
-  /// Both WebDAV and Kemlock Server hold the vault's own entries, which an older build that saw sync
-  /// as off can leave behind by turning WebDAV on beside Kemlock Server. Neither syncs, and the
+  /// Both WebDAV and Klavidor Server hold the vault's own entries, which an older build that saw sync
+  /// as off can leave behind by turning WebDAV on beside Klavidor Server. Neither syncs, and the
   /// sheet asks which keeps the vault's own entries, until one of them is turned off.
   bool get ownEntriesClash => personal != null && kemlock != null;
 
@@ -230,7 +230,7 @@ enum SyncProblem {
   /// The passphrase or key doesn't open the file.
   key,
 
-  /// The file isn't a Kemlock sync file.
+  /// The file isn't a Klavidor sync file.
   format,
 
   /// Vaultwarden: no Bitwarden-compatible server answers at the address.
@@ -255,18 +255,18 @@ enum SyncProblem {
   /// synced, which would bring back entries deleted since.
   older,
 
-  /// Kemlock Server: no Kemlock Server answers at the address.
+  /// Klavidor Server: no Klavidor Server answers at the address.
   kemlockAddress,
 
-  /// Kemlock Server: the server ended this device's session (signed out from
+  /// Klavidor Server: the server ended this device's session (signed out from
   /// another device, or it expired); sign in again. The entries are kept.
   sessionEnded,
 
-  /// Kemlock Server: the server ended the session for safety, because a refresh
+  /// Klavidor Server: the server ended the session for safety, because a refresh
   /// token was used twice, which can mean it was copied.
   sessionReused,
 
-  /// Kemlock Server: the server handed back an older copy of the vault than
+  /// Klavidor Server: the server handed back an older copy of the vault than
   /// this device saw, or one its signed manifest doesn't match: a rolled-back,
   /// missing or resurrected item, a manifest that fails, or an item no manifest
   /// listed for over a day. Nothing was stored.
@@ -299,7 +299,7 @@ const personalScope = 'personal';
 /// Scope id of the old Vaultwarden home's state while the move off it runs.
 const vaultwardenScope = 'vaultwarden';
 
-/// Scope id of the vault's own entries when they sync with Kemlock Server.
+/// Scope id of the vault's own entries when they sync with Klavidor Server.
 const kemlockScope = 'kemlock';
 
 /// The scope the list of the account's server spaces reports under: its problem (the server couldn't be reached, the

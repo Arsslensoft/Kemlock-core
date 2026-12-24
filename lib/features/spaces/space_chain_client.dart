@@ -1,4 +1,4 @@
-// A space's chain routes on Kemlock Server (the space chain section of docs/crypto.md, "What the server stores, serves
+// A space's chain routes on Klavidor Server (the space chain section of docs/crypto.md, "What the server stores, serves
 // and checks"), all under `/kem/v1/spaces/{id}/chain`:
 //
 // - `GET` answers the whole chain as an array of wire-form records, and `GET ?from=n` the records with `seq >= n`;

@@ -27,7 +27,7 @@ class _Service {
     return http.Response(lines.join('\r\n'), status);
   });
 
-  PwnedPasswords get check => PwnedPasswords(client, userAgent: () async => 'Kemlock/1.1.0');
+  PwnedPasswords get check => PwnedPasswords(client, userAgent: () async => 'Klavidor/1.1.0');
 }
 
 Matcher get _cannotTell => throwsA(isA<LeakCheckError>());
@@ -55,7 +55,7 @@ void main() {
     await service.check.timesLeaked('password');
 
     expect(service.requests.single.headers['Add-Padding'], 'true');
-    expect(service.requests.single.headers['User-Agent'], 'Kemlock/1.1.0');
+    expect(service.requests.single.headers['User-Agent'], 'Klavidor/1.1.0');
   });
 
   test('hashes the password as typed, in UTF-8', () async {
@@ -95,7 +95,7 @@ void main() {
   });
 
   test('cannot tell when there is no connection', () async {
-    final check = PwnedPasswords(MockClient((_) async => throw http.ClientException('offline')), userAgent: () async => 'Kemlock');
+    final check = PwnedPasswords(MockClient((_) async => throw http.ClientException('offline')), userAgent: () async => 'Klavidor');
 
     await expectLater(check.timesLeaked('password'), _cannotTell);
   });
@@ -104,7 +104,7 @@ void main() {
     final never = Completer<http.Response>();
     final check = PwnedPasswords(
       MockClient((_) => never.future),
-      userAgent: () async => 'Kemlock',
+      userAgent: () async => 'Klavidor',
       timeout: const Duration(milliseconds: 20),
     );
 
@@ -113,7 +113,7 @@ void main() {
 
   test('waits ten seconds for the answer unless told otherwise', () {
     expect(
-      PwnedPasswords(MockClient((_) async => http.Response('', 200)), userAgent: () async => 'Kemlock').timeout,
+      PwnedPasswords(MockClient((_) async => http.Response('', 200)), userAgent: () async => 'Klavidor').timeout,
       const Duration(seconds: 10),
     );
   });
@@ -136,7 +136,7 @@ void main() {
 
     final check = PwnedPasswords(
       MockClient.streaming((request, _) async => http.StreamedResponse(endless(), 200)),
-      userAgent: () async => 'Kemlock/1.1.0',
+      userAgent: () async => 'Klavidor/1.1.0',
     );
 
     await expectLater(check.timesLeaked('password'), throwsA(isA<LeakCheckError>().having((e) => e.reason, 'reason', 'answer too large')));

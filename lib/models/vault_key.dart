@@ -10,7 +10,7 @@ abstract final class KeyKind {
   static const exchange = 'exchange';
   static const pgp = 'pgp';
 
-  /// A PKCS#8 key of an algorithm Kemlock doesn't know.
+  /// A PKCS#8 key of an algorithm Klavidor doesn't know.
   static const other = 'other';
 }
 
@@ -21,13 +21,13 @@ abstract final class KeyOrigin {
 }
 
 /// A key pair kept in the vault: an SSH, signing, exchange or PGP key, or a
-/// private key of an algorithm Kemlock doesn't know. Keys it doesn't know
+/// private key of an algorithm Klavidor doesn't know. Keys it doesn't know
 /// are kept in [extra] and written back.
 ///
 /// [privateKey] is PKCS#8 DER for every key but a PGP key, whose private
 /// half is its binary transferable secret key, exactly as given, and whose
 /// [publicKey] is the transferable public key. Any other key's public half
-/// is its SPKI DER, absent for an algorithm Kemlock doesn't know. Both are
+/// is its SPKI DER, absent for an algorithm Klavidor doesn't know. Both are
 /// base64.
 ///
 /// The kind and the algorithm never change once a key is in the vault, nor
@@ -126,7 +126,7 @@ class VaultKey implements Trashable<VaultKey> {
   final String kind;
 
   /// `ed25519`, `ecdsa-p256`, `ecdsa-p384`, `rsa`, `x25519`, `ml-kem-768`,
-  /// `ml-kem-1024`, `ml-dsa-65`, `pgp`, or the dotted OID of one Kemlock
+  /// `ml-kem-1024`, `ml-dsa-65`, `pgp`, or the dotted OID of one Klavidor
   /// doesn't know.
   final String algorithm;
 

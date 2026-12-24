@@ -1,4 +1,4 @@
-/// Server matching on the phone's side of a Kemlock Server run (add-duplicate-cleaner, design 9 and task group
+/// Server matching on the phone's side of a Klavidor Server run (add-duplicate-cleaner, design 9 and task group
 /// 7). The owner decides, per vault or per space, that the server may group their items' tags; until then a
 /// run sends nothing but items.
 ///

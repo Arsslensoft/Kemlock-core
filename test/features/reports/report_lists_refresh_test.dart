@@ -63,7 +63,7 @@ void main() {
   var now = DateTime.utc(2026, 11, 15, 9);
 
   ReportListsRefresh refresh() =>
-      ReportListsRefresh(client: lists.client, userAgent: () async => 'Kemlock/1.1.0', store: store, now: () => now);
+      ReportListsRefresh(client: lists.client, userAgent: () async => 'Klavidor/1.1.0', store: store, now: () => now);
 
   Future<Set<ReportList>> run({bool listRefresh = true, bool offline = false, bool force = false}) =>
       refresh().run(current, listRefresh: listRefresh, offline: offline, force: force);
@@ -118,7 +118,7 @@ void main() {
       expect(request.url.scheme, 'https');
       expect(request.url.query, isEmpty);
       expect(request.followRedirects, isFalse);
-      expect(request.headers['User-Agent'], 'Kemlock/1.1.0');
+      expect(request.headers['User-Agent'], 'Klavidor/1.1.0');
       expect(request.bodyBytes, isEmpty);
     }
   });

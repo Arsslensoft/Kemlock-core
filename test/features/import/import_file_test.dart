@@ -64,7 +64,7 @@ void main() {
   });
 
   group('detectImport', () {
-    test('tells Kemlock exports, plain and encrypted', () {
+    test('tells Klavidor exports, plain and encrypted', () {
       final plain = detectImport(_text('vault-items/export-plain.json'))!;
       final sealed = detectImport(_text('vault-items/export-encrypted.json'))!;
 
@@ -85,14 +85,14 @@ void main() {
       expect(detectImport('{"a": 1}'), isNull);
     });
 
-    test("drops another app's format from an archive, which holds a Kemlock export or nothing", () {
+    test("drops another app's format from an archive, which holds a Klavidor export or nothing", () {
       expect(detectImport('otpauth://totp/Example:me?secret=JBSWY3DPEHPK3PXP', archive: true), isNull);
       expect(detectImport(_text('vault-items/export-plain.json'), archive: true), isNotNull);
     });
   });
 
   group('readImport', () {
-    test('opens a plain Kemlock export with every kind it holds', () async {
+    test('opens a plain Klavidor export with every kind it holds', () async {
       final text = _text('vault-items/export-plain.json');
 
       final preview = await readImport(text, detectImport(text)!);
@@ -195,7 +195,7 @@ void main() {
       expect(preview.accounts, hasLength(2));
     });
 
-    test('a plain Kemlock transfer comes back with its backup codes', () async {
+    test('a plain Klavidor transfer comes back with its backup codes', () async {
       final chunks = exportVaultQrPlaintext(accounts, services);
 
       expect(detectQr(chunks), QrKind.transferPlain);
@@ -205,7 +205,7 @@ void main() {
       expect(preview.backupServices.single.serviceName, 'Example');
     });
 
-    test('an encrypted Kemlock transfer needs its password', () async {
+    test('an encrypted Klavidor transfer needs its password', () async {
       final chunks = await exportVaultQr(accounts, services, 'transfer password');
 
       expect(detectQr(chunks), QrKind.transfer);

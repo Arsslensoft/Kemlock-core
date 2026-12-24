@@ -115,7 +115,7 @@ Future<void> _item(ImportSink sink, Map<String, Object?> item, String? vaultTag)
     for (final section in _list(details['sections']))
       for (final field in _list(_map(section)['fields'])) _field(_map(field)),
   ];
-  // Kemlock takes no file from an export: each one an item held is listed
+  // Klavidor takes no file from an export: each one an item held is listed
   for (final field in fields) {
     if (field.kind == 'file') sink.skip(title, SkipReason.file, detail: textOf(_map(field.value)['fileName']));
   }

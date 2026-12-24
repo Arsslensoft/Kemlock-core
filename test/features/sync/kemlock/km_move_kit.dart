@@ -1,4 +1,4 @@
-// A phone that moves its vault to the fake Kemlock Server: the move's steps over one connection, the fake
+// A phone that moves its vault to the fake Klavidor Server: the move's steps over one connection, the fake
 // crypto, and a record, for the tests of the copy, files, check and runner.
 import 'package:kemlock_core/crypto/account/encoding.dart';
 import 'package:kemlock_core/features/sync/kemlock/km_api.dart';

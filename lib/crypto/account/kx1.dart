@@ -1,6 +1,6 @@
 // `kx1`, the hybrid exchange key of `docs/crypto.md`: ML-KEM-1024 and X25519
 // combined as X-Wing combines ML-KEM-768 and X25519
-// (draft-connolly-cfrg-xwing-kem), with Kemlock's own label.
+// (draft-connolly-cfrg-xwing-kem), with Klavidor's own label.
 //
 //   public key    ML-KEM-1024 encapsulation key (1568) || X25519 public key (32)   1600 bytes
 //   private key   ML-KEM-1024 seed d || z (64) || X25519 private key (32)            96 bytes

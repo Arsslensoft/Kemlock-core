@@ -36,7 +36,7 @@ void main() {
 
   BreachRefresh refresh({Duration? timeout}) => BreachRefresh(
     client: hibp.client,
-    userAgent: () async => 'Kemlock/1.1.0',
+    userAgent: () async => 'Klavidor/1.1.0',
     store: store,
     now: () => now,
     timeout: timeout ?? const Duration(seconds: 30),
@@ -80,7 +80,7 @@ void main() {
       expect(request.url.query, isEmpty);
       expect(request.body, isEmpty);
       expect(request.headers.keys.map((key) => key.toLowerCase()), ['user-agent']);
-      expect(request.headers['User-Agent'], 'Kemlock/1.1.0');
+      expect(request.headers['User-Agent'], 'Klavidor/1.1.0');
     }
   });
 
@@ -203,7 +203,7 @@ void main() {
               ? http.StreamedResponse(Stream.value(utf8.encode(jsonEncode(_named('Trello')))), 200)
               : http.StreamedResponse(endless(), 200),
         ),
-        userAgent: () async => 'Kemlock/1.1.0',
+        userAgent: () async => 'Klavidor/1.1.0',
         store: store,
         now: () => now,
       );
@@ -217,7 +217,7 @@ void main() {
     test('no answer in time', () async {
       final slow = BreachRefresh(
         client: MockClient((_) => Future.delayed(const Duration(seconds: 5), () => http.Response('{}', 200))),
-        userAgent: () async => 'Kemlock',
+        userAgent: () async => 'Klavidor',
         store: store,
         now: () => now,
         timeout: const Duration(milliseconds: 20),

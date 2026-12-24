@@ -101,7 +101,7 @@ void main() {
     });
   }
 
-  group('the Kemlock configuration', () {
+  group('the Klavidor configuration', () {
     final v = vectors.first;
 
     test('uses the context "kemlock/v1/opaque"', () {

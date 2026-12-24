@@ -4,9 +4,9 @@
 /// `combineKeyCopies`, so the move needs no second decoder.
 ///
 /// A run that stops (removal guard, home gone, network, wrong key) stops the move with that run's own
-/// error, which `problemOf` reads, before one request goes to the Kemlock API. A WebDAV run that leaves a
+/// error, which `problemOf` reads, before one request goes to the Klavidor API. A WebDAV run that leaves a
 /// file to be fetched outside the run fetches it here, because the move can't reach its check while a
-/// named file is neither on the phone nor on the Kemlock API.
+/// named file is neither on the phone nor on the Klavidor API.
 ///
 /// Pure Dart, no Flutter.
 library;

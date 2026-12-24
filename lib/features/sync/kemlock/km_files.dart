@@ -1,4 +1,4 @@
-/// How the files attached to notes, and the file of a File item, travel with Kemlock Server sync: each is the
+/// How the files attached to notes, and the file of a File item, travel with Klavidor Server sync: each is the
 /// `KMA1` file exactly as the phone keeps it, so the server only ever holds
 /// ciphertext (`attachment_sync.dart` does the same for WebDAV).
 ///

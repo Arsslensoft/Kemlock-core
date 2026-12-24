@@ -85,7 +85,7 @@ void main() {
     expect(SyncSettings.fromJson(older.toJson()).kemlock?.accountId, _target['accountId']);
   });
 
-  test('WebDAV and Kemlock Server both holding the vault’s own entries read as "ask"', () {
+  test('WebDAV and Klavidor Server both holding the vault’s own entries read as "ask"', () {
     final settings = SyncSettings.fromJson({'personal': _dav, 'spaces': <Object?>[], 'kemlock': _target});
 
     expect(settings.ownEntriesClash, isTrue);

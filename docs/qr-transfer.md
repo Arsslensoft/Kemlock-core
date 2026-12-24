@@ -1,6 +1,6 @@
 # QR transfer: the shared contract
 
-A vault moved between phones as one or more QR codes (`lib/vault/qr_transfer.dart`). The Kemlock app writes
+A vault moved between phones as one or more QR codes (`lib/vault/qr_transfer.dart`). The Klavidor app writes
 and reads them; the browser extension reads the same code through kemlock-core.
 
 ## Chunks

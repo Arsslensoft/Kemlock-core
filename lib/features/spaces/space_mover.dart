@@ -1,4 +1,4 @@
-// The move of a WebDAV space to Kemlock Server, and the close of its WebDAV copy, over the open vault's connection and keys
+// The move of a WebDAV space to Klavidor Server, and the close of its WebDAV copy, over the open vault's connection and keys
 // (docs/plans/add-server-spaces.md, design 7, tasks 8.1 and 8.4; `space_move.dart` says what a move is and what each step guarantees).
 // It is the app's `KmServerSpaces.moveSpace` and `closeCopy` moved here with the one thing they need besides the engine, the
 // `create` of the server space, so the browser extension runs the same move. What a screen keeps (the space's `moving` and `bridged`
@@ -39,7 +39,7 @@ const everyoneCollectionName = 'Everyone';
 /// How many times one move gives entries new ids: only a server that refuses whatever it is sent gets this far.
 const _renameRounds = 16;
 
-/// Moves WebDAV spaces of one signed-in account to its Kemlock Server.
+/// Moves WebDAV spaces of one signed-in account to its Klavidor Server.
 class KmSpaceMover implements SpaceMover {
   KmSpaceMover({required this.run, required this.syncOf, required this.listedState, this.signRecord, this.clock = DateTime.now});
 

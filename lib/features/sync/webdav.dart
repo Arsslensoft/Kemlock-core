@@ -29,7 +29,7 @@ class DavAccount {
     extra: extraKeys(json, const {'url', 'username', 'password'}),
   );
 
-  /// The folder the files live in, e.g. https://cloud.example.com/remote.php/dav/files/me/Kemlock/
+  /// The folder the files live in, e.g. https://cloud.example.com/remote.php/dav/files/me/Klavidor/
   final String url;
   final String username;
   final String password;

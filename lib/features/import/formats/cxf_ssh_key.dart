@@ -1,4 +1,4 @@
-// A Credential Exchange SSH key as Kemlock keeps it (the
+// A Credential Exchange SSH key as Klavidor keeps it (the
 // add-credential-exchange plan, task 1.4). The format sends the private key
 // as PKCS#8 and nothing else; the public half is worked out from it by the
 // reader the key import already uses, so the key sheet shows the same

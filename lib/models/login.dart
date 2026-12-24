@@ -155,7 +155,7 @@ class Login implements Trashable<Login> {
   static const fromAutofill = 'autofill';
 
   /// What [source] is for a login read from a CSV file. Logins imported before this was written have no [source], and count as
-  /// made in Kemlock.
+  /// made in Klavidor.
   static const fromCsv = 'csv';
 
   @override
@@ -200,7 +200,7 @@ class Login implements Trashable<Login> {
   final bool? codeWarning;
 
   /// [fromAutofill] for a login AutoFill saved, [fromCsv] for one read from a CSV file, the exporter's name
-  /// for one read from a Credential Exchange file; null for one made in Kemlock.
+  /// for one read from a Credential Exchange file; null for one made in Klavidor.
   final String? source;
 
   /// Epoch ms the login was added.

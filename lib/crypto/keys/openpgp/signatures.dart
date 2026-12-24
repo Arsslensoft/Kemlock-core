@@ -3,7 +3,7 @@
 // and 6, and making and checking EdDSA (legacy and Ed25519) and RSA
 // PKCS#1 v1.5 signatures, checking ECDSA ones on NIST P-256 and P-384,
 // and checking RFC 9980's composite ML-DSA-65+Ed25519, which is good only
-// when both of its parts are. Kemlock checks the self-signatures of the
+// when both of its parts are. Klavidor checks the self-signatures of the
 // keys it generates, and of keys it reads when asked.
 
 import 'dart:typed_data';

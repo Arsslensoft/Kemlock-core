@@ -2,7 +2,7 @@
 // `syncCrypto.ts`: a 12-byte nonce, no additional data, and the 16-byte tag
 // after the ciphertext. The cipher is `package:cryptography`'s AesGcm.
 //
-// The Kemlock account formats (`docs/crypto.md`) bind every seal to its place
+// The Klavidor account formats (`docs/crypto.md`) bind every seal to its place
 // with additional data, so both functions take an optional `aad`. Left out it
 // is empty, which is what every existing caller seals and opens with, so the
 // bytes the vault, exports and sync files hold do not change.

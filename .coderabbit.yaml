@@ -35,7 +35,7 @@ reviews:
       requirements: >-
         A Conventional Commits title (the Title check holds its form), lowercase after the colon,
         no trailing period. A feat or fix title is a line of the release's notes: plain words for
-        people who use Kemlock, naming no file or function.
+        people who use Klavidor, naming no file or function.
     description:
       mode: warning
     custom_checks:

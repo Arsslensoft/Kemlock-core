@@ -1,4 +1,4 @@
-/// What the scheduler asks of Kemlock Server sync: one run of the vault's own
+/// What the scheduler asks of Klavidor Server sync: one run of the vault's own
 /// scope. `km_sync.dart`
 /// holds the run, and the app's host makes the backend that signs in, keeps
 /// the session sealed and calls it.
@@ -12,7 +12,7 @@ import '../sync.dart';
 import '../sync_merge.dart';
 import 'km_models.dart';
 
-/// What a Kemlock Server run returns: the merged document to take locally,
+/// What a Klavidor Server run returns: the merged document to take locally,
 /// the ids the scope now holds, the state to keep for next time, and how many
 /// items were left alone (held, or of a kind or shape this version can't
 /// read). [takenIds] are the ids of the entries the server refused because it
@@ -21,7 +21,7 @@ import 'km_models.dart';
 /// and syncs again.
 typedef KmSyncResult = ({SyncDoc doc, List<String> known, Map<String, Object?> state, int skipped, List<String> takenIds});
 
-/// Runs the vault's own scope against Kemlock Server.
+/// Runs the vault's own scope against Klavidor Server.
 abstract interface class KemlockBackend {
   /// Syncs once. [local] is this phone's entries in the scope and [state]
   /// what the last run kept. Throws what `problemOf` reads: a `KmError`

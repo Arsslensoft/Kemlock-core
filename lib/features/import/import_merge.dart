@@ -124,7 +124,7 @@ class ImportPreview {
         cuts: result.cuts,
       );
 
-  /// A Kemlock export's contents as a preview.
+  /// A Klavidor export's contents as a preview.
   ImportPreview.of(VaultExportPayload payload)
     : this(
         accounts: payload.accounts,
@@ -216,7 +216,7 @@ class ImportPreview {
   final List<VaultFile> files;
 
   /// Each credential and item a Credential Exchange payload held that
-  /// Kemlock doesn't keep, with the reason; entries kept with a caveat; the
+  /// Klavidor doesn't keep, with the reason; entries kept with a caveat; the
   /// places it asks about, and where each entry's id goes; what a limit cut.
   final List<ImportSkip> skips;
   final List<ImportNotice> notices;
@@ -227,7 +227,7 @@ class ImportPreview {
   /// How many keys, notes and passkeys it holds.
   int get items => keys.length + notes.length + passkeys.length;
 
-  /// Entries in another app's backup that Kemlock can't represent.
+  /// Entries in another app's backup that Klavidor can't represent.
   final int skipped;
 }
 

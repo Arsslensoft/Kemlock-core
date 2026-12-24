@@ -4,7 +4,7 @@
 /// A link is **two-way**: A links B when both bodies name each other (`links: [{ "id": "<item uuid>" }]`). The id is the
 /// lower-case hyphenated UUID of the linked *item*, which is its entry's id when that is a UUID, else the UUID
 /// `legacy_ids.dart` makes of it for its owner (`kmItemId`): the account for an entry of the vault's own, the space for
-/// an entry of a space. An entry whose id isn't a UUID and whose owner isn't known (no Kemlock Server account, [account]
+/// an entry of a space. An entry whose id isn't a UUID and whose owner isn't known (no Klavidor Server account, [account]
 /// null) has no item id yet: [linkIdOf] gives its own id, which is not a UUID, and [linkEntries] leaves such a pair alone
 /// rather than write a link that could never be found again.
 ///
@@ -78,7 +78,7 @@ List<VaultEntry<Object?>> entriesOf(Lists lists) => [
   ...lists.files,
 ];
 
-/// The owner an entry's item id is made for: its space when it is in one, else [account] (the Kemlock Server account's
+/// The owner an entry's item id is made for: its space when it is in one, else [account] (the Klavidor Server account's
 /// user owner), which is null when there is none.
 Owner? _ownerOf(VaultEntry<Object?> entry, Owner? account) {
   final space = entry.spaceId;
@@ -148,7 +148,7 @@ bool _legacyLinked(VaultEntry<Object?> a, VaultEntry<Object?> b, _Index index) {
 /// The code that goes with [login], among [codes]: the one its `accountId` names; else one whose `linkedLoginId` names the login
 /// (how an import into the web vault ties them); else one linked with it both ways (`links`). This is the one answer to "which
 /// code is this login's", for whatever fills, copies, shows or exports it. A code in the Trash is no login's. [account] is the
-/// Kemlock Server account's user owner, which a legacy entry id needs to be given its item id.
+/// Klavidor Server account's user owner, which a legacy entry id needs to be given its item id.
 OtpAccount? codeOfLogin(Login login, Iterable<OtpAccount> codes, {Owner? account}) {
   final live = [
     for (final code in codes)
@@ -182,7 +182,7 @@ bool _names(VaultEntry<Object?> from, VaultEntry<Object?> to, _Index index) => f
 /// 3. every entry of [lists] that names this one (in its `links`, in its `linkedLoginId` naming this login, or by an
 ///    `accountId` naming this code), since a link shows on both ends.
 ///
-/// A link naming no entry [lists] holds is returned with a null entry. [account] is the Kemlock Server account's user
+/// A link naming no entry [lists] holds is returned with a null entry. [account] is the Klavidor Server account's user
 /// owner, which a legacy entry id needs to be given its item id; entries in a space use the space.
 List<LinkedItem> linkedItemsOf(Lists lists, VaultEntry<Object?> entry, {Owner? account}) {
   final index = _Index(entriesOf(lists), account);
@@ -318,7 +318,7 @@ VaultEntry<Object?> _dropping(VaultEntry<Object?> entry, VaultEntry<Object?> oth
 
 /// [a] and [b] linked to each other: each names the other's item id, stamped [now]. Nothing changes for an end that
 /// names the other already, nor for two that a code's `linkedLoginId` or a login's `accountId` tie already, nor for an
-/// entry with itself, nor for one that has no item id yet (see the library's comment). [account] is the Kemlock Server
+/// entry with itself, nor for one that has no item id yet (see the library's comment). [account] is the Klavidor Server
 /// account's user owner.
 ///
 /// Both entries go to be saved together, all or none: a link that is written to one end alone is what [mendedLinks] repairs.
@@ -747,7 +747,7 @@ class MergeRelink {
 ///   from the person's own vault or another space: every member would read it.
 ///
 /// [kept] is the item as the merge made it (`MergeChoices.merged`); the removed ones are as the vault holds them. [now] (epoch ms)
-/// stamps what changes; [account] is the Kemlock Server account's user owner, which an entry with a legacy id needs to be given
+/// stamps what changes; [account] is the Klavidor Server account's user owner, which an entry with a legacy id needs to be given
 /// its item id. Nothing changes for an entry the merge doesn't touch, and it is not returned.
 MergeRelink relinkForMerge(
   Lists lists, {
@@ -876,7 +876,7 @@ List<VaultEntry<Object?>> undoRelink(Lists lists, List<RelinkUndo> undo, {requir
 
 /// The entries of [lists] to save when [removed] is deleted: every other entry that names it, in its `links`, as the login a code's
 /// `linkedLoginId` is, or as the code a login's `accountId` is, without that link, so none is left naming an item that is gone. Stamped
-/// [now]; the entries that don't name it are not returned. [account] is the Kemlock Server account's user owner.
+/// [now]; the entries that don't name it are not returned. [account] is the Klavidor Server account's user owner.
 List<VaultEntry<Object?>> droppedLinksTo(Lists lists, VaultEntry<Object?> removed, {required int now, Owner? account}) {
   final everyone = entriesOf(lists);
   final index = _Index(everyone, account);

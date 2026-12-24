@@ -1,8 +1,8 @@
 # Importing from other password managers, and exporting to them
 
 What `lib/features/import/password_managers.dart`, `import_file.dart` and `lib/features/export/` read and write. None of it is a
-format Kemlock owns: these are other managers' files, so nothing here is shared with older Kemlock versions and no Kemlock fixture
-changes. What an import produces is ordinary Kemlock items (the item JSON of the vault, unchanged).
+format Klavidor owns: these are other managers' files, so nothing here is shared with older Klavidor versions and no Klavidor fixture
+changes. What an import produces is ordinary Klavidor items (the item JSON of the vault, unchanged).
 
 ## Sources
 
@@ -45,7 +45,7 @@ exact container could not be verified, so the caller asks for the unencrypted ex
 `openImportFile` hands the text of the file inside another manager's zip to `detectImport`: `export.data` (1PUX), `data.json` (Proton
 Pass, and Bitwarden's zip export, whose attachments are not read), or every `.csv` of a Dashlane zip as one bundle,
 `{"kemlockImportBundle": "dashlane", "files": {"credentials.csv": "..."}}`, an in-memory envelope that is never written. Entries are
-read with the size limits of `readArchiveEntry`. A zip with `export.json` is Kemlock's own and is read as before.
+read with the size limits of `readArchiveEntry`. A zip with `export.json` is Klavidor's own and is read as before.
 
 `readImport(text, detected, {password, csvMapping})` is the call for a host: every source above comes back as an `ImportPreview`. For a
 `genericCsv`, `csvColumnsOf(text)` gives the header and a guess, and `csvMapping` is `{field: column index}` with the fields of

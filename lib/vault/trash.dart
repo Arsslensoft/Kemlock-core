@@ -3,7 +3,7 @@
 /// controller and the browser extension's core both use them on what they hold in memory, and [VaultTrash] applies them to the
 /// vault store.
 ///
-/// An item is in the Trash while its body holds a `trashedAt`; the Kemlock Server web vault writes and reads the same field. A
+/// An item is in the Trash while its body holds a `trashedAt`; the Klavidor Server web vault writes and reads the same field. A
 /// trash, a restore and a delete are each an ordinary change of the item, as sync sees it: the copy changed last wins.
 library;
 

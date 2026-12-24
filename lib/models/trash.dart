@@ -1,7 +1,7 @@
 import 'json.dart';
 import 'vault_entry.dart';
 
-/// Days an item stays in the Trash before it is deleted for good. The same 30 days as the Kemlock Server web vault.
+/// Days an item stays in the Trash before it is deleted for good. The same 30 days as the Klavidor Server web vault.
 const trashDays = 30;
 
 /// [trashDays] in ms.

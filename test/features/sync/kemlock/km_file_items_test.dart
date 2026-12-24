@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// A File item's file over Kemlock Server: uploaded once its item is there, named with its server id and hash, fetched on
+// A File item's file over Klavidor Server: uploaded once its item is there, named with its server id and hash, fetched on
 // demand and by sync, sent again under a copy, and pushed at once with its item.
 import 'dart:convert';
 import 'dart:typed_data';

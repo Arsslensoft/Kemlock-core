@@ -1,6 +1,6 @@
 # The rules of the Security job's gitleaks step (.github/workflows/checks.yml): gitleaks' default
 # rules, with the files that hold keys and tokens on purpose set aside.
-title = "Kemlock-core gitleaks rules"
+title = "Klavidor-core gitleaks rules"
 
 [extend]
 useDefault = true

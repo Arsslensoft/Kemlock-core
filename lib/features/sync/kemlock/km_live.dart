@@ -1,4 +1,4 @@
-/// The live socket of Kemlock Server, `/kem/v1/live` (add-kemlock-server-sync, design 13): while the app is in
+/// The live socket of Klavidor Server, `/kem/v1/live` (add-kemlock-server-sync, design 13): while the app is in
 /// front with the vault unlocked, the server tells the phone at once that something changed, and the phone syncs
 /// without waiting for the schedule. A frame carries only its type, `sync` or `approval`, as a push nudge does.
 ///

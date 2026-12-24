@@ -66,7 +66,7 @@ bool versionAtLeast(String version, String minimum) {
 
 // ─── Values ──────────────────────────────────────────────────────────────────
 
-/// What a plain item of a key, note or passkey shows, as Kemlock writes it
+/// What a plain item of a key, note or passkey shows, as Klavidor writes it
 /// and its `sum` hashes it. [sshItem]: the key is an SSH key item, whose
 /// notes are the key's note; as a secure note, they start with the public
 /// half.
@@ -94,7 +94,7 @@ Map<String, Object?> laterValues(Object entry, {bool sshItem = false}) => switch
 String? _orNull(String? text) => text == null || text.isEmpty ? null : text;
 
 /// [previous] with what a Bitwarden app changed: each of [values] that
-/// differs from what Kemlock wrote for [previous] wins, as of [at]. Returns
+/// differs from what Klavidor wrote for [previous] wins, as of [at]. Returns
 /// [previous] itself when nothing it holds changed.
 Object laterEdited(Object previous, Map<String, Object?> values, {required int at, bool sshItem = false}) {
   final wrote = laterValues(previous, sshItem: sshItem);
@@ -153,7 +153,7 @@ keys.ParsedKey parsedKey(VaultKey key) => keys.ParsedKey(
 );
 
 /// A key's public half as text: an SSH key's `ssh` line, a PGP key armored,
-/// any other as a `PUBLIC KEY` block; null when it has none Kemlock reads.
+/// any other as a `PUBLIC KEY` block; null when it has none Klavidor reads.
 String? publicKeyText(VaultKey key) {
   try {
     final parsed = parsedKey(key);

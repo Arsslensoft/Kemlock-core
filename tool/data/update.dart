@@ -64,7 +64,7 @@ Future<Object?> _get(http.Client client, String url) async {
   // Have I Been Pwned answers 403 without a User-Agent
   final request = http.Request('GET', Uri.parse(url))
     ..followRedirects = false
-    ..headers['User-Agent'] = 'Kemlock-data-tool';
+    ..headers['User-Agent'] = 'Klavidor-data-tool';
   final response = await http.Response.fromStream(await client.send(request));
   if (response.statusCode != 200) throw http.ClientException('$url answered ${response.statusCode}', Uri.parse(url));
   if (response.bodyBytes.length > _maxBytes) throw http.ClientException('$url answered more than 8 MiB', Uri.parse(url));

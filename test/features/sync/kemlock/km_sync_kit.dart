@@ -56,7 +56,7 @@ class FakeFileStore implements KmFileStore {
 }
 
 /// One phone of the account: its entries, what its last run kept, its sealed cache (kept as JSON, as the
-/// vault keeps it), and a Kemlock Server sync over the shared fake server.
+/// vault keeps it), and a Klavidor Server sync over the shared fake server.
 class KmPhone {
   KmPhone(this.server, {required this.clock, FakeKmCrypto? crypto, this.lists = const Lists(), this.fileStore, this.anchors})
     : crypto = crypto ?? kmDefaultCrypto() {

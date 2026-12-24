@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The Send routes of the Kemlock API client: the owner's carry a token and a DPoP proof, a link's carry neither,
+// The Send routes of the Klavidor API client: the owner's carry a token and a DPoP proof, a link's carry neither,
 // no redirect is followed, answers are capped, and the server's problems become SendsErrors.
 import 'dart:convert';
 import 'dart:typed_data';

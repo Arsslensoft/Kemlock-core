@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// What Kemlock writes: pinned byte for byte with fixed randomness, read
+// What Klavidor writes: pinned byte for byte with fixed randomness, read
 // back by its own reader, and refused for keys that may not be used.
 
 import 'dart:convert';
@@ -44,7 +44,7 @@ void main() {
       }
     });
 
-    test('Kemlock\'s own reader opens each with each recipient\'s key', () async {
+    test('Klavidor\'s own reader opens each with each recipient\'s key', () async {
       final verifiers = [Keys.edPublic, Keys.rsaPublic, Keys.kemlockEd, Keys.kemlockRsa];
       for (final sample in samples.where((s) => s.kind == SampleKind.toKeys || s.kind == SampleKind.toPassphrase)) {
         final plain = pgpFixture('gnupg/${sample.plain}');
@@ -333,7 +333,7 @@ void main() {
       final broken = Uint8List.fromList(Keys.edPublic);
       broken[broken.length - 3] ^= 1;
       await expectLater(to([broken]), throwsA(isA<PgpException>().having((e) => e.reason, 'reason', PgpKeyTrouble.invalid)));
-      // A version 6 key is written to since add-post-quantum-pgp; one Kemlock cannot write to is named
+      // A version 6 key is written to since add-post-quantum-pgp; one Klavidor cannot write to is named
       await expectLater(to([binaryKey('keys/rfc9980/a5-public.asc')]), throwsProblem(PgpProblem.unsupported, detail: 'SLH-DSA-SHAKE-128s'));
       await expectLater(to([Keys.brainpool]), throwsProblem(PgpProblem.unsupported, detail: 'brainpoolP256r1'));
     });

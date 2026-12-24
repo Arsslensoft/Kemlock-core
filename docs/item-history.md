@@ -1,7 +1,7 @@
 # Item version history and sync conflict copies
 
 This is the shared format of an item's earlier versions. It is read and written by kemlock-core (Dart), the
-Kemlock app and the browser extension (both on core). The Kemlock Server web vault (TypeScript) only has to
+Klavidor app and the browser extension (both on core). The Klavidor Server web vault (TypeScript) only has to
 keep the key and record its own edits when it saves an item (see section 6).
 
 Nothing here changes the item envelope or the server: the history is one more key of the item's own encrypted
@@ -65,7 +65,7 @@ and the version history keeps the whole item.
 
 ## 4. Sync conflicts
 
-A merge (`mergeScope`, used by WebDAV, Kemlock Server sync, and the sibling merge that follows a 409) keeps the
+A merge (`mergeScope`, used by WebDAV, Klavidor Server sync, and the sibling merge that follows a 409) keeps the
 copy changed last, as before. When the copy it discards says something else, its content goes into the winner's
 `history` as `{ "at": <the loser's change time>, "data": <its content>, "conflict": true }`, so nothing is
 silently lost.
@@ -115,7 +115,7 @@ is changed the usual way: the password it replaces goes among `previousPasswords
   vault's own keeps its versions (the members could read them already).
 - **Size**: the history counts against the item's size on the server (1 MiB ciphertext); the 64 KiB cap keeps
   items small.
-- **Exports**: the encrypted Kemlock export is the full backup and holds the item as it is, `history` included; only its owner
+- **Exports**: the encrypted Klavidor export is the full backup and holds the item as it is, `history` included; only its owner
   opens it. The plain JSON export is readable by anyone and holds no `history`. Exports in other formats (CSV,
   Credential Exchange, Bitwarden JSON) hold known fields only.
 - **Import**: replacing a login or card from an import (`replacingLogin`, `replacingCard`) keeps the item's versions and puts what it

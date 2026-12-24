@@ -140,10 +140,10 @@ class KmEmergencySheetText {
     final isoDate = createdAt.toUtc().toIso8601String().split('T').first;
     return [
       '====================================================',
-      '             KEMLOCK EMERGENCY SHEET                ',
+      '             KLAVIDOR EMERGENCY SHEET               ',
       '====================================================',
       'Keep this sheet in a safe offline place.',
-      'Kemlock Server NEVER stores your Secret Key.',
+      'Klavidor Server NEVER stores your Secret Key.',
       '',
       'Server:     $serverUrl',
       'Account:    ${email.trim()}',

@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The manifest check of every Kemlock Server run (add-kemlock-server-sync, task
+// The manifest check of every Klavidor Server run (add-kemlock-server-sync, task
 // 8.4): a rolled-back, missing or resurrected item and a manifest that fails
 // stop the run before anything is stored; an item no manifest lists is held and
 // applied once one does; a run that wrote sends exactly one manifest, after its

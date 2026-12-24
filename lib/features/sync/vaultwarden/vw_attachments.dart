@@ -3,7 +3,7 @@
 /// Bitwarden encrypts an attachment's data with a 64-byte key of its own
 /// (AES-256-CBC and HMAC-SHA256), into a buffer `2 | iv (16) | mac (32) |
 /// data`, and keeps that key, and the file's name, encrypted with the item's
-/// key. Kemlock gives a note's file the key [attachmentKey] derives from the
+/// key. Klavidor gives a note's file the key [attachmentKey] derives from the
 /// file's own key, so any phone holding the note finds which attachment is
 /// which file without another record, and never sends a file twice:
 ///

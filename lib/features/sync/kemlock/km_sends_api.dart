@@ -1,4 +1,4 @@
-/// The Kemlock API's Send routes (`crates/kemlock-api-kem/src/routes/sends.rs`), over [KmApi] so they share its
+/// The Klavidor API's Send routes (`crates/kemlock-api-kem/src/routes/sends.rs`), over [KmApi] so they share its
 /// limits: no redirect, a read cap and a timeout on every request. The owner's routes carry a token and a DPoP proof;
 /// the public routes of a link carry neither, whoever asks. Binary values are base64url without padding and times are
 /// Unix seconds. Shapes are the server's, as `test/fixtures/kemlock/README.md` records.

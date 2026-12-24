@@ -12,7 +12,7 @@ import 'fixtures.dart';
 import 'sshsig_kit.dart';
 
 // What ssh-keygen and git wrote, read with the SSH wire reader alone: the
-// layout of PROTOCOL.sshsig, before any code of Kemlock's signs or verifies.
+// layout of PROTOCOL.sshsig, before any code of Klavidor's signs or verifies.
 
 void main() {
   test('the messages are what NOTES.md says', () {

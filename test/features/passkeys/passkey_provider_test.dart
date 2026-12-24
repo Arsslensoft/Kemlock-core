@@ -307,7 +307,7 @@ void main() {
       );
     });
 
-    test('is refused when the site excludes a credential Kemlock holds for it', () {
+    test('is refused when the site excludes a credential Klavidor holds for it', () {
       final held = make().passkey;
       final options = creation(
         exclude: [

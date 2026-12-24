@@ -32,7 +32,7 @@ final _personal = SyncTarget(
 
 void main() {
   test(
-    'a Vaultwarden home is left as it is, the settings and scope of it are dropped, and the Kemlock scope starts from the checked ids',
+    'a Vaultwarden home is left as it is, the settings and scope of it are dropped, and the Klavidor scope starts from the checked ids',
     () {
       final end = kmEndOfMove(
         settings: const SyncSettings(vaultwarden: _vaultwarden, kemlock: _kemlock),

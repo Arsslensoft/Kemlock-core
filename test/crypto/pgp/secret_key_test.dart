@@ -161,7 +161,7 @@ void main() {
       }
     });
 
-    test('the keys Kemlock exports (usage 254, AES-256, SHA-256) unlock to their unprotected twins', () async {
+    test('the keys Klavidor exports (usage 254, AES-256, SHA-256) unlock to their unprotected twins', () async {
       for (final name in ['pgp-ed25519', 'pgp-rsa4096']) {
         final locked = _keyPackets(binaryKey('keys/kemlock/$name.secret.asc'));
         final plain = _keyPackets(binaryKey('keys/kemlock/$name.unprotected.asc'));
@@ -186,7 +186,7 @@ void main() {
       }
     });
 
-    test('a key Kemlock protects now unlocks, in versions 4 and 6', () async {
+    test('a key Klavidor protects now unlocks, in versions 4 and 6', () async {
       for (final key in [Keys.ed, Keys.v6]) {
         final protected = protectPgpKey(key, 'correct horse', s2kCount: 0x60);
         for (final packet in _keyPackets(protected)) {
@@ -336,7 +336,7 @@ void main() {
     });
   });
 
-  // No other program at hand writes these forms with a hash Kemlock reads,
+  // No other program at hand writes these forms with a hash Klavidor reads,
   // so the packets are built here, from the rules of RFC 9580 section 5.5.3.
   group('forms built by hand', () {
     final primary = _keyPackets(Keys.ed).first;

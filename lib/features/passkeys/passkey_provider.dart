@@ -8,7 +8,7 @@
 /// - the credential id is 16 random bytes, the key is P-256 and is kept as PKCS#8 DER in base64, and the user handle as the site gave it;
 /// - authenticator data has the flags user present, user verified (when verified), backup eligible and backup
 ///   state (0x5D / 0x59 with attested credential data on creation, 0x1D / 0x19 when signing in), a signature
-///   counter (0 on creation or when untracked, incremented on each assertion when non-zero) and Kemlock's AAGUID;
+///   counter (0 on creation or when untracked, incremented on each assertion when non-zero) and Klavidor's AAGUID;
 /// - attestation is `none`;
 /// - the client data is `{"type", "challenge", "origin", "crossOrigin"}` in that order, with `topOrigin` after them
 ///   when a frame of another origin asks.
@@ -30,26 +30,26 @@ import '../../models/passkey.dart';
 import '../../models/trash.dart' show TrashableItem;
 import 'passkey_bytes.dart';
 
-/// What a request that Kemlock cannot answer is, in the DOM's own words: the extension answers the page with
+/// What a request that Klavidor cannot answer is, in the DOM's own words: the extension answers the page with
 /// that exception, or hands the request to the browser.
 enum PasskeyFailure {
   /// `SecurityError`: the relying party isn't one this origin may use, or the origin isn't a secure one.
   security,
 
-  /// `NotSupportedError`: no algorithm the site takes is one Kemlock makes.
+  /// `NotSupportedError`: no algorithm the site takes is one Klavidor makes.
   notSupported,
 
-  /// `InvalidStateError`: the site excludes a credential Kemlock already holds.
+  /// `InvalidStateError`: the site excludes a credential Klavidor already holds.
   invalidState,
 
   /// `EncodingError`: the request isn't one that can be read.
   encoding,
 
-  /// `NotAllowedError`: no passkey Kemlock holds is one the site takes.
+  /// `NotAllowedError`: no passkey Klavidor holds is one the site takes.
   notAllowed,
 }
 
-/// A request Kemlock can't answer.
+/// A request Klavidor can't answer.
 class PasskeyRequestError implements Exception {
   const PasskeyRequestError(this.failure, [this.detail = '']);
 
@@ -60,7 +60,7 @@ class PasskeyRequestError implements Exception {
   String toString() => 'PasskeyRequestError(${failure.name}${detail.isEmpty ? '' : ': $detail'})';
 }
 
-/// COSE's number for ES256, the only algorithm Kemlock makes.
+/// COSE's number for ES256, the only algorithm Klavidor makes.
 const passkeyEs256 = coseEs256;
 
 /// WebAuthn's `UserVerificationRequirement` values: `'required'`, `'preferred'` (the default) and `'discouraged'`.
@@ -147,7 +147,7 @@ List<Uint8List> _descriptors(Object? list) {
 
 String? _text(Object? value) => value is String && value.isNotEmpty ? value : null;
 
-/// What a site asks of a new passkey (`PublicKeyCredentialCreationOptionsJSON`), the part Kemlock reads.
+/// What a site asks of a new passkey (`PublicKeyCredentialCreationOptionsJSON`), the part Klavidor reads.
 class CreationRequest {
   const CreationRequest({
     required this.rpId,
@@ -203,7 +203,7 @@ class CreationRequest {
   /// The COSE algorithms the site accepts, in its order; empty means WebAuthn's defaults, ES256 among them.
   final List<int> algorithms;
 
-  /// Credentials the site already has for the account, which Kemlock must not make again.
+  /// Credentials the site already has for the account, which Klavidor must not make again.
   final List<Uint8List> excluded;
 
   /// The site asks whether the passkey is discoverable.
@@ -215,7 +215,7 @@ class CreationRequest {
   bool get acceptsEs256 => algorithms.isEmpty || algorithms.contains(passkeyEs256);
 }
 
-/// What a site asks to sign in with (`PublicKeyCredentialRequestOptionsJSON`), the part Kemlock reads.
+/// What a site asks to sign in with (`PublicKeyCredentialRequestOptionsJSON`), the part Klavidor reads.
 class AssertionRequest {
   const AssertionRequest({
     required this.rpId,
@@ -351,7 +351,7 @@ CreatedPasskey createPasskey({
   String? id,
   bool userVerified = true,
 }) {
-  if (!request.acceptsEs256) throw const PasskeyRequestError(PasskeyFailure.notSupported, 'Kemlock makes ES256 passkeys only');
+  if (!request.acceptsEs256) throw const PasskeyRequestError(PasskeyFailure.notSupported, 'Klavidor makes ES256 passkeys only');
   if (request.userVerification == passkeyUserVerificationRequired && !userVerified) {
     throw const PasskeyRequestError(PasskeyFailure.notAllowed, 'user verification required');
   }

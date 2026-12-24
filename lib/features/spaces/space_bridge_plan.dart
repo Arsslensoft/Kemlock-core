@@ -1,4 +1,4 @@
-// What one run of the scheduler does with a WebDAV space, by where its Kemlock Server copy stands (docs/plans/add-server-spaces.md,
+// What one run of the scheduler does with a WebDAV space, by where its Klavidor Server copy stands (docs/plans/add-server-spaces.md,
 // design 7; the states are `space_bridge.dart`'s). It is the app's `SyncScheduler` switch over the note of a space, taken out as pure
 // functions so that every scheduler (the app's, the browser extension's) decides the same and a test holds the decision.
 //

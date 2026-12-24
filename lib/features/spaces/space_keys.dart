@@ -1,4 +1,4 @@
-// The keys of a space on Kemlock Server (docs/plans/add-server-spaces.md, design 3): a
+// The keys of a space on Klavidor Server (docs/plans/add-server-spaces.md, design 3): a
 // space key for the names of the space, its collections and its groups, and a key per
 // collection that wraps the item keys of that collection's items. Each is 32 random bytes
 // made on a member's device, has a version, and reaches a member only in crypto.md's sealed

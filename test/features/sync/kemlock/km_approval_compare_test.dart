@@ -26,7 +26,7 @@ Future<({FakeKemlockAccountServer server, KmTestAccount account, KmApprovalCompa
   final signIn = KmSignIn(
     api: KmApi(server.client, proofs: KmDpop(SoftwareDeviceKey.generate())),
     server: FakeKemlockServer.url,
-    device: const KmDeviceInfo(name: 'Kemlock on Pixel 9', kind: 'kemlock-android'),
+    device: const KmDeviceInfo(name: 'Klavidor on Pixel 9', kind: 'kemlock-android'),
     opaque: FakeKmOpaque(),
     deviceKey: const {'protection': 'software'},
     argon2: cheapArgon2,

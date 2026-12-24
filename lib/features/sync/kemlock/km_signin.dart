@@ -1,9 +1,9 @@
-/// Signing in to a Kemlock Server, step by step, as data. [KmSignIn] is one
+/// Signing in to a Klavidor Server, step by step, as data. [KmSignIn] is one
 /// sign-in attempt: each call returns a [KmSignInStep] that a sheet draws and
 /// a test reads.
 ///
 /// 1. [KmSignIn.ways]: `GET /config` on the typed address (it must be a
-///    Kemlock Server that speaks `v1`), then `POST /auth/methods`.
+///    Klavidor Server that speaks `v1`), then `POST /auth/methods`.
 /// 2. One of:
 ///    - [KmSignIn.password]: `POST /auth/prelogin` first, so the master key
 ///      exists before KE1, with the Argon2id settings held to fixed bounds
@@ -55,7 +55,7 @@ enum KmSignInIssue {
   /// nothing derived from the password was sent. The sheet points to the server's address.
   downgrade,
 
-  /// The server's key-derivation cost is outside the bounds Kemlock holds it to. Stopped before any work.
+  /// The server's key-derivation cost is outside the bounds Klavidor holds it to. Stopped before any work.
   kdfBounds,
 
   /// The second step asked for is one the phone can't answer (an old account's Duo or YubiKey OTP, which the server no
@@ -317,7 +317,7 @@ class KmSignedIn extends KmSignInStep {
   /// This sign-in made the account (SSO): this device makes its keys ([KmSignIn.enrolKeys]).
   final bool newAccount;
 
-  /// The provider did multi-factor authentication, so Kemlock's own second step was skipped.
+  /// The provider did multi-factor authentication, so Klavidor's own second step was skipped.
   final bool mfaViaSso;
 }
 
@@ -413,7 +413,7 @@ class KmSignIn {
 
   // ─── The ways in ───────────────────────────────────────────────────────
 
-  /// Reads the server's config (a server that isn't a Kemlock Server, or doesn't speak `v1`, throws an
+  /// Reads the server's config (a server that isn't a Klavidor Server, or doesn't speak `v1`, throws an
   /// `address` [KmError]) and the ways in [email] has. The answer is the same for an unknown email.
   Future<KmMethods> ways(String email) async {
     final config = await api.config(server);

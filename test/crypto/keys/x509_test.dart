@@ -300,7 +300,7 @@ void main() {
       expect(() => readCertificateRequest(_der('p256.selfsigned')), throwsA(isA<KeyFormatException>()));
     });
 
-    // What Kemlock wrote once, kept so OpenSSL's verdict on it can be read
+    // What Klavidor wrote once, kept so OpenSSL's verdict on it can be read
     // in the fixtures' README. RSA signatures and RFC 6979 ECDSA are both
     // deterministic, so the same inputs give the same bytes again.
     test('the three outputs OpenSSL accepted (fixtures/keys/kemlock/x509)', () async {

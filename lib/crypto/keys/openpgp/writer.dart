@@ -354,7 +354,7 @@ List<int> _be32(int v) => [v >>> 24 & 0xff, v >>> 16 & 0xff, v >>> 8 & 0xff, v &
 /// writes, and a binding of each of [subkeys] with its flags, all made at
 /// [time] (seconds), expiring [expirySeconds] after it when given, and
 /// signed by [sign] over a SHA-512 digest. A subkey
-/// that signs would need a back-signature too; none of the keys Kemlock
+/// that signs would need a back-signature too; none of the keys Klavidor
 /// makes has one. [generatePgpKey] signs with the new key's secret, an
 /// OpenPGP card with its own (openspec: add-openpgp-card, design decision
 /// 11).
@@ -744,7 +744,7 @@ String pgpUserId(String name, String email) {
 }
 
 /// Throws [KeyProblem.damaged] unless [data] is a key whose
-/// self-signatures all verify; for keys Kemlock made, before handing them
+/// self-signatures all verify; for keys Klavidor made, before handing them
 /// out.
 Future<void> checkSelfSignatures(Uint8List data) async {
   check(await verifySelfSignatures(data), 'OpenPGP: a self-signature does not verify');

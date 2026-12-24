@@ -253,7 +253,7 @@ void main() {
         );
       }
       // The pqc shortcut's primary key is ECDSA on brainpoolP384r1, whose
-      // signatures Kemlock does not check, as for a nistp256 key
+      // signatures Klavidor does not check, as for a nistp256 key
       expect(await verifySelfSignatures(readArmor(readPemBlocks(keyFixtureText('gnupg/pqc/pqc.public.asc')).single)), isFalse);
     });
 

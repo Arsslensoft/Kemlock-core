@@ -20,7 +20,7 @@ final class KmEmergencySheet {
   final DateTime createdAt;
   final String? recoveryKitId;
 
-  /// URI payload for QR scanning on another Kemlock device (`kemlock-sk://v1?server=...&email=...&sk=KL1-...`).
+  /// URI payload for QR scanning on another Klavidor device (`kemlock-sk://v1?server=...&email=...&sk=KL1-...`).
   Uri toQrUri() => Uri(
     scheme: 'kemlock-sk',
     host: 'v1',
@@ -46,10 +46,10 @@ final class KmEmergencySheet {
     final isoDate = createdAt.toUtc().toIso8601String().split('T').first;
     final lines = <String>[
       '====================================================',
-      '             KEMLOCK EMERGENCY SHEET                ',
+      '             KLAVIDOR EMERGENCY SHEET               ',
       '====================================================',
       'Keep this sheet in a safe offline place.',
-      'Kemlock Server NEVER stores your Secret Key.',
+      'Klavidor Server NEVER stores your Secret Key.',
       '',
       'Server:     $serverUrl',
       'Account:    ${email.trim()}',

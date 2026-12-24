@@ -52,7 +52,7 @@ abstract interface class LiveSocket {
   Future<void> close();
 }
 
-/// Opens a [LiveSocket] to [url], carrying [headers] on the upgrade request: the Kemlock Server's `/kem/v1/live`,
+/// Opens a [LiveSocket] to [url], carrying [headers] on the upgrade request: the Klavidor Server's `/kem/v1/live`,
 /// whose upgrade carries DPoP (add-kemlock-server-sync, design 13). Whoever calls this passes the gate first, as
 /// [connectLiveSocket] does.
 typedef LiveSocketConnector = Future<LiveSocket> Function(Uri url, {Map<String, String> headers, String? pin});

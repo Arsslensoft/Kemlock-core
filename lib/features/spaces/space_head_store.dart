@@ -52,7 +52,7 @@
 // the account trusts what the account's other phones already confirmed and compares no fingerprint for a space the
 // anchors carry with the `compared` record. A device that compared vouches for the chain; one that only read it doesn't.
 // [SyncedSpaceAnchorStore] is that: besides the device's own value above, it keeps the anchors as one
-// more sealed value, `backmycodes_space_anchors`, which the vault's own sync carries (Kemlock Server or WebDAV) and
+// more sealed value, `backmycodes_space_anchors`, which the vault's own sync carries (Klavidor Server or WebDAV) and
 // merges with the other devices' copies by [SpaceAnchors.mergedWith], never by the sync's own last-writer-wins. A phone
 // with no vault sync keeps them on the device only, in [SpaceAnchorStore].
 //
@@ -812,7 +812,7 @@ class SpaceAnchorStore implements SpaceAnchorStorage {
 /// The anchors of the spaces' chains, kept on this device and in the value the personal vault's sync carries, so a new
 /// device of the account starts from what its other devices accepted.
 ///
-/// [syncs] says whether the vault syncs with Kemlock Server or WebDAV: a phone with no vault sync keeps them on the
+/// [syncs] says whether the vault syncs with Klavidor Server or WebDAV: a phone with no vault sync keeps them on the
 /// device only, as [SpaceAnchorStore] does. Reading merges the two values with [SpaceAnchors.mergedWith]: what the
 /// sync brought from the other devices is read as anchors, so a new device finds its spaces anchored. Saving writes
 /// the merge to both, since an anchor never goes back, so a copy the sync brought that is further on isn't lost.

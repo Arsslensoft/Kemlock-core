@@ -91,7 +91,7 @@ void main() {
 
     setUp(() async => result = await _map(jsonDecode(_example)));
 
-    test('gives each kind its entries and lists what Kemlock doesn\'t keep', () {
+    test('gives each kind its entries and lists what Klavidor doesn\'t keep', () {
       expect(result.source, ImportSource.cxf);
       expect(result.sourceName, 'Exporter app');
       expect(result.logins, hasLength(1));
@@ -230,7 +230,7 @@ void main() {
       expect(result.logins.single.accountId, result.accounts.single.id);
     });
 
-    test('a code Kemlock can\'t generate is skipped and the login is still imported', () async {
+    test('a code Klavidor can\'t generate is skipped and the login is still imported', () async {
       final result = await _one([
         _basic,
         {..._totp, 'algorithm': 'sha3-256'},

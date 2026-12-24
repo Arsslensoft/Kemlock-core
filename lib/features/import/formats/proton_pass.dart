@@ -6,7 +6,7 @@
 //   logins whose user name is the alias, credit cards are cards, identities are identities, notes are notes, and custom items are notes
 //   whose sections' fields are custom fields; extra fields are custom fields on every kind;
 // - a vault's name is a tag when the export holds more than one vault, a pinned item is pinned, and an item in the trash is listed and
-//   left out; a passkey in a login isn't in the export in a form Kemlock reads, so it is listed.
+//   left out; a passkey in a login isn't in the export in a form Klavidor reads, so it is listed.
 //
 // Proton Pass can also write an export encrypted with a passphrase. That one is not read: it is told apart here ([isProtonEncrypted]), and
 // the caller asks for the unencrypted export. Pure Dart.
@@ -30,7 +30,7 @@ bool looksLikeProtonPass(Map<String, Object?> json) {
   return vaults.values.every((vault) => vault is Map<String, Object?> && vault['items'] is List<Object?>);
 }
 
-/// Whether [json] is the passphrase-encrypted form: `encrypted` set, with no vaults (the content's form is Proton's, not Kemlock's to
+/// Whether [json] is the passphrase-encrypted form: `encrypted` set, with no vaults (the content's form is Proton's, not Klavidor's to
 /// look into). Bitwarden's encrypted export also says `encrypted`, but its detection goes first (`detectFormat`).
 bool isProtonEncrypted(Map<String, Object?> json) => json['encrypted'] == true && json['vaults'] == null;
 

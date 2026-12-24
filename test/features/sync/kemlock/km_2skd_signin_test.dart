@@ -16,7 +16,7 @@ import 'fake_kemlock_server.dart';
 
 const _password = 'correct horse battery staple';
 const _email = 'ada@example.org';
-const _device = KmDeviceInfo(name: 'Kemlock on Pixel 9', kind: 'kemlock-android');
+const _device = KmDeviceInfo(name: 'Klavidor on Pixel 9', kind: 'kemlock-android');
 
 late KmTestAccount _account;
 

@@ -47,11 +47,11 @@ void main() {
 
       Uint8List draw(String field) => fromHex(random[field]! as String);
 
-      // The client of the case: the Kemlock context, with the draws it makes.
+      // The client of the case: the Klavidor context, with the draws it makes.
       OpaqueClient registering() => OpaqueClient(random: _drawing([draw('envelope_nonce')]));
       OpaqueClient signingIn() => OpaqueClient(random: _drawing([draw('client_nonce'), draw('client_keyshare_seed')]));
 
-      test('$name: the configuration is the Kemlock one', () {
+      test('$name: the configuration is the Klavidor one', () {
         expect(c['context_text'], kemlockOpaqueContext);
         expect(toHex(utf8.encode(kemlockOpaqueContext)), c['context']);
         // The credential identifier is the e-mail trimmed and lower-cased, as UTF-8.

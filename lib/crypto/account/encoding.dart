@@ -1,6 +1,6 @@
-// The conventions of `docs/crypto.md` in the Kemlock server repository,
+// The conventions of `docs/crypto.md` in the Klavidor server repository,
 // "Conventions": big-endian integers, `lp(x)`, UUIDs as 16 raw bytes,
-// owners of 17 bytes and base64url without padding. Every Kemlock account
+// owners of 17 bytes and base64url without padding. Every Klavidor account
 // format is built from these, and every reader here is strict: it checks
 // lengths before it decrypts anything and refuses unknown fields and
 // trailing bytes.
@@ -167,7 +167,7 @@ final class Owner {
 }
 
 /// Base64url without padding (RFC 4648 section 5), the form of every binary
-/// value in Kemlock API JSON.
+/// value in Klavidor API JSON.
 String b64urlEncode(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
 
 /// Reads base64url without padding. A decoder refuses padding, the standard

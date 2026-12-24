@@ -1,6 +1,6 @@
 // What a KeePass database holds, as the importer reads it: groups of entries, each entry a list of named strings (the standard
 // Title, UserName, Password, URL and Notes among them), tags, times, attachments and the older versions kept in its history.
-// Pure Dart; `keepass_xml.dart` makes it and `keepass_map.dart` turns it into Kemlock's items.
+// Pure Dart; `keepass_xml.dart` makes it and `keepass_map.dart` turns it into Klavidor's items.
 import 'dart:typed_data';
 
 /// One named string of an entry. [protected] is KeePass's "protect in memory" mark (a password, a seed).

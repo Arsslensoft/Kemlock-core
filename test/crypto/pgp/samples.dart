@@ -1,4 +1,4 @@
-// The messages and signatures Kemlock writes for fixed inputs, fixed
+// The messages and signatures Klavidor writes for fixed inputs, fixed
 // randomness and a fixed time. `tool/pgp/write_samples.dart` wrote them
 // once into test/fixtures/pgp/kemlock, `encrypt_test.dart` checks the
 // writers still give those bytes, and `tool/pgp/gnupg_check.sh` gives the
@@ -100,7 +100,7 @@ Future<Uint8List> _encrypt(
 Future<Uint8List> _sign(String plain, Uint8List signer, PgpSignatureForm form) =>
     sign(data: PgpData.bytes(pgpFixture('gnupg/$plain')), signer: PgpSecretKey(signer), form: form, now: sampleTime);
 
-/// The fingerprint of the two keys Kemlock generated, read from the keys.
+/// The fingerprint of the two keys Klavidor generated, read from the keys.
 Future<String> _fingerprint(Uint8List key) async => (await PgpCertificate.read(key)).fingerprintHex;
 
 Future<List<Sample>> kemlockSamples() async {

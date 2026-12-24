@@ -1,6 +1,6 @@
 /// The security-reports engine (docs/security-reports.md, sections 1, 3, 4 and 6): [report] turns what a client read from its
 /// vault into findings. It is a pure function: it does no I/O, reads no clock (`input.now` is the time) and never sees a password a
-/// space rule hides. The Kemlock Server web vault and Amethystora Vault compute the same findings from the same input, and run the
+/// space rule hides. The Klavidor Server web vault and Amethystora Vault compute the same findings from the same input, and run the
 /// same vectors (`test/vectors/reports/`).
 ///
 /// Phase 1 computes `exposed`, `compromisedSite`, `reused`, `weak`, `unsecured` and `noTwoStep`. Phase 2 adds `old`, `expired`,
@@ -175,7 +175,7 @@ List<ReportDated> _acceptedDated(List<ReportDated> items) {
 }
 
 /// The whole days since the password of [login] was set, or null when it has no date that counts: `passwordChangedAt`, else `addedAt`
-/// for a login made in Kemlock. A floor, so a date after [now] is negative.
+/// for a login made in Klavidor. A floor, so a date after [now] is negative.
 int? _oldDays(ReportLogin login, int now) {
   final date = login.passwordChangedAt ?? (login.imported ? null : login.addedAt);
   if (date == null) return null;

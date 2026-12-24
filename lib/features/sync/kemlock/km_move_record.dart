@@ -1,7 +1,7 @@
 /// The progress of a move from Vaultwarden or off WebDAV sync, one sealed record of the vault,
 /// `backmycodes_kemlock_move`. It is sealed with
 /// `saveEncryptedValue` like the sync settings, and deleted with its vault by suffix
-/// (`VaultRegistry.removeVaultData`), as the Kemlock session, account and cache are:
+/// (`VaultRegistry.removeVaultData`), as the Klavidor session, account and cache are:
 ///
 /// ```json
 /// {"v":1,"source":"vaultwarden","server":"https://vault.example.com","home":"<home id>","mode":"sealed",

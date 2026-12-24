@@ -1,5 +1,5 @@
 // The vault as a Bitwarden-compatible unencrypted JSON export (`{"encrypted": false, "folders": [...], "items": [...]}`), which Bitwarden,
-// Vaultwarden, Kemlock's own importer (`formats/bitwarden_json.dart`) and most other managers read: logins with their addresses and
+// Vaultwarden, Klavidor's own importer (`formats/bitwarden_json.dart`) and most other managers read: logins with their addresses and
 // rules, linked codes, custom fields and password history; cards; identities; secure notes; SSH keys. The first tag of an item is its
 // folder (`A / B` as `A/B`). Passkeys, PGP and other keys, contacts, files and OTP-only accounts have no Bitwarden item and are
 // counted in [BitwardenJsonExport.skipped].

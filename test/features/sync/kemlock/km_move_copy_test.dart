@@ -3,7 +3,7 @@ library;
 
 // The copy step of a move : items created only when absent, an equal
 // one skipped, a different one merged and written over the revision read, a batch refused as stale decided
-// again, and progress recorded per batch, against the fake Kemlock Server.
+// again, and progress recorded per batch, against the fake Klavidor Server.
 import 'dart:typed_data';
 
 import 'package:kemlock_core/features/sync/kemlock/km_move_copy.dart';

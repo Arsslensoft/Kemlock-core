@@ -68,7 +68,7 @@ int _whole(Object? value) => value is num && value.isFinite && value == value.tr
 /// What is wrong with a sync file. The names are the ends of the
 /// `sync.problem.*` message ids.
 enum SyncFileProblem {
-  /// Not a Kemlock sync file, or a salt made with other scrypt parameters.
+  /// Not a Klavidor sync file, or a salt made with other scrypt parameters.
   format,
 
   /// The passphrase or key doesn't open it.
@@ -96,7 +96,7 @@ class SyncFileError implements Exception {
   final bool uncounted;
 
   String get message => switch (problem) {
-    SyncFileProblem.format => 'Not a Kemlock sync file.',
+    SyncFileProblem.format => 'Not a Klavidor sync file.',
     SyncFileProblem.key => 'Wrong sync passphrase or key.',
     SyncFileProblem.older => 'The sync file is older than one this device already synced.',
     SyncFileProblem.missing =>
@@ -276,7 +276,7 @@ String _fromB64url(String s) => s.replaceAll('-', '+').replaceAll('_', '/').padR
 
 /// What an invite can't be opened for.
 enum InviteProblem {
-  /// Not a Kemlock invite.
+  /// Not a Klavidor invite.
   format,
 
   /// The invite code is wrong.
@@ -290,7 +290,7 @@ class InviteError implements Exception {
 
   final InviteProblem problem;
 
-  String get message => problem == InviteProblem.code ? 'Wrong invite code.' : 'Not a Kemlock invite.';
+  String get message => problem == InviteProblem.code ? 'Wrong invite code.' : 'Not a Klavidor invite.';
 
   @override
   String toString() => 'InviteError: $message';

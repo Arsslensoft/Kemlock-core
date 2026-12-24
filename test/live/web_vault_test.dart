@@ -1,5 +1,5 @@
 // The phone's half of the cross-client test: this code and the web vault read and write the same items, manifests and
-// space chains on one Kemlock Server. The other half is kemlock-server's web/e2e/x-core-client.spec.ts, which runs
+// space chains on one Klavidor Server. The other half is kemlock-server's web/e2e/x-core-client.spec.ts, which runs
 // these steps between what it does in the browser; the two are run from there:
 //
 //   KEMLOCK_CORE_DIR=<this checkout> npx playwright test e2e/1-setup.spec.ts e2e/x-core-client.spec.ts

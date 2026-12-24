@@ -17,10 +17,10 @@ enum SkipReason {
   /// A required part is missing, or holds a value the format doesn't list.
   unreadable,
 
-  /// A code with an algorithm Kemlock can't generate.
+  /// A code with an algorithm Klavidor can't generate.
   totpAlgorithm,
 
-  /// A code with a number of digits Kemlock can't generate.
+  /// A code with a number of digits Klavidor can't generate.
   totpDigits,
 
   /// A code whose secret isn't Base32.
@@ -66,7 +66,7 @@ class ImportSkip {
 /// What an entry was kept with, or without.
 enum NoticeReason {
   /// A passkey kept without the extra secrets (PRF, credential and large
-  /// blobs) its exporter held: Kemlock's authenticator doesn't serve them.
+  /// blobs) its exporter held: Klavidor's authenticator doesn't serve them.
   passkeyExtras,
 }
 

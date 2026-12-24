@@ -9,16 +9,16 @@ enum KdbxProblem {
   /// A KeePass 1 database (`.kdb`), which is another format.
   keePass1,
 
-  /// A KDBX version Kemlock doesn't read (it reads 3.x and 4.x).
+  /// A KDBX version Klavidor doesn't read (it reads 3.x and 4.x).
   version,
 
-  /// A database encrypted with a cipher Kemlock doesn't have (Twofish, or one from a plugin); [KdbxException.detail] names it.
+  /// A database encrypted with a cipher Klavidor doesn't have (Twofish, or one from a plugin); [KdbxException.detail] names it.
   cipher,
 
-  /// A key derivation function Kemlock doesn't have.
+  /// A key derivation function Klavidor doesn't have.
   kdf,
 
-  /// A database whose protected values use a stream cipher Kemlock doesn't have (ArcFour).
+  /// A database whose protected values use a stream cipher Klavidor doesn't have (ArcFour).
   innerStream,
 
   /// Neither a password nor a key file was given.
@@ -30,16 +30,16 @@ enum KdbxProblem {
   /// The key file can't be read as a key file.
   keyFile,
 
-  /// The database asks for more memory or time to open than Kemlock allows; [KdbxException.detail] says which.
+  /// The database asks for more memory or time to open than Klavidor allows; [KdbxException.detail] says which.
   tooHeavy,
 
-  /// The database, or what is inside it, is over the size Kemlock reads.
+  /// The database, or what is inside it, is over the size Klavidor reads.
   tooLarge,
 
   /// The file is damaged or cut short.
   corrupt,
 
-  /// The database opened and holds no entry Kemlock keeps.
+  /// The database opened and holds no entry Klavidor keeps.
   empty,
 }
 

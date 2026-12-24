@@ -1,4 +1,4 @@
-// What each KeePass entry becomes in Kemlock:
+// What each KeePass entry becomes in Klavidor:
 //
 // - Title, UserName, Password, URL and Notes make a login (name, username, password, websites, note). KeePass 2 Android's extra
 //   URLs (`KP2A_URL`, `KP2A_URL_1`, ...) are websites too; a URL that is a `cmd://` command or holds a `{REF:...}` placeholder is
@@ -50,7 +50,7 @@ const maxKeePassAttachment = 50 * 1024 * 1024;
 
 const _standard = {'Title', 'UserName', 'Password', 'URL', 'Notes'};
 
-/// What a KeePass database held, in Kemlock's kinds.
+/// What a KeePass database held, in Klavidor's kinds.
 class KeePassImport {
   const KeePassImport({
     required this.logins,
@@ -80,7 +80,7 @@ class KeePassImport {
   final List<ImportSkip> skips;
 
   /// How many entries were read (the ones in the recycle bin and the empty ones not counted), how many were in the recycle bin,
-  /// how many are marked to expire (a date Kemlock doesn't keep for a login), and how many held nothing.
+  /// how many are marked to expire (a date Klavidor doesn't keep for a login), and how many held nothing.
   final int entries;
   final int recycled;
   final int expiring;
@@ -94,7 +94,7 @@ class KeePassImport {
       ImportPreview(accounts: accounts, backupServices: const [], logins: logins, notes: notes, files: files, skips: skips);
 }
 
-/// Turns [database] into Kemlock's kinds. Each item gets an id from [newId] (a UUID by default) and, where KeePass has no time,
+/// Turns [database] into Klavidor's kinds. Each item gets an id from [newId] (a UUID by default) and, where KeePass has no time,
 /// [now] (epoch ms) as its time added. With [attachments] false none is imported.
 KeePassImport mapKeePass(KeePassDatabase database, {String Function()? newId, int? now, bool attachments = true}) {
   final mapper = _Mapper(newId ?? newUuid, now ?? DateTime.now().millisecondsSinceEpoch, attachments, database.recycleBin);

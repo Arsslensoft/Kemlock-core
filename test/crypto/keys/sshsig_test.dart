@@ -15,7 +15,7 @@ import 'package:test/test.dart';
 import 'fixtures.dart';
 import 'sshsig_kit.dart';
 
-// Kemlock against OpenSSH: every signature ssh-keygen 10.3 made
+// Klavidor against OpenSSH: every signature ssh-keygen 10.3 made
 // (test/fixtures/keys/openssh/sshsig, NOTES.md) must verify, and signing
 // with the same Ed25519 or RSA key must write the same bytes.
 

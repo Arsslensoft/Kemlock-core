@@ -1,5 +1,5 @@
 // What the importers of other password managers build with: Bitwarden, 1Password, LastPass, Dashlane, Proton Pass, Enpass and the CSV
-// files of browsers. Each reads its own file into the plain values below; this holds the one place that turns them into Kemlock's
+// files of browsers. Each reads its own file into the plain values below; this holds the one place that turns them into Klavidor's
 // items, so every importer names a login, a card, an identity, a note or an SSH key the same way and every skip is told the same way.
 //
 // Pure Dart. A value of a file never goes into a skip: only the item's title does.

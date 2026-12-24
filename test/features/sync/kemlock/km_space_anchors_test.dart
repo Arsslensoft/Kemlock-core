@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The anchors of the account's server spaces on Kemlock Server (docs/plans/add-server-spaces.md, design 2 point 1): one
+// The anchors of the account's server spaces on Klavidor Server (docs/plans/add-server-spaces.md, design 2 point 1): one
 // item of the kind `space-anchors`, owned by the user, that the account's devices merge with `SpaceAnchors.mergedWith`.
 import 'dart:typed_data';
 

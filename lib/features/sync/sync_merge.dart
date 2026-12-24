@@ -360,7 +360,7 @@ Lists scopeLists(Lists lists, String? scope) => Lists(
 /// own (clamped to [now] + [_maxClockSkewMs] so a future-dated copy can't
 /// out-date later edits or block trash expiry), so it wins the merge. Two
 /// phones that combine the same pair on their own then make the same entry,
-/// stamp and all, and a phone with an older Kemlock, which keeps the later
+/// stamp and all, and a phone with an older Klavidor, which keeps the later
 /// copy whole, takes it. A winner whose halves do not read gives way to the
 /// other copy the same way. Keys of other kinds, and of two primary keys,
 /// merge as before. Every other list of [local] comes back as it was: a

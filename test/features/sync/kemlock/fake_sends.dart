@@ -1,4 +1,4 @@
-// The Send routes of the fake Kemlock server, with the rules of the server's code
+// The Send routes of the fake Klavidor server, with the rules of the server's code
 // (`crates/kemlock-api-kem/src/routes/sends.rs`, `kemlock-app/src/sends`): the owner's routes behind the server's
 // token check, the public routes with none, a Send's open count (a text on access, a file on download), the password
 // check with 10 wrong tries a minute, the plain 404 for anything closed, the upload's length and `KMA1` check, and the

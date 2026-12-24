@@ -6,7 +6,7 @@
 /// - **The manifest.** One manifest is signed above the counter of the latest one, and sent once. It
 ///   lists every item this move wrote at the revision and ciphertext hash the server holds, and every
 ///   other item the latest manifest already listed at that same state. An item no manifest lists is
-///   left out, as a Kemlock sync holds it out of the merge until one does (`km_sync.dart`); an item the
+///   left out, as a Klavidor sync holds it out of the merge until one does (`km_sync.dart`); an item the
 ///   latest manifest lists that the server no longer returns, or returns at a lower revision, stops
 ///   the move as older data. A 409 (another device signed first) reads again and signs again.
 /// - **The read-back.** Each entry of the record's `sent` must come back: its id as a live item that
@@ -18,12 +18,12 @@
 ///   a file another phone uploaded that this phone lacks, opened with the attachment's own key.
 ///
 /// A local edit made after the copy is no mismatch: the hashes compared are the ones recorded when
-/// each entry was sent, never the vault's entries now, and an edit goes up at the first Kemlock sync.
+/// each entry was sent, never the vault's entries now, and an edit goes up at the first Klavidor sync.
 ///
 /// When something differs, the record goes back to the copy step with the entries and files to send
 /// again, and the move stops with [KmMoveIssue.checkFailed]; the next attempt resends what differs. The
 /// cache the read-back built (the items, the cursor and the manifest) is returned on success, for the
-/// first Kemlock sync to start from instead of reading everything again.
+/// first Klavidor sync to start from instead of reading everything again.
 ///
 /// Pure Dart, no Flutter.
 library;

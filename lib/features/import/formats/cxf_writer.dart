@@ -1,4 +1,4 @@
-// What Kemlock's items become as a Credential Exchange payload (the
+// What Klavidor's items become as a Credential Exchange payload (the
 // add-credential-exchange plan, design decision 11): the mapping of
 // `cxf_map.dart` in reverse, written from the CXF 1.0 specification and its
 // errata only.
@@ -40,7 +40,7 @@ import '../../../models/vault_key.dart';
 import '../../../vault/item_links.dart' show codeOfLogin;
 import 'cxf_ssh_key.dart' show cxfKeyExpiryLabel;
 
-/// The relying party id Kemlock names itself with in an export's header.
+/// The relying party id Klavidor names itself with in an export's header.
 const cxfExporterRpId = 'kemlock.app';
 
 /// The id of the account an export holds when the caller names none. An export of a vault names the vault's own (see
@@ -50,7 +50,7 @@ const cxfDefaultAccountId = 'kemlock';
 /// The most bytes CXF 1.0 lets an `id` hold, counted before base64url (sections 3.2.1 to 3.2.3).
 const _maxIdBytes = 64;
 
-/// `id` as CXF 1.0 writes it: base64url, without padding, of opaque bytes of at most 64. Kemlock's ids are
+/// `id` as CXF 1.0 writes it: base64url, without padding, of opaque bytes of at most 64. Klavidor's ids are
 /// text (a UUID, or a legacy "acc-1"), so the bytes are the id's UTF-8; an id of more than 64 bytes is
 /// replaced by its SHA-256, 32 bytes, which is the same each time it is written, as CXF asks. Only the
 /// writer does this: the reader takes an id as the opaque string it is.
@@ -70,7 +70,7 @@ enum CxfLeftOutReason {
   /// A one-time code CXF can't carry: only time-based codes (`totp`) have a type.
   notTotp,
 
-  /// A key or a card Kemlock holds only on a hardware card: there is no private key to write.
+  /// A key or a card Klavidor holds only on a hardware card: there is no private key to write.
   onCard,
 
   /// A key or a passkey whose algorithm CXF can't name.
@@ -83,7 +83,7 @@ enum CxfLeftOutReason {
   /// A login's earlier passwords: CXF's `basic-auth` holds only the current one.
   passwordHistory,
 
-  /// An item's links to other items, which Kemlock doesn't write as CXF's item references.
+  /// An item's links to other items, which Klavidor doesn't write as CXF's item references.
   itemLinks,
 
   /// A website rule no URL can say: a regular expression, "never fill here", or a rule of a later version. Written as a URL
@@ -112,7 +112,7 @@ class CxfExportItems {
     this.owner,
   });
 
-  /// The Kemlock Server account's user owner, which a link may name a legacy entry by.
+  /// The Klavidor Server account's user owner, which a link may name a legacy entry by.
   final Owner? owner;
 
   final List<Login> logins;
@@ -177,7 +177,7 @@ const _sshKeyTypes = {'ed25519': 'ssh-ed25519', 'ecdsa-p256': 'ecdsa-sha2-nistp2
 CxfLeftOutReason? cxfCodeLeftOut(OtpAccount code) => code.kind == OtpType.totp && !code.hasUnknownType ? null : CxfLeftOutReason.notTotp;
 
 /// Why [passkey] can't be written, or null when it can. CXF's `passkey` credential carries a PKCS#8 key and names no
-/// algorithm, so the importer reads it as the P-256 key for ES256 that Kemlock makes. A passkey of another COSE
+/// algorithm, so the importer reads it as the P-256 key for ES256 that Klavidor makes. A passkey of another COSE
 /// algorithm would be read as that and never sign, so it is left out and listed.
 CxfLeftOutReason? cxfPasskeyLeftOut(Passkey passkey) => passkey.algorithm == coseEs256 ? null : CxfLeftOutReason.algorithm;
 
@@ -328,7 +328,7 @@ class _Writer {
     }
   }
 
-  /// Kemlock's base64 of a key as CXF's base64url; nothing in a plan, which never reads a secret.
+  /// Klavidor's base64 of a key as CXF's base64url; nothing in a plan, which never reads a secret.
   String _bytes(String base64) => planOnly ? '' : b64url(unb64(base64));
 
   int? _seconds(int? ms) => ms == null || ms <= 0 ? null : ms ~/ 1000;
@@ -431,7 +431,7 @@ class _Writer {
           'username': passkey.userName,
           'userDisplayName': passkey.userDisplayName ?? '',
           'userHandle': passkey.userHandle,
-          // Kemlock keeps the key in base64; CXF carries byte strings as base64url
+          // Klavidor keeps the key in base64; CXF carries byte strings as base64url
           'key': _bytes(passkey.privateKey),
         },
         ..._noteCredential(passkey.note),
@@ -543,7 +543,7 @@ class _Writer {
   bool _any(List<String?> values) => values.any((value) => value != null && value.isNotEmpty);
 
   /// A `country-code` field for [value] when it is an ISO 3166-1 alpha-2 code (any case), as CXF's field type is.
-  /// Kemlock keeps a country as the code when it was picked from the list and as typed otherwise, and "France" is
+  /// Klavidor keeps a country as the code when it was picked from the list and as typed otherwise, and "France" is
   /// no code: it goes into [overflow] as a custom field labelled [label], so nothing typed is lost and no importer
   /// reads a name as a code. Null when there is nothing to write.
   Map<String, Object?>? _country(String? value, String label, List<Map<String, Object?>> overflow) {

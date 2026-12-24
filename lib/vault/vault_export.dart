@@ -29,7 +29,7 @@ const exportVersion = 2;
 const exportSealKey = 'export';
 
 /// The `app` field of every export and sync file. It is the app's name from
-/// before it became Kemlock, and it stays: every version checks for it, so a
+/// before it became Klavidor, and it stays: every version checks for it, so a
 /// file that said anything else wouldn't open in the versions people have.
 const formatAppName = 'BackMyCodes';
 
@@ -149,7 +149,7 @@ class ExportFileError implements Exception {
   const ExportFileError(this.message);
 
   static const notJson = ExportFileError('Invalid file — not valid JSON.');
-  static const notKemlock = ExportFileError('Invalid file — not a Kemlock export.');
+  static const notKemlock = ExportFileError('Invalid file — not a Klavidor export.');
   static const encrypted = ExportFileError('File is encrypted — use the encrypted import path.');
   static const noKit = ExportFileError('This export was made without a Recovery Kit.');
 

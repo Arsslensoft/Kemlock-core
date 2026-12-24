@@ -45,7 +45,7 @@ enum ImportSource {
   /// A Credential Exchange payload; the sheet names it after its exporter.
   cxf,
 
-  /// A CSV file of logins, as other password managers export them (`formats/csv_logins.dart`). Added in Kemlock-core: the app's own
+  /// A CSV file of logins, as other password managers export them (`formats/csv_logins.dart`). Added in Klavidor-core: the app's own
   /// copy of this file has no such source yet.
   csv,
 
@@ -167,7 +167,7 @@ typedef DetectedFormat = ({ImportSource source, bool encrypted});
 
 /// Why another app's export couldn't be read.
 enum ImportErrorCode {
-  /// Not a format this app reads, including Kemlock's own exports, which have their own importer.
+  /// Not a format this app reads, including Klavidor's own exports, which have their own importer.
   unsupported,
 
   /// A known format without any 2FA entries.
@@ -248,7 +248,7 @@ List<String> _uriLines(String text) => [
 ];
 
 /// Identifies a file's format without decrypting it. Null when it's not a
-/// format this app reads, including Kemlock's own exports, which have
+/// format this app reads, including Klavidor's own exports, which have
 /// their own importer.
 DetectedFormat? detectFormat(String text) {
   final clean = _stripBom(text);
@@ -292,7 +292,7 @@ bool _is2fasEncrypted(_Json json) => switch (json['servicesEncrypted']) {
 /// 2FA entries at all. The key derivations run in a background isolate.
 ///
 /// A Credential Exchange payload that can't be read throws a [CxfException]
-/// instead, which says why (a version Kemlock doesn't read, a limit, a
+/// instead, which says why (a version Klavidor doesn't read, a limit, a
 /// structure of the wrong shape). Its entries get ids from [newId] (a new
 /// UUID by default) and the time [now] (epoch ms, the clock by default)
 /// where the payload gives none.
@@ -853,7 +853,7 @@ ForeignImport _parseBitwarden(_Json json) {
 }
 
 /// A passkey of a Bitwarden login's `fido2Credentials` as [parseForeignExport] reads it: its `id` is '', for the caller to set. Null
-/// for one Kemlock can't use.
+/// for one Klavidor can't use.
 Passkey? bitwardenPasskey(Map<String, Object?> credential) => _bitwardenPasskey(credential);
 
 final _guid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
@@ -874,7 +874,7 @@ int _bitwardenSignCount(Object? raw) {
 }
 
 /// A passkey Bitwarden keeps in a login's `fido2Credentials`, or null for
-/// one Kemlock can't use: anything but an ES256 key, or one missing what
+/// one Klavidor can't use: anything but an ES256 key, or one missing what
 /// signing in needs. Bitwarden writes a 16-byte credential id as a GUID and
 /// any other as `b64.` and base64url; the key is PKCS#8 in base64url.
 Passkey? _bitwardenPasskey(_Json credential) {

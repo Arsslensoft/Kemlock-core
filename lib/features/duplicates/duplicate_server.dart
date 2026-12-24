@@ -1,4 +1,4 @@
-// What the cleaner does with the groups Kemlock Server suggests (the add-duplicate-cleaner plan, design 9 and task
+// What the cleaner does with the groups Klavidor Server suggests (the add-duplicate-cleaner plan, design 9 and task
 // 7.3). They are hints and nothing more:
 //
 // - a server group is opened and compared on the phone before it is shown, so a group whose logins don't share a

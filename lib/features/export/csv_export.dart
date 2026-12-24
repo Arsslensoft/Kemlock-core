@@ -1,8 +1,8 @@
 // The vault's logins as a CSV file in the layout nearly every password manager reads, and the codes as a list of
-// otpauth:// links, which every authenticator reads (and so does Kemlock, as `importers.dart`'s "uris"). Plain text: the caller
+// otpauth:// links, which every authenticator reads (and so does Klavidor, as `importers.dart`'s "uris"). Plain text: the caller
 // shows its warning before it writes either, as for the plain JSON export.
 //
-// New in Kemlock-core: the app exports its own JSON, encrypted or plain, and Credential Exchange; the CSV and the link list are for
+// New in Klavidor-core: the app exports its own JSON, encrypted or plain, and Credential Exchange; the CSV and the link list are for
 // moving to another manager (the app's export sheet and the browser's offer both, behind the plain-export warning).
 import '../../crypto/account/encoding.dart' show Owner;
 import '../../models/custom_field.dart';
@@ -64,7 +64,7 @@ int csvLeftOutRules(List<Login> logins) => [
 /// (an otpauth:// link; Steam as `steam://`, and none for an HOTP code, which the field can't carry). A tag becomes the
 /// folder, the first of them, nested as `A/B`. A website that doesn't fill on a host ("never", a regular expression, a rule of a later
 /// version) is left out of `login_uri`: written as an address it would turn into a site the login fills on (see [csvLeftOutRules]).
-/// Items in the Trash are left out of every export but a Kemlock JSON one that asks for them.
+/// Items in the Trash are left out of every export but a Klavidor JSON one that asks for them.
 String exportLoginsCsv(List<Login> logins, List<OtpAccount> accounts, {List<SecureNote> notes = const [], Owner? owner}) {
   String? folder(List<String>? tags) => tags == null || tags.isEmpty ? null : tags.first.replaceAll(' / ', '/');
   final lines = [loginCsvHeader];

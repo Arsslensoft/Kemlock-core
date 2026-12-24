@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The space-report routes of the Kemlock API client: the change-password requests and the sealed report data. Each request carries
+// The space-report routes of the Klavidor API client: the change-password requests and the sealed report data. Each request carries
 // a token and a DPoP proof, ids are checked before they reach a path, and the server's answers become typed results or KmErrors.
 import 'dart:convert';
 import 'dart:typed_data';

@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The additions of Kemlock Server's item bodies (`crypto.md`, "Item bodies"): every member optional, left out when empty,
+// The additions of Klavidor Server's item bodies (`crypto.md`, "Item bodies"): every member optional, left out when empty,
 // and a body nobody edited written back as it was read.
 import 'dart:convert';
 

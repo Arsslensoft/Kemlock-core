@@ -1,4 +1,4 @@
-/// The fresh proof a Kemlock Server asks before it adds a sign-in method or a second step, removes a passkey, replaces the PRF copy of a
+/// The fresh proof a Klavidor Server asks before it adds a sign-in method or a second step, removes a passkey, replaces the PRF copy of a
 /// passkey, or re-keys the account's OPAQUE record (`proof` in the body of those requests; the contract is the server's
 /// `server-auth-client-contract`, section 1). It is one of three kinds, and [KmFreshProof] is the typed argument the callers
 /// (the app, the extension) pass:
