@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The Kemlock Server run (add-kemlock-server-sync, task 8.2): the cache and the
+// The Klavidor Server run (add-kemlock-server-sync, task 8.2): the cache and the
 // delta, the merge, the checked batches and the 409 loop, a run that is cut
 // short, and what the run leaves alone, against the fake server.
 import 'dart:convert';

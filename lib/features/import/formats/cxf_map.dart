@@ -1,6 +1,6 @@
-// What each Credential Exchange credential becomes in Kemlock (the
+// What each Credential Exchange credential becomes in Klavidor (the
 // add-credential-exchange plan, design decision 4). The second step of
-// `cxf.dart`: records in, a [ForeignImport] of Kemlock's own kinds out.
+// `cxf.dart`: records in, a [ForeignImport] of Klavidor's own kinds out.
 //
 // - `basic-auth` and the item's scope make a login with every URL on the
 //   default rule; `totp` a code, linked to the item's first login.
@@ -40,7 +40,7 @@ final _trailingPadding = RegExp(r'=+$');
 final _yearMonth = RegExp(r'^(\d{4})-(\d{2})$');
 final _fullDate = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
-/// Turns [document] into Kemlock's kinds. [newId] makes the id of each entry
+/// Turns [document] into Klavidor's kinds. [newId] makes the id of each entry
 /// (a UUID in the app) and [now] is the import time in epoch ms, used where
 /// the payload gives none. Nothing is dropped silently: every credential
 /// that isn't kept is in the result's `skips`.
@@ -355,7 +355,7 @@ class _Mapper {
     }
   }
 
-  /// Why Kemlock can't make a code of [totp], or null when it can.
+  /// Why Klavidor can't make a code of [totp], or null when it can.
   SkipReason? _totpProblem(CxfTotp totp) {
     const algorithms = {'sha1', 'sha256', 'sha512'};
     if (!algorithms.contains(totp.algorithm)) {

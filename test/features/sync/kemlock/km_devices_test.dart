@@ -16,7 +16,7 @@ void main() {
       ..deviceList = [
         {
           'id': 'dev-1',
-          'name': 'Kemlock on Pixel 9',
+          'name': 'Klavidor on Pixel 9',
           'kind': 'kemlock-android',
           'createdAt': '2026-11-01T08:00:00Z',
           'lastSeenAt': '2026-11-22T09:00:00Z',
@@ -25,7 +25,7 @@ void main() {
         },
         {
           'id': 'dev-2',
-          'name': 'Kemlock extension',
+          'name': 'Klavidor extension',
           'kind': 'kemlock-browser',
           'createdAt': '2026-10-01T08:00:00Z',
           'lastSeenAt': '2026-11-20T09:00:00Z',

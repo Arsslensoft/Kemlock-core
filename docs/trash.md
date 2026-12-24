@@ -2,7 +2,7 @@
 
 Deleting an item moves it to the Trash, where it stays for 30 days before it is deleted for good. The Trash is a field of the item,
 not a list of its own, so it travels with the item through every sync and export. This is the contract between kemlock-core (Dart),
-the Kemlock app and browser extension (both on core), the Kemlock Server web vault (`web/src/features/vault/vault.ts`) and Amethystora
+the Klavidor app and browser extension (both on core), the Klavidor Server web vault (`web/src/features/vault/vault.ts`) and Amethystora
 Vault.
 
 ## The field
@@ -29,7 +29,7 @@ so core reads their `trashedAt` too (from the keys the models don't know) and tr
 out of every live list and export, restored by `restore`, and deleted by delete forever, empty and purge, but it is not in
 `TrashLists.entries` or `count`. Items of shared spaces and local-only items have it the same way.
 
-In the Kemlock Server sync codec (`km_kinds.dart`) and the WebDAV sync file nothing changes: an entry is its `toJson()`, so the field is
+In the Klavidor Server sync codec (`km_kinds.dart`) and the WebDAV sync file nothing changes: an entry is its `toJson()`, so the field is
 part of the item. No `kind`, route or file name is new.
 
 ## Trash, restore and delete
@@ -76,17 +76,17 @@ Not changed: `mergeScope` and the sync files carry items in the Trash as they ca
 An import does not count an item in the Trash as held (`newLogins`, `newNotes`, `newCards` and the others, `mergeImport`, `isDuplicateAccount`,
 `matchImport`): an item of the import whose id an item in the Trash has brings it back, in its place and with the imported content
 (`addingImported`: the item is live again and stamped, its earlier versions stay and what it held goes among them); a match found
-by credentials, not by id, is replaced the same way. If the import's own item is in the Trash too (a Kemlock export made with the
+by credentials, not by id, is replaced the same way. If the import's own item is in the Trash too (a Klavidor export made with the
 Trash), it stays there and nothing is restored. What another app's export has in its own trash (`SkipReason.trashed`: a Bitwarden
 `deletedDate`, an Enpass `trashed`, a 1Password `state: trashed`) is still listed and left out: it is not brought in as a trashed
 item.
 
 Exports out of the vault leave the Trash out and carry no earlier versions (`history`): `exportVaultPlaintext`, the CSV, the
-Credential Exchange plan, the QR transfer and the Bitwarden JSON, see `docs/item-history.md`. The encrypted Kemlock export is the
+Credential Exchange plan, the QR transfer and the Bitwarden JSON, see `docs/item-history.md`. The encrypted Klavidor export is the
 full backup: with `includeTrash` it writes the items with their `trashedAt` and an import reads them back as items in the Trash. A file attached to a
 note in the Trash is still synced (a restore needs it) and is deleted with the note.
 
-A Kemlock export that asks for the Trash (`includeTrash`) writes the items with their `trashedAt`, and reads back as items in the Trash.
+A Klavidor export that asks for the Trash (`includeTrash`) writes the items with their `trashedAt`, and reads back as items in the Trash.
 
 ## API
 

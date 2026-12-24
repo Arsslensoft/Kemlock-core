@@ -1,4 +1,4 @@
-/// The Kemlock API's routes for signing in, approving devices and listing
+/// The Klavidor API's routes for signing in, approving devices and listing
 /// them, over [KmApi.call] (so they share its limits: no redirect, a body cap,
 /// a timeout, a DPoP proof on every request). Shapes are the server's where it
 /// has the route (`test/fixtures/kemlock/README.md`), and the plan's where it
@@ -26,7 +26,7 @@ class KmDeviceInfo {
   /// The device id this phone kept from an earlier sign-in, null on the first.
   final String? id;
 
-  /// "Kemlock on Pixel 9".
+  /// "Klavidor on Pixel 9".
   final String name;
 
   /// `kemlock-android` or `kemlock-ios`.
@@ -34,7 +34,7 @@ class KmDeviceInfo {
 
   /// With kind `kemlock-browser`: the browser, by its number (2 Chrome, 3 Firefox, 4 Opera, 5
   /// Edge, 20 Safari). The server refuses it with any other kind, so only the browser extension
-  /// sets it. Kemlock Server before the release that accepts 4 and 20 refuses them, so the
+  /// sets it. Klavidor Server before the release that accepts 4 and 20 refuses them, so the
   /// extension leaves it out for Opera and Safari: the device's name already says the browser.
   final int? deviceType;
 
@@ -230,7 +230,7 @@ class KmSignInAnswer {
   /// This sign-in made the account (SSO): its device makes the keys.
   final bool newAccount;
 
-  /// The provider did multi-factor authentication, so Kemlock's own second step was skipped.
+  /// The provider did multi-factor authentication, so Klavidor's own second step was skipped.
   final bool mfaViaSso;
 
   /// Target active OPRF epoch when the account's `opaque_record` needs background migration.

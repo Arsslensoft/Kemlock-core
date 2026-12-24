@@ -24,10 +24,10 @@ import 'password_managers.dart';
 
 /// Why a file or a QR code couldn't be opened.
 enum ImportProblem {
-  /// Not a format Kemlock reads.
+  /// Not a format Klavidor reads.
   unsupported,
 
-  /// A known format with nothing in it Kemlock keeps.
+  /// A known format with nothing in it Klavidor keeps.
   empty,
 
   /// The password doesn't open it (or none was given), or the encrypted part is damaged.
@@ -36,13 +36,13 @@ enum ImportProblem {
   /// Bitwarden's export encrypted with the account's key, which only Bitwarden's apps can open: the password-protected JSON export is read.
   bitwardenEncrypted,
 
-  /// Proton Pass's export encrypted with a passphrase, which Kemlock doesn't read: the unencrypted export is.
+  /// Proton Pass's export encrypted with a passphrase, which Klavidor doesn't read: the unencrypted export is.
   protonEncrypted,
 
-  /// A Credential Exchange file over the size Kemlock reads.
+  /// A Credential Exchange file over the size Klavidor reads.
   cxfTooLarge,
 
-  /// A Credential Exchange file of a version Kemlock doesn't read.
+  /// A Credential Exchange file of a version Klavidor doesn't read.
   cxfVersion,
 
   /// A Credential Exchange file of the wrong shape.
@@ -68,7 +68,7 @@ class ImportReadError implements Exception {
   String toString() => 'ImportReadError(${problem.name})';
 }
 
-/// What a chosen file turned out to be: a Kemlock export when [source] is null, or another app's.
+/// What a chosen file turned out to be: a Klavidor export when [source] is null, or another app's.
 class DetectedImport {
   const DetectedImport(this.source, {required this.encrypted, this.exporter});
 
@@ -159,13 +159,13 @@ const _foreignEntryLimit = archiveJsonLimit;
 /// The most CSV files read from inside Dashlane's archive.
 const _foreignCsvLimit = 8;
 
-/// The text of the data file of an archive another password manager wrote, or null when it is no such archive (a Kemlock export, or
-/// damaged: the caller reads it as Kemlock's, which says why it can't). A 1PUX's `export.data` and the `data.json` of Proton Pass's
+/// The text of the data file of an archive another password manager wrote, or null when it is no such archive (a Klavidor export, or
+/// damaged: the caller reads it as Klavidor's, which says why it can't). A 1PUX's `export.data` and the `data.json` of Proton Pass's
 /// (and Bitwarden's zip export) are read as they are; Dashlane's CSV files (each `.csv` of the archive) as one bundle.
 /// Throws [ImportReadError] when an entry of the archive is damaged or over the limit.
 String? foreignArchiveText(Uint8List bytes) => _foreignArchive(bytes)?.text;
 
-/// The names (without folders) of the files in another manager's archive that are not read, since Kemlock takes no file from
+/// The names (without folders) of the files in another manager's archive that are not read, since Klavidor takes no file from
 /// one; none for any other file. For a host that opens the archive with [foreignArchiveText] (see [leftOutSkips]).
 List<String> foreignArchiveLeftOut(Uint8List bytes) => _foreignArchive(bytes)?.leftOut ?? const [];
 
@@ -236,8 +236,8 @@ bool _bookkeeping(String path) {
   return name == 'export.attributes' || name.startsWith('.') || path.startsWith('__MACOSX/');
 }
 
-/// What [text] is, without decrypting it: a Kemlock export (encrypted or plain) or something the importers read; null when it is
-/// neither. An archive holds a Kemlock export or nothing this reads, so [archive] set drops another app's format.
+/// What [text] is, without decrypting it: a Klavidor export (encrypted or plain) or something the importers read; null when it is
+/// neither. An archive holds a Klavidor export or nothing this reads, so [archive] set drops another app's format.
 DetectedImport? detectImport(String text, {bool archive = false}) {
   DetectedImport? found;
   try {
@@ -363,16 +363,16 @@ const _readsAsManager = {
 
 /// What the QR codes [texts] hold, by kind.
 enum QrKind {
-  /// Nothing Kemlock reads.
+  /// Nothing Klavidor reads.
   none,
 
   /// otpauth:// links and Google Authenticator's transfer codes.
   links,
 
-  /// Kemlock's own transfer, encrypted with a password (`BMC1`).
+  /// Klavidor's own transfer, encrypted with a password (`BMC1`).
   transfer,
 
-  /// Kemlock's own transfer, plain (`BMCP`).
+  /// Klavidor's own transfer, plain (`BMCP`).
   transferPlain,
 }
 
@@ -386,7 +386,7 @@ QrKind detectQr(List<String> texts) {
 }
 
 /// The preview of the QR codes [texts] (their text, one per code): links and Google's transfer codes as another app's export,
-/// Kemlock's transfer by its chunks, with [password] when it is encrypted. Throws [ImportReadError].
+/// Klavidor's transfer by its chunks, with [password] when it is encrypted. Throws [ImportReadError].
 Future<ImportPreview> readQrImport(List<String> texts, {String? password, int? now}) async {
   final at = now ?? DateTime.now().millisecondsSinceEpoch;
   switch (detectQr(texts)) {

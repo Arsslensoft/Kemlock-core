@@ -46,7 +46,7 @@ void main() {
               },
             });
           case '/account/two-factor/totp':
-            return jsonResponse({'secret': 'KQ7M4XZP', 'uri': 'otpauth://totp/Kemlock:me?secret=KQ7M4XZP'});
+            return jsonResponse({'secret': 'KQ7M4XZP', 'uri': 'otpauth://totp/Klavidor:me?secret=KQ7M4XZP'});
           case '/account/two-factor/recovery-code':
             return jsonResponse({'code': 'ABCD-EFGH'});
           case '/account/two-factor/webauthn':

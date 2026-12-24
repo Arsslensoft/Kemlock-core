@@ -179,7 +179,7 @@ void _compress(Uint32List state, Uint32List w, Uint32List out) {
 /// [salt] after [iterations] rounds. Only for what a protocol fixes it for:
 /// a security key's code application derives its access key this way, with
 /// 1000 rounds (openspec: add-security-key-codes, decision 8). Nothing of
-/// Kemlock's own is protected by it.
+/// Klavidor's own is protected by it.
 Uint8List pbkdf2Sha1(List<int> password, List<int> salt, int iterations, int length) {
   if (iterations < 1) throw ArgumentError.value(iterations, 'iterations', 'must be at least 1');
   if (length < 1) throw ArgumentError.value(length, 'length', 'must be at least 1');

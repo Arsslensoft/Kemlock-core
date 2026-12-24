@@ -5,7 +5,7 @@
 //
 // This is the first of two steps (decision 2): it applies the format's
 // version rule, its rules for unknown fields and enumeration values and
-// the limits below, and a mapper then turns the records into Kemlock's
+// the limits below, and a mapper then turns the records into Klavidor's
 // kinds. Pure Dart, no Flutter: it moves into `kemlock_core` with the
 // other importers.
 //
@@ -84,7 +84,7 @@ class CxfException implements Exception {
   final String? detail;
 
   String get message => switch (problem) {
-    CxfProblem.tooLarge => 'The export is larger than Kemlock reads',
+    CxfProblem.tooLarge => 'The export is larger than Klavidor reads',
     CxfProblem.notJson => 'The export is not JSON',
     CxfProblem.notCxf => 'The export is not a Credential Exchange payload',
     CxfProblem.noVersion => 'The export has no Credential Exchange version',
@@ -255,7 +255,7 @@ class CxfItem {
   /// The scope's URLs, at most [cxfMaxUrlsPerScope].
   final List<String> urls;
 
-  /// How many Android apps the scope names; Kemlock keeps none of them.
+  /// How many Android apps the scope names; Klavidor keeps none of them.
   final int androidApps;
   final List<CxfCredential> credentials;
   final List<String> tags;
@@ -403,7 +403,7 @@ final class CxfTotp extends CxfCredential {
   String get type => 'totp';
 }
 
-/// The WebAuthn extensions a passkey came with. Kemlock's authenticator
+/// The WebAuthn extensions a passkey came with. Klavidor's authenticator
 /// serves none of them, so a reader only needs to know they were there.
 class CxfFido2Extensions {
   const CxfFido2Extensions({this.hmacCredentials = false, this.credBlob = false, this.largeBlob = false, this.payments = false});
@@ -467,7 +467,7 @@ final class CxfSshKey extends CxfCredential {
   String toString() => 'CxfSshKey($keyType)';
 }
 
-/// A credential of a type the format defines and Kemlock doesn't keep:
+/// A credential of a type the format defines and Klavidor doesn't keep:
 /// `file`, `wifi`, `api-key`, `generated-password` and `item-reference`.
 /// [name] is a file's name.
 final class CxfUnsupported extends CxfCredential {

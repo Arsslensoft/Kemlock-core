@@ -1,4 +1,4 @@
-// Duplicate tags, `docs/crypto.md` "Duplicate tags" in the Kemlock server
+// Duplicate tags, `docs/crypto.md` "Duplicate tags" in the Klavidor server
 // repository:
 //
 //   dedup key = HKDF(ikm = user key or space key, salt = absent,

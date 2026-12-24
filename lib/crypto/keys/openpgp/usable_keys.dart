@@ -215,7 +215,7 @@ class PgpCertificate {
       case 27 || 30 || 31:
         break;
       case 19 when packet.name == 'nistp256' || packet.name == 'nistp384':
-        // Only a key on a card signs so: Kemlock keeps no NIST secret
+        // Only a key on a card signs so: Klavidor keeps no NIST secret
         break;
       default:
         throw PgpException(PgpProblem.unsupported, detail: packet.name, fingerprint: fingerprintHex);

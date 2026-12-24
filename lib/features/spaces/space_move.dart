@@ -1,4 +1,4 @@
-// Moving a WebDAV space to Kemlock Server, and closing its WebDAV copy (docs/plans/add-server-spaces.md, design 7, tasks 8.1
+// Moving a WebDAV space to Klavidor Server, and closing its WebDAV copy (docs/plans/add-server-spaces.md, design 7, tasks 8.1
 // and 8.4). What a screen needs of it comes in through [SpaceMover], so the Spaces sheet gets the open vault's connection and
 // keys, and a test gives it a fake.
 //

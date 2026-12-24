@@ -176,7 +176,7 @@ class FastmailForwarder extends Forwarder {
             {
               'accountId': accountId,
               'create': {
-                _createId: {'state': 'enabled', 'forDomain': ?origin, 'description': request.host ?? 'Kemlock', 'emailPrefix': ''},
+                _createId: {'state': 'enabled', 'forDomain': ?origin, 'description': request.host ?? 'Klavidor', 'emailPrefix': ''},
               },
             },
             '0',

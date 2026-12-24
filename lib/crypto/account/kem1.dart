@@ -148,7 +148,7 @@ void _checkKind(String kind) {
   if (!isValidKind(kind)) throw ArgumentError.value(kind, 'kind', 'must be 1 to 64 bytes of [a-z0-9_-]');
 }
 
-/// An item as the Kemlock API carries it, for `format` "kem1":
+/// An item as the Klavidor API carries it, for `format` "kem1":
 ///
 /// ```json
 /// { "id": "…uuid…", "owner": "user:…uuid…", "kind": "login", "format": "kem1",

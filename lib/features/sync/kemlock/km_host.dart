@@ -85,7 +85,7 @@ Future<void> kmKeepAccount(KmVaultValues values, KmAccount account) => values.sa
 /// The session the server ended, with why: kept sealed so the next runs say so without asking.
 const endedKey = 'ended';
 
-/// Runs Kemlock Server sync for the open vault.
+/// Runs Klavidor Server sync for the open vault.
 class KmHost implements KemlockBackend {
   KmHost({
     required this.values,

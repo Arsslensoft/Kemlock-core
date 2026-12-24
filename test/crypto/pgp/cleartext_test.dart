@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// Clear-signed text: GnuPG's and RFC 9580's read, and Kemlock's own
+// Clear-signed text: GnuPG's and RFC 9580's read, and Klavidor's own
 // written and read back.
 
 import 'dart:convert';
@@ -179,7 +179,7 @@ void main() {
       });
     }
 
-    test('one changed letter of what Kemlock signed is bad', () async {
+    test('one changed letter of what Klavidor signed is bad', () async {
       final signed = await clearsign('pay Ada 10\nthanks');
       expect((await _verify(signed.replaceFirst('10', '90'), [Keys.edPublic])).signatures.single.verdict, SignatureVerdict.bad);
     });

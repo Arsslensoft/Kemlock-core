@@ -1,24 +1,24 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/kemlock-wordmark-dark.svg">
-    <img alt="Kemlock" src=".github/assets/kemlock-wordmark-light.svg" width="360">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/klavidor-wordmark-dark.svg">
+    <img alt="Klavidor" src=".github/assets/klavidor-wordmark-light.svg" width="360">
   </picture>
 </p>
 
-<h3 align="center">Kemlock-core</h3>
+<h3 align="center">Klavidor-core</h3>
 
 <p align="center">
-  The pure-Dart core that the Kemlock app and the Kemlock browser extension share.
+  The pure-Dart core that the Klavidor app and the Klavidor browser extension share.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="Licence: AGPL-3.0-only" src="https://img.shields.io/badge/licence-AGPL--3.0--only-blue"></a>
-  <a href="https://github.com/Arsslensoft/Kemlock-core/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Arsslensoft/Kemlock-core?display_name=tag&include_prereleases"></a>
+  <a href="https://github.com/Arsslensoft/Klavidor-core/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Arsslensoft/Klavidor-core?display_name=tag&include_prereleases"></a>
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
   <br>
-  <a href="https://github.com/Arsslensoft/Kemlock-core/actions/workflows/checks.yml"><img alt="Checks" src="https://github.com/Arsslensoft/Kemlock-core/actions/workflows/checks.yml/badge.svg"></a>
-  <a href="https://github.com/Arsslensoft/Kemlock-core/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/Arsslensoft/Kemlock-core/actions/workflows/codeql.yml/badge.svg"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/Arsslensoft/Kemlock-core"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/Arsslensoft/Kemlock-core/badge"></a>
+  <a href="https://github.com/Arsslensoft/Klavidor-core/actions/workflows/checks.yml"><img alt="Checks" src="https://github.com/Arsslensoft/Klavidor-core/actions/workflows/checks.yml/badge.svg"></a>
+  <a href="https://github.com/Arsslensoft/Klavidor-core/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/Arsslensoft/Klavidor-core/actions/workflows/codeql.yml/badge.svg"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/Arsslensoft/Klavidor-core"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/Arsslensoft/Klavidor-core/badge"></a>
   <a href="https://www.bestpractices.dev/projects/17111"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/17111/badge"></a>
   <br>
   <img alt="Dart 3.13" src="https://img.shields.io/badge/Dart-3.13-0175C2?logo=dart&logoColor=white">
@@ -32,18 +32,20 @@
   <a href="#checks">Checks</a> ·
   <a href="#releases">Releases</a> ·
   <a href="#the-byte-format-rule">Byte formats</a> ·
-  <a href="https://github.com/Arsslensoft/Kemlock-browser">Browser extension</a> ·
-  <a href="https://github.com/Arsslensoft/Kemlock">Kemlock app</a> ·
-  <a href="https://github.com/Arsslensoft/Kemlock-Server">Kemlock Server</a>
+  <a href="https://github.com/Arsslensoft/Klavidor-browser">Browser extension</a> ·
+  <a href="https://github.com/Arsslensoft/Klavidor">Klavidor app</a> ·
+  <a href="https://github.com/Arsslensoft/Klavidor-Server">Klavidor Server</a>
 </p>
 
 ---
 
-Kemlock is a post-quantum encrypted authenticator and password manager. Kemlock-core is the part of
+The project was called Kemlock until December 2026. The package name, the code and the stored formats keep the old name.
+
+Klavidor is a post-quantum encrypted authenticator and password manager. Klavidor-core is the part of
 it that has no screen: the code that keeps a vault safe and in sync, written once in Dart with no
 Flutter in it.
 
-> **In development.** The code moved in from the Kemlock app on 23 November 2026, at the paths it
+> **In development.** The code moved in from the Klavidor app on 23 November 2026, at the paths it
 > had under the app's `lib/`, so `package:kemlock_core/crypto/ml_kem.dart` is the app's old
 > `lib/crypto/ml_kem.dart`. Each of those app files now exports its file from here.
 
@@ -51,7 +53,7 @@ Flutter in it.
 
 - 🔐 **Crypto**: ML-KEM-1024 and ML-DSA, scrypt, AES-GCM, OPAQUE and the account crypto.
 - 🗄️ **The vault**: its models and its store.
-- 🔄 **Sync engines** for WebDAV and Kemlock Server, and the one-way move from Vaultwarden.
+- 🔄 **Sync engines** for WebDAV and Klavidor Server, and the one-way move from Vaultwarden.
 - 🔢 **One-time codes** (OTP) and the **password generator**.
 - 🌐 **Site matching**: which login or code belongs to which website.
 
@@ -59,9 +61,9 @@ Flutter in it.
 
 Two programs depend on it:
 
-- The [Kemlock app](https://github.com/Arsslensoft/Kemlock) for iOS and Android, a Flutter app that
+- The [Klavidor app](https://github.com/Arsslensoft/Klavidor) for iOS and Android, a Flutter app that
   runs the package on the Dart VM. Its repository is private for now.
-- The [Kemlock browser extension](https://github.com/Arsslensoft/Kemlock-browser) for Chrome, Edge
+- The [Klavidor browser extension](https://github.com/Arsslensoft/Klavidor-browser) for Chrome, Edge
   and Firefox, which compiles the package to WebAssembly with dart2wasm.
 
 So the code is pure Dart, with no Flutter and no `dart:ui`, and what reaches the extension has no
@@ -76,11 +78,11 @@ is the same on any day. In `pubspec.yaml`:
 dependencies:
   kemlock_core:
     git:
-      url: https://github.com/Arsslensoft/Kemlock-core.git
+      url: https://github.com/Arsslensoft/Klavidor-core.git
       ref: <the full 40-character commit SHA>
 ```
 
-Each [release](https://github.com/Arsslensoft/Kemlock-core/releases) names the commit to pin in its
+Each [release](https://github.com/Arsslensoft/Klavidor-core/releases) names the commit to pin in its
 notes. Use the full SHA, not a branch or a tag: a tag can be moved, a commit cannot. Then
 `import 'package:kemlock_core/kemlock_core.dart';`.
 
@@ -117,7 +119,7 @@ SHA to pin.
 
 ## The byte-format rule
 
-The formats that other versions of Kemlock read (the vault, exports, sync files, `kem1`, manifests,
+The formats that other versions of Klavidor read (the vault, exports, sync files, `kem1`, manifests,
 OPAQUE messages, the account crypto) stay byte for byte what they were, or vaults and backups
 already on people's devices stop opening. The test vectors and fixtures in `test/fixtures/` are what older versions wrote: they are never regenerated
 or edited, and a change to a format comes
@@ -132,4 +134,4 @@ crypto lives here, so a report about it matters most. Every commit is signed off
 
 ## Licence
 
-Kemlock-core is free software under the [GNU Affero General Public License v3.0 only](LICENSE).
+Klavidor-core is free software under the [GNU Affero General Public License v3.0 only](LICENSE).

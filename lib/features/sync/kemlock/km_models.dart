@@ -1,4 +1,4 @@
-/// Where a vault syncs with Kemlock Server, as the settings keep it
+/// Where a vault syncs with Klavidor Server, as the settings keep it
 /// (`SyncSettings.kemlock`). Like the other settings classes, each keeps the
 /// keys it doesn't know and writes them back, so a later version's members
 /// survive a round trip through this one.
@@ -55,7 +55,7 @@ class KemlockServer {
   String toString() => 'KemlockServer($url, $role)';
 }
 
-/// Where the vault's own entries sync in Kemlock Server: the account, the
+/// Where the vault's own entries sync in Klavidor Server: the account, the
 /// vault's server list and this phone's device id. The tokens and the
 /// account's keys are not here: they are sealed apart (`km_session.dart`).
 class KemlockTarget {

@@ -1,4 +1,4 @@
-// A space on Kemlock Server as one more scope of the sync engine (docs/plans/add-server-spaces.md,
+// A space on Klavidor Server as one more scope of the sync engine (docs/plans/add-server-spaces.md,
 // design 8 and task 4.1). A run for one space:
 //
 // 1. fetches the space's chain and verifies it against the head this device accepted

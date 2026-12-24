@@ -1,4 +1,4 @@
-/// Making an account on a Kemlock Server, from a phone or the browser extension (`docs/crypto.md` "Master key" and
+/// Making an account on a Klavidor Server, from a phone or the browser extension (`docs/crypto.md` "Master key" and
 /// "The root key", and the web vault's `registerAccount`): the master key from the password, OPAQUE's registration in
 /// two requests, a new root key wrapped under the password, and the account's key pairs, bundle and sealed private
 /// keys, all sent by `POST /kem/v1/accounts/register/finish`. The password goes nowhere but into the key derivation.

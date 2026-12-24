@@ -19,7 +19,7 @@ String sendLink(Uri server, List<int> sendId, List<int> linkKey) {
   return '$server/#/send/${sendAccessId(sendId)}/${b64urlEncode(linkKey)}';
 }
 
-/// A Kemlock Send link: where to ask ([server], with its path), which Send, and the key that opens it.
+/// A Klavidor Send link: where to ask ([server], with its path), which Send, and the key that opens it.
 final class SendLink {
   SendLink({required this.server, required List<int> sendId, required List<int> key})
     : sendId = Uint8List.fromList(requireLength(sendId, 16, 'a send id')),

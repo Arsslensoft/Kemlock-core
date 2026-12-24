@@ -94,7 +94,7 @@ void main() {
       expect(preview.accounts, hasLength(1));
     });
 
-    test('leaves a Kemlock export archive to the Kemlock reader, and refuses a zip of nothing it knows', () {
+    test('leaves a Klavidor export archive to the Klavidor reader, and refuses a zip of nothing it knows', () {
       expect(() => openImportFile(_zip({'readme.txt': 'hello'})), _problem(ImportProblem.archive));
       final opened = openImportFile(File('test/fixtures/vault-items/export-archive.zip').readAsBytesSync());
       expect(opened.archive, isNotNull);
@@ -102,7 +102,7 @@ void main() {
   });
 
   group('foreignArchiveText', () {
-    test("hands over another manager's data, and nothing for a Kemlock archive, a zip it does not know or a file that is no zip", () {
+    test("hands over another manager's data, and nothing for a Klavidor archive, a zip it does not know or a file that is no zip", () {
       expect(foreignArchiveText(_zip({'export.data': '{"accounts":[]}', 'files/a.png': 'x'})), '{"accounts":[]}');
       expect(foreignArchiveText(File('test/fixtures/vault-items/export-archive.zip').readAsBytesSync()), isNull);
       expect(foreignArchiveText(_zip({'readme.txt': 'hello'})), isNull);

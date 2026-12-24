@@ -1,4 +1,4 @@
-// Sends, from `docs/crypto.md` "Sends" in the Kemlock server repository. A
+// Sends, from `docs/crypto.md` "Sends" in the Klavidor server repository. A
 // Send shares a note or a file through a link whose key `K` is only ever in
 // the link's fragment, so the server holds ciphertext and can't open it.
 //

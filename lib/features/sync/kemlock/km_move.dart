@@ -13,10 +13,10 @@
 /// 4. `check`: [KmMoveCheck] signs one manifest and reads the vault back;
 /// 5. `oldStore`: [KmMoveOldStore] leaves the Vaultwarden home or the WebDAV file as it is.
 ///
-/// Nothing is written to the Kemlock API before the first request of step 2, and nothing changes in the
+/// Nothing is written to the Klavidor API before the first request of step 2, and nothing changes in the
 /// old store before step 5. A failed check returns the record to step 2 with what to send again. While a
 /// move is unfinished ([kmMoveUnfinished]) the scheduler runs no sync of the vault's own entries; spaces
-/// keep syncing, and edits on the phone wait for the first Kemlock sync.
+/// keep syncing, and edits on the phone wait for the first Klavidor sync.
 ///
 /// Pure Dart, no Flutter.
 library;
@@ -58,14 +58,14 @@ class KmMoveOutcome {
   /// The record as it stands: `done` when the move finished.
   final KmMoveRecord record;
 
-  /// The read-back's cache, for the first Kemlock sync to start from; null when this run began after the
+  /// The read-back's cache, for the first Klavidor sync to start from; null when this run began after the
   /// check (a resumed move), which the first sync reads again.
   final KmCache? cache;
 
   /// What happened to the old store, when this run reached it.
   final KmOldStoreResult? oldStore;
 
-  /// Entries left because the server holds their item deleted: the first Kemlock sync decides them.
+  /// Entries left because the server holds their item deleted: the first Klavidor sync decides them.
   final List<String> skipped;
 }
 
@@ -198,7 +198,7 @@ class KmMoveRunner {
   int get _now => clock().millisecondsSinceEpoch;
 
   /// Runs the move from where its record stands, or from the start. Throws what a step throws: the old
-  /// engine's own errors from the first step, a `KmError` or `KmSyncError` from the Kemlock API, and a
+  /// engine's own errors from the first step, a `KmError` or `KmSyncError` from the Klavidor API, and a
   /// [KmMoveError] for a file that is missing, an item that can't be read or a check that failed. The record
   /// says where the next run resumes.
   Future<KmMoveOutcome> run({RemovalChoice? choice}) async {

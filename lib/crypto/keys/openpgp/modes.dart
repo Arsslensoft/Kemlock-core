@@ -780,5 +780,5 @@ class Seipd2Writer implements ByteSink {
   }
 }
 
-/// The chunk size octet Kemlock writes: 10, chunks of 64 KiB.
+/// The chunk size octet Klavidor writes: 10, chunks of 64 KiB.
 const defaultAeadChunkOctet = 10;

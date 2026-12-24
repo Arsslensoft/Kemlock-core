@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// Keys, notes and passkeys in what Kemlock writes inside Vaultwarden items:
+// Keys, notes and passkeys in what Kemlock wrote inside Vaultwarden items:
 // sealed values and plain fields hold every kind, and give each back as it
 // went in, unknown keys included.
 import 'package:kemlock_core/crypto/bytes.dart';

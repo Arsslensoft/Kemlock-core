@@ -101,7 +101,7 @@ void main() {
       expect(a, isNot(b));
     });
 
-    test('the key Kemlock wrote that `openssl pkey` opened (NOTES.md)', () async {
+    test('the key Klavidor wrote that `openssl pkey` opened (NOTES.md)', () async {
       final key = await readPrivateKey(keyFixtureText('kemlock/p256.pbes2.pem'), passphrase: _passphrase);
       expect(key.private, keyFixture('openssl/p256.pkcs8.der'));
     });

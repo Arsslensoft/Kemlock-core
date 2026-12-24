@@ -222,7 +222,7 @@ final class MergeChoices {
   bool _joins(DedupItem item) => kept.slot == vaultSlot || item.slot == kept.slot;
 
   /// What only the copies that go hold, and the item that stays won't: what a shared item doesn't take from another place, what
-  /// a view-only one can't take, and the codes that lose their login. [codes] are the vault's, and [account] is the Kemlock
+  /// a view-only one can't take, and the codes that lose their login. [codes] are the vault's, and [account] is the Klavidor
   /// Server account's user owner, which a link may name a legacy entry by. A field that differs and is offered as a choice is
   /// not counted.
   MergeLeftOut leftOut({required Iterable<OtpAccount> codes, Owner? account}) {
@@ -373,7 +373,7 @@ final class MergeChoices {
 
   /// What the merge does to the links and custom fields of the vault [lists] hold (`relinkForMerge`): the item that results with the
   /// links and fields of the items that go joined to its own, and the other entries that named one of them now naming it. [account]
-  /// is the Kemlock Server account's user owner. The kept item is [merged] (`MergeRelink.kept`), so save that one, the entries in
+  /// is the Klavidor Server account's user owner. The kept item is [merged] (`MergeRelink.kept`), so save that one, the entries in
   /// `MergeRelink.others`, and delete the [removed]; a merge record keeps `MergeRelink.undo` ([MergeRecord.relinkUndo]).
   MergeRelink relink(Lists lists, {required int now, Owner? account}) => relinkForMerge(
     lists,

@@ -1,4 +1,4 @@
-// The other password managers' exports: telling what a file is, and reading it into Kemlock's items. `importers.dart` reads the
+// The other password managers' exports: telling what a file is, and reading it into Klavidor's items. `importers.dart` reads the
 // authenticators' exports and the Credential Exchange; this reads the managers that hold logins, cards, identities and notes:
 //
 // | Source | File | Read by |

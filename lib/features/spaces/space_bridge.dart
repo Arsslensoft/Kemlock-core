@@ -1,4 +1,4 @@
-// A WebDAV space that moved to Kemlock Server, as this phone keeps it (docs/plans/add-server-spaces.md, design 7 and
+// A WebDAV space that moved to Klavidor Server, as this phone keeps it (docs/plans/add-server-spaces.md, design 7 and
 // tasks 8.1 to 8.4). The space keeps its WebDAV id and its place in the settings; what changes is where it syncs, and that
 // is the [SpaceOnServer] note in the space's settings entry, under the key [spaceOnServerKey]. It lives with the settings, in
 // the vault's sealed store, and never in the space's WebDAV file or in an invite, which stay byte for byte what the app has
@@ -44,7 +44,7 @@ import '../sync/kemlock/km_kinds.dart';
 import '../sync/sync.dart' show Space;
 import 'space_state.dart';
 
-/// The key of a space's settings entry that holds the [SpaceOnServer] note. Builds from before Kemlock Server spaces keep
+/// The key of a space's settings entry that holds the [SpaceOnServer] note. Builds from before Klavidor Server spaces keep
 /// it as a key they don't know.
 const spaceOnServerKey = 'server';
 
@@ -89,7 +89,7 @@ enum SpaceCopyClosed {
   left,
 }
 
-/// What this phone knows of a space that has a Kemlock Server copy.
+/// What this phone knows of a space that has a Klavidor Server copy.
 class SpaceOnServer {
   const SpaceOnServer({
     required this.state,
@@ -186,7 +186,7 @@ class SpaceOnServer {
   String toString() => 'SpaceOnServer(${toJson()})';
 }
 
-/// The note a space's settings entry keeps about its Kemlock Server copy, or null for a space that has none.
+/// The note a space's settings entry keeps about its Klavidor Server copy, or null for a space that has none.
 extension SpaceOnServerNote on Space {
   SpaceOnServer? get onServer => SpaceOnServer.read(extra[spaceOnServerKey]);
 

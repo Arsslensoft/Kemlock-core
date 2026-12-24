@@ -11,7 +11,7 @@ const noteTextLimit = 10000;
 /// reads a picked file into memory before it is encrypted.
 const attachmentSizeLimit = 50 * 1024 * 1024;
 
-/// The largest attached file that is opened and synced: Kemlock Server's limit,
+/// The largest attached file that is opened and synced: Klavidor Server's limit,
 /// which the web vault attaches up to.
 const attachmentReadLimit = 100 * 1024 * 1024;
 
@@ -124,7 +124,7 @@ class NoteAttachment {
 }
 
 /// What a note that keeps a security key's PIV management key holds for
-/// Kemlock to find it again (openspec: add-piv-management, design decision
+/// Klavidor to find it again (openspec: add-piv-management, design decision
 /// 10): which security key it is for, the key's kind and the key itself.
 /// The person reads the same in the note's text, which they may edit.
 class NotePivKey {
@@ -263,7 +263,7 @@ class SecureNote implements Trashable<SecureNote> {
   /// an entry a later version wrote is never lost; [files] doesn't hold them.
   final List<({int at, Object? raw})> unreadAttachments;
 
-  /// Present only on a note Kemlock made to keep a security key's
+  /// Present only on a note Klavidor made to keep a security key's
   /// management key.
   final NotePivKey? piv;
 

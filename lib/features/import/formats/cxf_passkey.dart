@@ -1,7 +1,7 @@
-// A Credential Exchange passkey as Kemlock keeps it (the
+// A Credential Exchange passkey as Klavidor keeps it (the
 // add-credential-exchange plan, design decision 4 "Passkeys").
 //
-// Kemlock's authenticator signs ES256 only, so the PKCS#8
+// Klavidor's authenticator signs ES256 only, so the PKCS#8
 // `AlgorithmIdentifier` decides: `id-ecPublicKey` on `prime256v1` is kept;
 // Ed25519, RSA, P-384 and anything else are skipped and named. Pure Dart,
 // like the reader.

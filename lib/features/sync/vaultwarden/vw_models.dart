@@ -12,7 +12,7 @@ import '../sync_crypto.dart' show Kdf;
 
 /// How a home keeps its entries.
 enum VaultwardenMode {
-  /// Encrypted again under a key only Kemlock has.
+  /// Encrypted again under a key only Klavidor has.
   sealed,
 
   /// As ordinary Vaultwarden logins and notes.

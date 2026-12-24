@@ -1,4 +1,4 @@
-/// Reading a vault's own entries out of a home in a Vaultwarden account, for the move to Kemlock Server. It only
+/// Reading a vault's own entries out of a home in a Vaultwarden account, for the move to Klavidor Server. It only
 /// reads: nothing is written, trashed or deleted on the Vaultwarden server.
 ///
 /// A run:

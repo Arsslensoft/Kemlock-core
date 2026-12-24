@@ -1,7 +1,7 @@
-/// What Kemlock wrote inside Vaultwarden items, which the move reads: the fixtures in test/fixtures/vaultwarden pin
+/// What Klavidor wrote inside Vaultwarden items, which the move reads: the fixtures in test/fixtures/vaultwarden pin
 /// them.
 ///
-/// Every item Kemlock claims carries a hidden custom field named [fieldName]:
+/// Every item Klavidor claims carries a hidden custom field named [fieldName]:
 ///
 /// - the *home* note's holds a [HomeNote], the JSON that says how a home
 ///   keeps its entries and, sealed, the passphrase's salt;
@@ -35,7 +35,7 @@ import '../../../models/vault_key.dart';
 import '../sync_merge.dart' show canonical;
 import 'vw_models.dart';
 
-/// The hidden field on every item Kemlock claims.
+/// The hidden field on every item Klavidor claims.
 const fieldName = 'Kemlock';
 
 /// What a list of backup codes is called in Vaultwarden: "GitHub backup codes".
@@ -185,8 +185,8 @@ Future<Object> openSealedEntry(String text, Uint8List key) async {
 // ─── Plain entries ───────────────────────────────────────────────────────────
 
 /// A plain entry's field: the entry as the vault keeps it, which home it
-/// belongs to, whether Kemlock made the item ([own]) or the user's own login
-/// holds its code (linked), and a hash of what Kemlock last wrote to the
+/// belongs to, whether Klavidor made the item ([own]) or the user's own login
+/// holds its code (linked), and a hash of what Klavidor last wrote to the
 /// item's own values ([sum]), which tells an edit made in Bitwarden.
 class PlainField {
   const PlainField({required this.home, required this.own, required this.sum, required this.entry, this.extra = const {}});
@@ -225,7 +225,7 @@ class PlainField {
 
   EntryKind get kind => EntryKind.of(entry);
 
-  /// The sum of the URIs after the first as Kemlock last saw them (see [urisSum]), kept in
+  /// The sum of the URIs after the first as Klavidor last saw them (see [urisSum]), kept in
   /// [extra]: only an item whose code has websites of its own carries one, and builds from
   /// before it keep it with the other keys they don't know. Null for any other.
   String? get uriSum => asOptionalString(extra['uriSum']);
@@ -252,12 +252,12 @@ SealedHeader? plainHeader(String text) {
   return (home: home, id: id);
 }
 
-/// The hash of an item's own values as Kemlock wrote them: the first 16 bytes
+/// The hash of an item's own values as Klavidor wrote them: the first 16 bytes
 /// of the SHA-256 of their canonical JSON, base64.
 String valuesSum(Map<String, Object?> values) => b64(sha256.convert(utf8.encode(canonical(values))).bytes.sublist(0, 16));
 
 /// The hash of the URIs after the first of a code's item, with their rule numbers, as
-/// Kemlock saw them after its last write: [valuesSum] of their canonical JSON. A URI
+/// Klavidor saw them after its last write: [valuesSum] of their canonical JSON. A URI
 /// edited in another app makes it differ.
 String urisSum(Iterable<({String uri, int? match})> uris) => valuesSum({
   'uris': [

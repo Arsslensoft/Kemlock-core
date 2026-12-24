@@ -1,4 +1,4 @@
-/// Just enough of the Kemlock API, `/kem/v1`, for sync: the server's config,
+/// Just enough of the Klavidor API, `/kem/v1`, for sync: the server's config,
 /// refreshing a token, the delta by cursor, the checked batch of writes, the
 /// manifest and the files of notes. Written by hand
 /// (add-kemlock-server-sync, owner decision 9), against the shapes in
@@ -45,7 +45,7 @@ enum KmProblem {
   /// The address isn't https, which would send the sign-in in the clear.
   insecure,
 
-  /// The address isn't a URL, or no Kemlock Server answers there.
+  /// The address isn't a URL, or no Klavidor Server answers there.
   address,
 
   /// The server didn't accept the credentials, or the access token.
@@ -166,7 +166,7 @@ class KmError implements Exception {
 
   @override
   String toString() =>
-      'Kemlock ${problem.name}${handshakeFailed ? ' (handshake)' : ''}${status != 0 ? ' ($status)' : ''}${message != null ? ': $message' : ''}';
+      'Klavidor ${problem.name}${handshakeFailed ? ' (handshake)' : ''}${status != 0 ? ' ($status)' : ''}${message != null ? ': $message' : ''}';
 }
 
 /// The problem the server answers a siblings resolve with when the merged head was already sent to another server.
@@ -678,7 +678,7 @@ class KmFileStart {
   final bool presigned;
 }
 
-/// Talks to Kemlock servers through [client], which tests replace with a
+/// Talks to Klavidor servers through [client], which tests replace with a
 /// `MockClient`, and which pins a certificate when setup asked for it.
 class KmApi {
   KmApi(
@@ -736,7 +736,7 @@ class KmApi {
 
   // ─── Before signing in ─────────────────────────────────────────────────
 
-  /// The server's `/kem/v1/config`. Throws an `address` [KmError] when what answers isn't a Kemlock
+  /// The server's `/kem/v1/config`. Throws an `address` [KmError] when what answers isn't a Klavidor
   /// Server that speaks `v1`. With [vaults] (`user:<uuid>`, at most 32) it also reads the servers of those the
   /// server federates; the route is public, so no proof is sent.
   Future<KmConfig> config(Uri server, {List<String> vaults = const []}) async {
@@ -1178,7 +1178,7 @@ class KmApi {
   }) async {
     for (var attempt = 0; ; attempt++) {
       // A redirect is never followed: it would take the phone, and its credentials, wherever the server
-      // said, another host or plain http. The Kemlock API needs none; one is the server's error.
+      // said, another host or plain http. The Klavidor API needs none; one is the server's error.
       final request = http.Request(method, url)
         ..followRedirects = false
         ..headers['Accept'] = accept;

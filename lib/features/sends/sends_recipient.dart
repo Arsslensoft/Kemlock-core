@@ -1,7 +1,7 @@
 /// Opening a Send as a recipient, with no account (`docs/plans/add-sends.md`, designs 7 and 8). The public routes take
-/// no token and no proof of device, so this needs neither a Kemlock Server sign-in nor sync, only a link.
+/// no token and no proof of device, so this needs neither a Klavidor Server sign-in nor sync, only a link.
 ///
-/// - The client is the app's gated one, made through the Kemlock client factory with no pin: system trust only, as a
+/// - The client is the app's gated one, made through the Klavidor client factory with no pin: system trust only, as a
 ///   recipient has never seen the server. Offline mode refuses it, and a link that isn't https is refused before any
 ///   request.
 /// - The link's key goes into no request, header, error or log: [SendsRecipient] hands the server the access id, and

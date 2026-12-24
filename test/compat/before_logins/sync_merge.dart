@@ -228,7 +228,7 @@ Lists scopeLists(Lists lists, String? scope) => Lists(
 /// two, the winner preferred, and an `updatedAt` one millisecond after its
 /// own, so it wins the merge. Two phones that combine the same pair on
 /// their own then make the same entry, stamp and all, and a phone with an
-/// older Kemlock, which keeps the later copy whole, takes it. A winner
+/// older Klavidor, which keeps the later copy whole, takes it. A winner
 /// whose halves do not read gives way to the other copy the same way.
 /// Keys of other kinds, and of two primary keys, merge as before. Every
 /// other list of [local] comes back as it was: a contact's two copies are

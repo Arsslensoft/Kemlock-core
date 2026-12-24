@@ -4,7 +4,7 @@
 ///
 /// A plain home keeps a note's file as the plain file under Bitwarden's attachment key, and a sealed one
 /// as the sealed bytes; the phone's attachment store holds `KMA1` either way (the old store's run fetched
-/// what the phone lacked), so a file the Kemlock API holds is always the phone's own `KMA1` bytes.
+/// what the phone lacked), so a file the Klavidor API holds is always the phone's own `KMA1` bytes.
 ///
 /// For each note, in the order of the plan:
 ///

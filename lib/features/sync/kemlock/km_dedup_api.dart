@@ -1,4 +1,4 @@
-/// The duplicate cleaner's routes of the Kemlock API (add-duplicate-cleaner, task group 7), written against the
+/// The duplicate cleaner's routes of the Klavidor API (add-duplicate-cleaner, task group 7), written against the
 /// server's `crates/kemlock-api-kem/src/routes/duplicates.rs`:
 ///
 /// - `GET` and `PUT /kem/v1/duplicates/settings?owner=`: whether server matching is on for an owner

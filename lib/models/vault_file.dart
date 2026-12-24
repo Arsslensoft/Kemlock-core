@@ -3,7 +3,7 @@ import 'json.dart';
 import 'secure_note.dart' show NoteAttachment;
 import 'trash.dart';
 
-/// A File item (Kemlock Server kind `file`): one encrypted file and what names it. The file is stored apart from the
+/// A File item (Klavidor Server kind `file`): one encrypted file and what names it. The file is stored apart from the
 /// vault as a `KMA1` file under its own key, which [file] holds, exactly as a note's attachment is
 /// (`NoteAttachment`). The item holds no custom fields and no attachments. Keys it doesn't know are kept in [extra] and
 /// written back.

@@ -71,7 +71,7 @@ class SiteMatcher {
 ///   either one dismisses it.
 /// - [cards], [identities] and [keys] are the items with an expiry; each that has one becomes an `expiring` entry (`cardExpiresAt`,
 ///   `identityExpiry` and `keyExpiry` say when). Their dismissals are the item's own `healthIgnore`, and [deviceIgnores] by item id.
-/// - [account] is the Kemlock Server account's user owner, for links to an entry whose id is not a UUID (`linkIdOf`).
+/// - [account] is the Klavidor Server account's user owner, for links to an entry whose id is not a UUID (`linkIdOf`).
 ///
 /// A login linked to a code (`accountId`, or a two-way link with an OTP account) has a code; one linked to a passkey lists it. The
 /// legacy `codeWarning: false` becomes a dismissal of `noTwoStep`.

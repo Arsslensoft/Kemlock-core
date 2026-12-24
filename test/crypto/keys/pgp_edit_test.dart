@@ -2,7 +2,7 @@
 library;
 
 // Changing a PGP key (openspec: add-pgp-key-editing): each change on keys
-// GnuPG, Sequoia and Kemlock made, with a fixed clock. tool/keys/gnupg_check.sh
+// GnuPG, Sequoia and Klavidor made, with a fixed clock. tool/keys/gnupg_check.sh
 // imports the results into GnuPG.
 
 import 'dart:convert';
@@ -78,7 +78,7 @@ Future<PgpKeyInfo> _expectChanged(Uint8List before, Uint8List after) async {
 
 void main() {
   group('what can be changed', () {
-    test('keys GnuPG, Sequoia and Kemlock made, protected or not', () {
+    test('keys GnuPG, Sequoia and Klavidor made, protected or not', () {
       for (final path in [_signing, _rsa, _protected, _direct, 'kemlock/pgp-ed25519.unprotected.asc', 'kemlock/pgp-rsa4096.secret.asc']) {
         expect(editRefusal(_key(path)), isNull, reason: path);
       }
@@ -529,7 +529,7 @@ void main() {
       ]) {
         expect(editRefusal(_key(path)), isNull, reason: path);
       }
-      // RFC 9980's SLH-DSA key is of a kind Kemlock does not sign with
+      // RFC 9980's SLH-DSA key is of a kind Klavidor does not sign with
       final a5 = editRefusal(_key('rfc9980/a5-secret.asc'));
       expect((a5?.block, a5?.detail), (PgpEditBlock.algorithm, 'SLH-DSA-SHAKE-128s'));
     });
@@ -619,7 +619,7 @@ void main() {
       return (before, after, info.subkeys.last);
     }
 
-    /// A message Kemlock encrypts to [key] at [now], opened by [key].
+    /// A message Klavidor encrypts to [key] at [now], opened by [key].
     Future<pgp.PgpDecrypted> roundTrip(Uint8List key, {String? passphrase}) async {
       final public = (await readPrivateKey(key)).public!;
       final message = await pgp.encrypt(

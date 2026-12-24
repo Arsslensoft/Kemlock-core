@@ -1,7 +1,7 @@
-/// Reading Kemlock's entries out of Vaultwarden items, for the move off Vaultwarden.
+/// Reading Klavidor's entries out of Vaultwarden items, for the move off Vaultwarden.
 ///
 /// [VwReader] goes through a vault's items as `/api/sync` gives them and
-/// finds the homes, and one home's entries: sealed or plain, made by Kemlock
+/// finds the homes, and one home's entries: sealed or plain, made by Klavidor
 /// or linked to the user's own login, or (plain, if asked) picked up from a
 /// login that has a code and no home. It decrypts as little as it can. It
 /// never writes an item.
@@ -60,7 +60,7 @@ class VwCipher {
 
 int? _ms(Object? date) => date is String ? DateTime.tryParse(date)?.millisecondsSinceEpoch : null;
 
-/// What one of Kemlock's items is.
+/// What one of Klavidor's items is.
 sealed class Claim {
   const Claim(this.cipher);
 
@@ -96,7 +96,7 @@ class EntryClaim extends Claim {
   /// How the item keeps it.
   final VaultwardenMode form;
 
-  /// Whether Kemlock made the item. False for a linked or picked-up login, of which only the code is Kemlock's.
+  /// Whether Klavidor made the item. False for a linked or picked-up login, of which only the code is Klavidor's.
   final bool own;
 
   /// The entry, or null when the item no longer holds it ([removedAt]) or it
@@ -109,7 +109,7 @@ class EntryClaim extends Claim {
   /// A login with a code but no home, taken because the home picks them up.
   final bool pickedUp;
 
-  /// Kemlock can't read it: left alone, and out of the merge.
+  /// Klavidor can't read it: left alone, and out of the merge.
   final bool unreadable;
 
   /// Where the `Kemlock` field is in the item's fields; null for a picked-up login.
@@ -170,7 +170,7 @@ class _Scan {
   final String? username;
 }
 
-/// Reads Kemlock's items out of a vault for one account.
+/// Reads Klavidor's items out of a vault for one account.
 class VwReader {
   VwReader(this.userKey);
 
@@ -313,7 +313,7 @@ class VwReader {
     final key = await cipherKey(cipher, userKey);
     final at = cipher.revisionMs;
     if (plain.kind.isLater) {
-      // A key, a note or a passkey: only in the item types Kemlock writes them as
+      // A key, a note or a passkey: only in the item types Klavidor writes them as
       final sshItem = cipher.type == CipherType.sshKey;
       final fits = switch (plain.kind) {
         EntryKind.note => cipher.type == CipherType.secureNote,
@@ -373,7 +373,7 @@ class VwReader {
     return claim(unreadable: true);
   }
 
-  /// [entry], the account of a plain item Kemlock made, with the websites another app
+  /// [entry], the account of a plain item Klavidor made, with the websites another app
   /// gave its URIs (the add-cards-identities-and-websites plan, design decision 9). Only an
   /// item that carries the sum of its URIs ([PlainField.uriSum]) takes anything in: if the
   /// URIs after the first no longer add up to it, they were edited in another app, and they

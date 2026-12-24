@@ -13,7 +13,7 @@
 // Iterated and Salted S2K over SHA-1, and the rest of the list as
 // associated data (gpg-agent's agent/protect.c). GnuPG 2.5.24 protects
 // only the ECC half of the keys it exports and leaves the ML-KEM half in
-// the clear; it reads, and Kemlock writes, both halves protected.
+// the clear; it reads, and Klavidor writes, both halves protected.
 
 import 'dart:convert';
 import 'dart:typed_data';

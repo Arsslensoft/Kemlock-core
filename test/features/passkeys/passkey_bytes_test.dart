@@ -24,7 +24,7 @@ void main() {
   final credentialId = unb64url(credential['credentialId']! as String);
   const rpId = 'webauthn.io';
 
-  test('Kemlock has one AAGUID, which is the fixture’s', () {
+  test('Klavidor has one AAGUID, which is the fixture’s', () {
     expect(kemlockAaguid, fixture['aaguid']);
     expect(kemlockAaguidBytes, hasLength(16));
     expect(kemlockAaguidBytes.first, 0xf8);

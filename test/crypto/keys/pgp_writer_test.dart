@@ -17,7 +17,7 @@ import 'package:test/test.dart';
 
 import 'fixtures.dart';
 
-// kemlock/pgp-*.asc are keys Kemlock generated (tool/keys/write_samples.dart)
+// kemlock/pgp-*.asc are keys Klavidor generated (tool/keys/write_samples.dart)
 // that GnuPG 2.5.24 imported with all signatures good (NOTES.md), and
 // tool/keys/gnupg_check.sh does the same for freshly generated keys.
 
@@ -92,7 +92,7 @@ void main() {
         expect(sub.canSign, isFalse);
         expect(sub.created, info.primary.created);
 
-        // Kemlock's reader checks the signatures, on the secret and the public key.
+        // Klavidor's reader checks the signatures, on the secret and the public key.
         expect(await verifyPgpSelfSignatures(key.private), isTrue);
         expect(await verifyPgpSelfSignatures(key.public!), isTrue);
         // Read back as an import would, the same key.
@@ -129,7 +129,7 @@ void main() {
       expect(await verifyPgpSelfSignatures(_armored(keyFixtureText('rfc9580/v6-locked-secret.asc'))), isTrue);
     });
 
-    test('of the keys Kemlock generated that GnuPG imported (NOTES.md)', () async {
+    test('of the keys Klavidor generated that GnuPG imported (NOTES.md)', () async {
       for (final type in _classic) {
         expect(await verifyPgpSelfSignatures(_armored(keyFixtureText('kemlock/pgp-${type.name}.public.asc'))), isTrue);
         expect(await verifyPgpSelfSignatures(_armored(keyFixtureText('kemlock/pgp-${type.name}.secret.asc'))), isTrue);

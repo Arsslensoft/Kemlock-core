@@ -4,7 +4,7 @@ library;
 // The check step of a move : one manifest signed after the last
 // batch, the vault read back from an empty cursor and compared with what was sent, a missing item or a
 // changed byte failing the check and sent again next time, and a local edit after the copy being no
-// mismatch, against the fake Kemlock Server.
+// mismatch, against the fake Klavidor Server.
 import 'dart:convert';
 import 'dart:typed_data';
 

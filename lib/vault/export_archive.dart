@@ -6,7 +6,7 @@
 /// inside the sealed payload, so nothing is encrypted again and the
 /// archive tells only sizes; in a plain export, the decrypted file at
 /// `files/<attachment id>/<name>`. Unzipped, `export.json` opens in any
-/// version of Kemlock.
+/// version of Klavidor.
 ///
 /// Archives come from anywhere when imported, so reading refuses one with
 /// too many entries, an entry too large or of a name it doesn't expect,

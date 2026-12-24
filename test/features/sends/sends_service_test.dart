@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// Making, listing, editing and deleting Sends over the fake Kemlock server: what the server receives is ciphertext
+// Making, listing, editing and deleting Sends over the fake Klavidor server: what the server receives is ciphertext
 // and the proof of a password, never the link key, the payload key or the plaintext; what it holds opens from a link;
 // and an edit keeps the key, so the old link opens the new text.
 import 'dart:convert';

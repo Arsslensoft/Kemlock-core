@@ -1,4 +1,4 @@
-/// The sealed cache of a Kemlock Server sync, `backmycodes_kemlock_cache`: the
+/// The sealed cache of a Klavidor Server sync, `backmycodes_kemlock_cache`: the
 /// items as this phone last opened them, so a run asks the server only for what
 /// changed since its cursor instead of downloading the whole vault every five
 /// minutes. It holds, per item id, the revision, the kind, the hash of the
@@ -212,7 +212,7 @@ int clampedDeletedAt({int? wire, int? existing, required int seenAt, int? lastEd
   return min(now, max(wire ?? existing ?? seenAt, floor));
 }
 
-/// What a Kemlock Server sync keeps between runs.
+/// What a Klavidor Server sync keeps between runs.
 class KmCache {
   KmCache({
     this.cursor,

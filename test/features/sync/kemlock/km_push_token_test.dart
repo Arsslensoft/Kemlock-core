@@ -118,7 +118,7 @@ void main() {
       final signIn = KmSignIn(
         api: KmApi(server.client, proofs: KmDpop(key)),
         server: FakeKemlockServer.url,
-        device: const KmDeviceInfo(name: 'Kemlock on Pixel 9', kind: 'kemlock-android'),
+        device: const KmDeviceInfo(name: 'Klavidor on Pixel 9', kind: 'kemlock-android'),
         opaque: FakeKmOpaque(),
         deviceKey: const {'protection': 'software'},
         argon2: cheapArgon2,
@@ -142,7 +142,7 @@ void main() {
           body: {
             'code': 'code-1',
             'verifier': 'verifier-0123456789012345678901234567890123456',
-            'device': {'name': 'Kemlock on Pixel 9', 'kind': 'kemlock-android', 'pushToken': 'fcm-token-1'},
+            'device': {'name': 'Klavidor on Pixel 9', 'kind': 'kemlock-android', 'pushToken': 'fcm-token-1'},
           },
         ),
         throwsA(isA<KmError>().having((e) => e.status, 'status', 400)),

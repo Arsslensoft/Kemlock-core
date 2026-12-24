@@ -42,7 +42,7 @@ void main() {
     });
   });
 
-  group("Kemlock's card stub", () {
+  group("Klavidor's card stub", () {
     final public = keyFixture('gnupg/ed25519.public.gpg');
     final info = readPgpKeyInfo(public);
     final aid = Uint8List.fromList([0xd2, 0x76, 0x00, 0x01, 0x24, 0x01, 0x03, 0x04, 0xff, 0xff, 0x12, 0x34, 0x56, 0x78, 0x00, 0x00]);

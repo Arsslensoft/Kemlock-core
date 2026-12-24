@@ -1,7 +1,7 @@
 /// The copy step of a move: each entry of the plan is
 /// written as a `kem1` item, and only what is absent is created.
 ///
-/// The step reads the vault through the Kemlock API and decides each item before it sends:
+/// The step reads the vault through the Klavidor API and decides each item before it sends:
 ///
 /// - **absent:** created, with no expected revision, so a second phone moving the same vault, or a batch
 ///   resent after a lost answer, can't make a second item;
@@ -10,7 +10,7 @@
 ///   entry with `mergeScope`, as a sync does, and writes the merge with the revision it read as the
 ///   expected one (`If-Match`). An entry the server already holds as the merge is done, and never
 ///   overwritten by an older copy;
-/// - **a tombstone:** the entry was deleted elsewhere. It isn't written, and the first Kemlock sync
+/// - **a tombstone:** the entry was deleted elsewhere. It isn't written, and the first Klavidor sync
 ///   decides it as any sync does;
 /// - **another owner's id** (a UUID entry that a space holds): the server shows the item, or refuses the
 ///   write as taken (`km_taken.dart`). The entry isn't written and is named in the result, for the runner

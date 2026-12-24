@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// A note's files over Kemlock Server (add-kemlock-server-sync, task 8.5): the
+// A note's files over Klavidor Server (add-kemlock-server-sync, task 8.5): the
 // same KMA1 bytes, uploaded once their note's item is there, naming the
 // server's file id, and fetched with a cap and a check.
 import 'dart:typed_data';

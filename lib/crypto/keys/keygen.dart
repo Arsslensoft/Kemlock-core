@@ -224,7 +224,7 @@ Future<ParsedKey> makeKey(KeyRequest request) async {
       final created = DateTime.fromMillisecondsSinceEpoch(DateTime.now().millisecondsSinceEpoch ~/ 1000 * 1000, isUtc: true);
       final expirySeconds = expiresInYears == null ? null : yearsAfter(created, expiresInYears).difference(created).inSeconds;
       final secret = await generatePgpKey(userId: pgpUserId(name, email), type: type, created: created, expirySeconds: expirySeconds);
-      // Kemlock checks its own signatures before anyone else has to.
+      // Klavidor checks its own signatures before anyone else has to.
       await checkSelfSignatures(secret);
       final key = readTransferableKey(secret);
       return ParsedKey(kind: KeyKind.pgp, algorithm: 'pgp', private: secret, public: transferablePublicKey(key.packets), pgp: key.info);

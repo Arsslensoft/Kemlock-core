@@ -2,10 +2,10 @@
 
 Thanks for helping out!
 
-This repository is Kemlock-core, the pure-Dart code that the Kemlock app and the Kemlock browser
+This repository is Klavidor-core, the pure-Dart code that the Klavidor app and the Klavidor browser
 extension share: the crypto, the vault, the sync engines, OTP, the password generator and site
 matching. Open an issue or a pull request on
-[Arsslensoft/Kemlock-core](https://github.com/Arsslensoft/Kemlock-core). By taking part you agree
+[Arsslensoft/Klavidor-core](https://github.com/Arsslensoft/Klavidor-core). By taking part you agree
 to the [Code of Conduct](CODE_OF_CONDUCT.md). A security problem is not an issue: see
 [SECURITY.md](SECURITY.md).
 
@@ -15,7 +15,7 @@ uses ships it).
 ## Two rules before the rest
 
 - **Byte formats stay what they are.** The vault, exports, sync files, `kem1`, manifests, OPAQUE
-  messages and account crypto are read by other versions of Kemlock and by vaults already on
+  messages and account crypto are read by other versions of Klavidor and by vaults already on
   people's devices. A change that alters one needs a version label for the new format and a fixture
   that proves data written by the old one still opens. The test vectors and fixtures in `test/fixtures/` are never
   regenerated or edited; a new one may be added.

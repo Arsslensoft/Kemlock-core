@@ -118,7 +118,7 @@ class _NoopClient extends http.BaseClient {
 }
 
 void main() {
-  group('KC-1: Kemlock signed-manifest & tombstone integrity', () {
+  group('KC-1: Klavidor signed-manifest & tombstone integrity', () {
     test('same-revision forged tombstone against live manifest entry is unlisted, not sibling', () {
       final owner = Owner.user(_idA);
       final itemId = uuidBytes(_idB);

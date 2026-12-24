@@ -1,7 +1,7 @@
 // PKCS#8 private keys (RFC 5208, and RFC 5958's version 2 with a public
 // key), SPKI public keys (RFC 5280), PKCS#1 RSA keys (RFC 8017) and SEC1 EC
 // keys (RFC 5915), for the algorithms in `algorithms.dart`. Written as
-// OpenSSL 3 writes them, so `openssl pkey` and Kemlock give the same bytes
+// OpenSSL 3 writes them, so `openssl pkey` and Klavidor give the same bytes
 // for the same key; the tests compare them.
 //
 // ML-KEM and ML-DSA keys use the encodings of the IETF LAMPS drafts that

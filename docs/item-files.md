@@ -8,7 +8,7 @@ alone says nothing. Every place below holds the same bytes.
 
 `KMA1` is fixed (`lib/crypto/attachment_core.dart`, fixture `test/fixtures/attachments/kma1.json`): `"KMA1"`, an 8-byte nonce prefix,
 then 64 KiB chunks of AES-256-GCM, the last chunk marked in its associated data. A file of `n` plain bytes is `kma1Length(n)` bytes.
-A phone or the extension attaches at most 50 MiB (`attachmentSizeLimit`). A file of up to 100 MiB (`attachmentReadLimit`, Kemlock Server's limit, which the web vault attaches up to) opens and syncs. A note holds at most 100 files.
+A phone or the extension attaches at most 50 MiB (`attachmentSizeLimit`). A file of up to 100 MiB (`attachmentReadLimit`, Klavidor Server's limit, which the web vault attaches up to) opens and syncs. A note holds at most 100 files.
 
 ## WebDAV sync (`lib/features/sync/attachment_sync.dart`)
 
@@ -45,7 +45,7 @@ it; only then is it kept. A browser does this: it keeps no file it was not asked
 A browser keeps the blobs in an IndexedDB database (`kemlock-item-files`), one record per `<vault id>/<attachment id>`, the `KMA1`
 bytes as they are. Nothing is stored in the clear. Blobs of a vault that no entry names any more are removed. A vault that syncs
 with nothing keeps its files only there (an export that includes files is the backup). A vault that later syncs with WebDAV uploads
-them in its next run, and one that moves to Kemlock Server sends them with their items. `BlobAttachmentStore` is the pure-Dart
+them in its next run, and one that moves to Klavidor Server sends them with their items. `BlobAttachmentStore` is the pure-Dart
 `AttachmentStore` over such a store (`AttachmentBlobs`).
 
 ## Exports with files (`lib/vault/export_archive.dart`, `export_files.dart`)

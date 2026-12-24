@@ -362,8 +362,8 @@ void main() {
     });
 
     final ignored = {
-      'a plaintext Kemlock export': exportVaultPlaintext([], []),
-      'an encrypted Kemlock export': jsonEncode({'version': 2, 'app': 'BackMyCodes', 'scheme': 'ML-KEM-1024', 'kemCT': 'x'}),
+      'a plaintext Klavidor export': exportVaultPlaintext([], []),
+      'an encrypted Klavidor export': jsonEncode({'version': 2, 'app': 'BackMyCodes', 'scheme': 'ML-KEM-1024', 'kemCT': 'x'}),
       'unrelated JSON': jsonEncode({'hello': 'world'}),
       'a JSON array': jsonEncode([
         {'secret': secretB},
@@ -379,7 +379,7 @@ void main() {
   });
 
   group('parseForeignExport errors', () {
-    test('rejects Kemlock exports, which have their own importer', () async {
+    test('rejects Klavidor exports, which have their own importer', () async {
       await expectLater(parseForeignExport(exportVaultPlaintext([], [])), throwsImportError(ImportErrorCode.unsupported));
     });
 

@@ -1,4 +1,4 @@
-// Websites as Kemlock keeps them on logins and accounts: the host alone, in
+// Websites as Klavidor keeps them on logins and accounts: the host alone, in
 // lowercase, in the ASCII form browsers hand AutoFill.
 import 'dart:math';
 

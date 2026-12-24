@@ -1,9 +1,9 @@
-/// What the move's steps share of the Kemlock API: reading the whole vault from an empty cursor into the
+/// What the move's steps share of the Klavidor API: reading the whole vault from an empty cursor into the
 /// cache's form, sealing and sending a batch, and the errors a move stops with.
 ///
 /// The server has no route for one item (`GET /items/{id}` is not served), so a step that must know what
 /// is stored reads the vault through `GET /kem/v1/sync` and opens each item with the account crypto, as a
-/// Kemlock sync does. A batch is all or none: a 409 `stale-revision` stores nothing, and the step reads
+/// Klavidor sync does. A batch is all or none: a 409 `stale-revision` stores nothing, and the step reads
 /// again and decides each item afresh.
 ///
 /// Pure Dart, no Flutter.
@@ -29,14 +29,14 @@ enum KmMoveIssue {
   /// this account, or it doesn't open.
   unreadable,
 
-  /// A file a note names is neither on the phone nor on the Kemlock API, or the server refused it.
+  /// A file a note names is neither on the phone nor on the Klavidor API, or the server refused it.
   fileMissing,
 
   /// The vault read back differs from what was sent: an item missing or different, a manifest that
   /// doesn't list it, or a file that doesn't match. The next attempt sends what differs.
   checkFailed,
 
-  /// The record belongs to a newer build of Kemlock.
+  /// The record belongs to a newer build of Klavidor.
   newer,
 }
 
@@ -104,7 +104,7 @@ List<List<KmWrite>> kmWriteBatches(List<KmWrite> writes, {required bool signed})
   return batches;
 }
 
-/// The Kemlock API as the move's steps use it.
+/// The Klavidor API as the move's steps use it.
 class KmMoveServer {
   KmMoveServer({required this.connection, required this.server, required this.crypto, this.tags, this.beforeSend});
 

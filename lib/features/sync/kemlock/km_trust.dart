@@ -1,4 +1,4 @@
-/// "Trust this phone": the trusted-device flow of a Kemlock Server sign-in.
+/// "Trust this phone": the trusted-device flow of a Klavidor Server sign-in.
 /// After SSO the account opens by an approval from another device, by this
 /// phone's trusted-device key, or by the master password. Trusting the phone
 /// keeps a copy of the account's root key on the server that only this phone's

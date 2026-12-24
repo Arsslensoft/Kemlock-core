@@ -15,7 +15,7 @@ import 'package:test/test.dart';
 import 'fake_kemlock_accounts.dart';
 import 'fake_kemlock_server.dart';
 
-const _device = KmDeviceInfo(name: 'Kemlock on Pixel 9', kind: 'kemlock-android');
+const _device = KmDeviceInfo(name: 'Klavidor on Pixel 9', kind: 'kemlock-android');
 
 /// A browser sheet that records what it opened and answers as the test says.
 class _Browser implements KmBrowserAuth {
@@ -71,7 +71,7 @@ void main() {
       expect(done.session.deviceKey, {'protection': 'software'});
       expect(browser.opened.single.host, 'idp.example.com');
       expect(browser.states.single, server.ssoStarts.single['state'], reason: 'the state the phone made is the one sent to start');
-      expect(server.devicesSeen.single['name'], 'Kemlock on Pixel 9');
+      expect(server.devicesSeen.single['name'], 'Klavidor on Pixel 9');
     });
 
     test('start carries a challenge but never the verifier, and finish carries the verifier but never the challenge', () async {

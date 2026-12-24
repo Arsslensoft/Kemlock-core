@@ -1,5 +1,5 @@
 /// One run of a moved WebDAV space whose copies are both synced (docs/plans/add-server-spaces.md, design 7, tasks 8.2 to 8.4):
-/// the WebDAV file is a second target of the space's scope, beside the space on Kemlock Server. A run merges this phone's
+/// the WebDAV file is a second target of the space's scope, beside the space on Klavidor Server. A run merges this phone's
 /// entries three ways and writes the file exactly as today's sync writes it:
 ///
 /// 1. the server space, through [server]: what other members changed comes down, by the field merge of the space's own run.

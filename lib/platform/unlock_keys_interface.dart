@@ -43,7 +43,7 @@ class UnlockKeyUnavailable extends UnlockKeyError {
   String get code => 'unavailable';
 
   @override
-  String toString() => 'This phone has no biometrics Kemlock can use.';
+  String toString() => 'This phone has no biometrics Klavidor can use.';
 }
 
 /// The system's prompt itself failed: biometrics locked out after too many

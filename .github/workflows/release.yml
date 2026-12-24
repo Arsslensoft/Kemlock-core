@@ -88,7 +88,7 @@ jobs:
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${header}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${TAG}" -m "Kemlock-core ${VERSION}"
+          git tag -a "${TAG}" -m "Klavidor-core ${VERSION}"
           git push origin "refs/tags/${TAG}"
 
   # The GitHub release: the changes since the last release, and the commit to pin
@@ -134,7 +134,7 @@ jobs:
           sha="$(git rev-parse HEAD)"
           {
             printf '\n---\n\n'
-            printf 'This release has no files to download: Kemlock-core is used as a git dependency pinned to a commit.\n'
+            printf 'This release has no files to download: Klavidor-core is used as a git dependency pinned to a commit.\n'
             printf 'To use it, pin this commit in `pubspec.yaml`:\n\n'
             printf '```yaml\nkemlock_core:\n  git:\n    url: https://github.com/%s.git\n    ref: %s\n```\n' "${REPO}" "${sha}"
           } >> "${RUNNER_TEMP}/notes.md"
@@ -152,4 +152,4 @@ jobs:
             exit 0
           fi
           gh release create "${TAG}" --repo "${REPO}" --verify-tag --latest \
-            --title "Kemlock-core ${VERSION}" --notes-file "${RUNNER_TEMP}/notes.md"
+            --title "Klavidor-core ${VERSION}" --notes-file "${RUNNER_TEMP}/notes.md"

@@ -99,7 +99,7 @@ String? serverSpaceUuidOrNull(String appSpaceId) {
 }
 
 /// [lists] with every entry that belongs to a space put in the space [space]: what a moved WebDAV space's entries go as to
-/// the server, whose members that began on Kemlock Server know it by its UUID. The phone knows the space by its WebDAV id,
+/// the server, whose members that began on Klavidor Server know it by its UUID. The phone knows the space by its WebDAV id,
 /// so its entries carry that as their `spaceId`; without this, a member who began on the server and one who moved from WebDAV
 /// would each rewrite the other's copy of an entry, a new revision each time. On-key accounts and contacts never
 /// leave the vault's own scope, and are returned as they are.

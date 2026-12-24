@@ -1,4 +1,4 @@
-/// One run of Kemlock Server sync for the vault's own entries: a scope of its
+/// One run of Klavidor Server sync for the vault's own entries: a scope of its
 /// own, `kemlockScope` (add-kemlock-server-sync, design 2). A run:
 ///
 /// 1. loads the sealed cache: the items as this phone last opened them, the
@@ -71,7 +71,7 @@ import 'km_move_server.dart';
 import 'km_push.dart';
 import 'km_taken.dart';
 
-/// Why a Kemlock Server sync stopped before changing anything. The names are the ends of the
+/// Why a Klavidor Server sync stopped before changing anything. The names are the ends of the
 /// `sync.problem.*` message ids where a sheet says them.
 enum KmSyncIssue {
   /// The server handed back an older copy of the vault than this phone already saw: a rolled-back,

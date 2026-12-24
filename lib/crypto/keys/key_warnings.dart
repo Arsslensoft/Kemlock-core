@@ -35,7 +35,7 @@ const minStrongPbkdf2Iterations = 100000;
 const minStrongBcryptRounds = 16;
 
 /// Minimum S2K hashed byte count before an Iterated+Salted S2K triggers
-/// [CryptoWarningKind.weakKdf] (1 MiB; Kemlock's own export uses 33.5 MiB).
+/// [CryptoWarningKind.weakKdf] (1 MiB; Klavidor's own export uses 33.5 MiB).
 const minStrongS2kBytes = 1048576;
 
 /// How urgent a cryptographic weakness is.

@@ -1,4 +1,4 @@
-// A phone of a real Kemlock Server account, for the tests in this folder, which only run when KEMLOCK_URL,
+// A phone of a real Klavidor Server account, for the tests in this folder, which only run when KEMLOCK_URL,
 // KEMLOCK_EMAIL and KEMLOCK_PASSWORD are set. The web vault's end-to-end test (kemlock-server,
 // web/e2e/x-core-client.spec.ts) runs it one step at a time between what it does in the browser, so that the two
 // clients meet on one server.
@@ -59,13 +59,13 @@ String get password => env('KEMLOCK_PASSWORD');
 
 /// Why the tests are skipped, or null when they run.
 String? get skipLive => serverUrl == null || email.isEmpty || password.isEmpty
-    ? 'Set KEMLOCK_URL, KEMLOCK_EMAIL and KEMLOCK_PASSWORD to run against a real Kemlock Server'
+    ? 'Set KEMLOCK_URL, KEMLOCK_EMAIL and KEMLOCK_PASSWORD to run against a real Klavidor Server'
     : null;
 
 /// The code of the authenticator app's [secret] for a 30-second step after [after], waiting for it: the server takes
 /// a step once.
 Future<({String code, int step})> _freshCode(String secret, int after) async {
-  final app = OtpAccount(id: newUuid(), issuer: 'Kemlock Server', label: email, secret: secret, addedAt: 0);
+  final app = OtpAccount(id: newUuid(), issuer: 'Klavidor Server', label: email, secret: secret, addedAt: 0);
   for (;;) {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     if (now ~/ 30 > after) return (code: codeAt(app, now), step: now ~/ 30);
@@ -125,7 +125,7 @@ class Phone {
       final signIn = KmSignIn(
         api: KmApi(client, proofs: KmDpop(key)),
         server: serverUrl!,
-        device: KmDeviceInfo(name: 'Kemlock cross-client test', kind: 'kemlock-android', id: newUuid()),
+        device: KmDeviceInfo(name: 'Klavidor cross-client test', kind: 'kemlock-android', id: newUuid()),
         opaque: OpaqueKmOpaque(),
         deviceKey: const {'protection': 'software'},
       );

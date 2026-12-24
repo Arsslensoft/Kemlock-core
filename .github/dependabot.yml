@@ -8,7 +8,7 @@ version: 2
 updates:
   - package-ecosystem: pub
     directory: /
-    # Kemlock-core is a library the app and the extension resolve together with their own packages:
+    # Klavidor-core is a library the app and the extension resolve together with their own packages:
     # an update moves pubspec.lock and raises a range only when the new release falls outside it, so
     # that a lower bound never shuts out what the others can resolve (xml ^7.2.0 did, against
     # flutter_svg's vector_graphics_compiler, which allows xml up to 7.0.1).

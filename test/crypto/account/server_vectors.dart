@@ -1,4 +1,4 @@
-// The Kemlock server's published test vectors (CC0-1.0), copied by
+// The Klavidor server's published test vectors (CC0-1.0), copied by
 // tool/server/copy_vectors.sh into test/fixtures/server/. Until the server
 // publishes them the folder is absent, and a format test that needs one of
 // the files passes `skip: serverVectorSkip(name)`, which says what it waits

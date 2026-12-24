@@ -5,7 +5,7 @@
 /// - registration: authenticator data with the flags user present, user
 ///   verified (when verified), backup eligible, backup state and attested
 ///   credential data (0x5D when verified, 0x59 otherwise), a signature
-///   counter of 0, Kemlock's AAGUID, the credential id and the ES256
+///   counter of 0, Klavidor's AAGUID, the credential id and the ES256
 ///   public key as a COSE key; and the attestation object
 ///   `{"fmt": "none", "attStmt": {}, "authData": …}` in CTAP2 canonical CBOR;
 /// - assertion: authenticator data with user present, user verified (when
@@ -22,7 +22,7 @@ import 'package:crypto/crypto.dart';
 
 import '../../crypto/p256.dart';
 
-/// Kemlock's AAGUID, which says which provider made a passkey.
+/// Klavidor's AAGUID, which says which provider made a passkey.
 const kemlockAaguid = 'f85899be-d2db-4b3b-9b10-9b48e146dc1c';
 
 /// [kemlockAaguid] as its 16 bytes.

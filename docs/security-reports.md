@@ -1,7 +1,7 @@
 # Security reports: the shared contract
 
-This is the contract between kemlock-core (Dart), the Kemlock app and browser extension (both on core),
-the Kemlock Server web vault (TypeScript) and Amethystora Vault (Rust). Each of them computes the
+This is the contract between kemlock-core (Dart), the Klavidor app and browser extension (both on core),
+the Klavidor Server web vault (TypeScript) and Amethystora Vault (Rust). Each of them computes the
 same findings from the same input. `test/vectors/reports/*.json` are the shared test vectors, and every
 implementation runs them. When this file and an implementation disagree, this file wins. A change here
 needs a new vector and has to land in every implementation.
@@ -109,7 +109,7 @@ Field rules:
   - CXF uses the exporter's name;
   - CSV now writes `"csv"`.
 
-  Logins with `source == null` count as made in Kemlock. That includes older CSV imports, which had no
+  Logins with `source == null` count as made in Klavidor. That includes older CSV imports, which had no
   `source`, and the change is accepted as documented.
 - **`hasCode`**: the login has a linked one-time code: `accountId != null`, or a linked OTP item.
 - **`healthIgnore`**: copied from the item (§6). Core also turns the legacy `codeWarning == false` into
@@ -507,7 +507,7 @@ All the routes need a signed-in account (the usual `/kem` auth) and return `Cach
 
   The upstream call is `GET https://haveibeenpwned.com/api/v3/breachedaccount/{urlencoded}?truncateResponse=false`
   with these settings:
-  - headers `hibp-api-key` and `user-agent: Kemlock-Server/<version>`;
+  - headers `hibp-api-key` and `user-agent: Klavidor-Server/<version>`;
   - redirects off;
   - a 10 s timeout;
   - a 1 MiB body cap.
@@ -566,7 +566,7 @@ Dates of expiry live where the item already keeps them, and one field is new:
   show it read-only on such an item, and never let the person type another date there, so the two can't disagree. Only a certificate
   with no readable end date takes a typed date, like any other key.
 - **Credential Exchange:** a key's `expiresOn` is written as a `custom-fields` credential beside the `ssh-key`, holding one
-  `date` field labelled `Expires on`, and read back into `expiresOn` from an item that holds an SSH key. Kemlock Server sync and
+  `date` field labelled `Expires on`, and read back into `expiresOn` from an item that holds an SSH key. Klavidor Server sync and
   WebDAV carry whole bodies, so the field travels with the key.
 - **Fixtures:** `test/fixtures/reports/phase2/key-expiry.json` holds key bodies from before the field, with it, and with a member of
   another shape; `report_dated_test.dart` opens them.

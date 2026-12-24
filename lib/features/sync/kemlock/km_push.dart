@@ -1,4 +1,4 @@
-/// Writes one note or File item to Kemlock Server now, with its files, in the order a full run follows
+/// Writes one note or File item to Klavidor Server now, with its files, in the order a full run follows
 /// (`km_files.dart`): the item first, without a server file for the files just chosen, then each pending
 /// file's exact `KMA1` bytes, then the item again naming each file in `kemlockFile` (and its `sha256`), then, last, the
 /// removal from the server of the files the item named before and no longer does. A body never names a file the

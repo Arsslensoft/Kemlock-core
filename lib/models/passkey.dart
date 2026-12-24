@@ -3,7 +3,7 @@ import 'json.dart';
 import 'trash.dart';
 
 /// COSE's number for ES256, ECDSA with P-256 and SHA-256: the only kind of
-/// passkey Kemlock makes or keeps.
+/// passkey Klavidor makes or keeps.
 const coseEs256 = -7;
 
 /// The largest WebAuthn signature counter (unsigned 32-bit integer).

@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Kemlock-core does not work as it should
+description: Something in Klavidor-core does not work as it should
 labels: [bug]
 body:
   - type: markdown
@@ -15,7 +15,7 @@ body:
       options:
         - Crypto (ML-KEM, ML-DSA, scrypt, AES-GCM, OPAQUE, account crypto)
         - Vault models and store
-        - Sync (WebDAV, Kemlock Server, Move from Vaultwarden)
+        - Sync (WebDAV, Klavidor Server, Move from Vaultwarden)
         - OTP
         - Password generator
         - Site matching
@@ -26,7 +26,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Kemlock-core version or commit
+      label: Klavidor-core version or commit
       description: The tag, or the commit your pubspec.yaml pins.
       placeholder: '0.1.0'
     validations:
@@ -37,7 +37,7 @@ body:
     attributes:
       label: Where it runs
       options:
-        - Dart VM (the Kemlock app)
+        - Dart VM (the Klavidor app)
         - dart2wasm in a browser (the browser extension)
         - Tests of this repository
         - Another program

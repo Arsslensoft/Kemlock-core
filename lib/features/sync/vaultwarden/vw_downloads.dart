@@ -21,7 +21,7 @@ import 'vw_move_read.dart' show VwConnection;
 class VwDownloadRun {
   const VwDownloadRun({this.refused = false, this.failed = 0, this.downloaded = 0});
 
-  /// Whether the server keeps attachments at another address, which Kemlock never contacts.
+  /// Whether the server keeps attachments at another address, which Klavidor never contacts.
   final bool refused;
 
   /// How many files couldn't be fetched, or didn't open.

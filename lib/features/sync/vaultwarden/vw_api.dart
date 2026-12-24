@@ -3,7 +3,7 @@
 /// downloading items' attachments. Nothing here writes to the server.
 ///
 /// Requests go straight to the server with `package:http`; nothing passes
-/// through a Kemlock server. Only https servers are accepted, and an
+/// through a Klavidor server. Only https servers are accepted, and an
 /// attachment's data is fetched from the server's own host only ([sameServer]).
 library;
 
@@ -98,7 +98,7 @@ String vwHost(String server) {
 class VwClientInfo {
   const VwClientInfo({
     this.deviceType = 0,
-    this.deviceName = 'Kemlock',
+    this.deviceName = 'Klavidor',
     this.clientName = 'kemlock',
     this.clientVersion = '1.1.0',
     this.clientId = 'mobile',
@@ -122,7 +122,7 @@ class VwClientInfo {
 
 /// How this phone shows up in the account's list of devices.
 class VwDevice {
-  const VwDevice({required this.id, required this.type, this.name = 'Kemlock'});
+  const VwDevice({required this.id, required this.type, this.name = 'Klavidor'});
 
   /// A UUID, made once per vault.
   final String id;
@@ -536,7 +536,7 @@ class VwApi {
   }
 }
 
-/// Attached files can't be fetched from this server: it keeps them at another address, which Kemlock never contacts.
+/// Attached files can't be fetched from this server: it keeps them at another address, which Klavidor never contacts.
 /// Nothing was requested.
 class VwFilesRefused implements Exception {
   const VwFilesRefused();

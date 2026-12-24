@@ -55,7 +55,7 @@ void main() {
       expect(key.extra.keys, unorderedEquals(['healthIgnore', 'agentHint']));
     });
 
-    test('is the same through a plain export, a sync file and a Kemlock Server item', () {
+    test('is the same through a plain export, a sync file and a Klavidor Server item', () {
       final key = VaultKey.fromJson(_body('with'));
       final exported = importVaultPlaintext(exportVaultPlaintext(const [], const [], keys: [key]));
       expect(canonical(exported.keys.single.toJson()), canonical(_body('with')));

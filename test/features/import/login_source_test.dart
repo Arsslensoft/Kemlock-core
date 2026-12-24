@@ -21,7 +21,7 @@ void main() {
     expect(jsonEncode(login.toJson()), contains('"source":"csv"'));
   });
 
-  test('the source of an older CSV import, which has none, still reads as made in Kemlock', () {
+  test('the source of an older CSV import, which has none, still reads as made in Klavidor', () {
     final login = Login.fromJson(jsonDecode('{"id":"l1","name":"GitHub","addedAt":1}') as Map<String, Object?>);
     expect(login.source, isNull);
   });

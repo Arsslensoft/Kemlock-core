@@ -87,7 +87,7 @@ void main() {
       await expectLater(openPkesk(rsaPkesk, subkey, unlockSecretKey(subkey)), throwsPgp(PgpProblem.damaged, 'session key'));
     });
 
-    test('a cipher Kemlock does not read is named', () async {
+    test('a cipher Klavidor does not read is named', () async {
       final pkesk = parsePkesk(packetBody('gnupg/cast5.gpg', 1));
       final subkey = _subkey(Keys.ed);
       await expectLater(openPkesk(pkesk, subkey, unlockSecretKey(subkey)), throwsPgp(PgpProblem.unsupported, 'CAST5'));

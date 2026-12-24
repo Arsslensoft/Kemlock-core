@@ -1,5 +1,5 @@
 <!--
-Thank you for contributing to Kemlock-core! Please read CONTRIBUTING.md first.
+Thank you for contributing to Klavidor-core! Please read CONTRIBUTING.md first.
 -->
 
 What this changes, and why:

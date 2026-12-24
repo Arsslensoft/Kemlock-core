@@ -2,7 +2,7 @@
 library;
 
 // Combining two copies of one PGP key (openspec: add-pgp-key-editing,
-// design decision 3), on the editing fixtures and on copies Kemlock
+// design decision 3), on the editing fixtures and on copies Klavidor
 // changed.
 
 import 'dart:convert';
@@ -167,7 +167,7 @@ void main() {
   });
 
   test('what a copy from outside adds is taken only when the primary key made it', () async {
-    // Copies Kemlock and GnuPG made: all they add verifies
+    // Copies Klavidor and GnuPG made: all they add verifies
     for (final copy in [withUserId, withSubkey, _key(_after)]) {
       expect(await verifiesWhatItAdds(await mergePgpKeys(before, copy, preferA: true), before), isTrue);
     }

@@ -54,7 +54,7 @@ hash.Hash? shaHash(int id) => switch (id) {
 class S2k {
   const S2k._(this.type, this.hashAlgorithm, this.salt, this.codedCount, {this.gnuMode, this.argon2Parameters}) : byteCount = null;
 
-  /// Iterated and Salted, as Kemlock writes it.
+  /// Iterated and Salted, as Klavidor writes it.
   S2k.iterated(this.hashAlgorithm, Uint8List this.salt, int this.codedCount)
     : type = iteratedSalted,
       gnuMode = null,
@@ -63,7 +63,7 @@ class S2k {
 
   /// Iterated and Salted with a plain [byteCount] of bytes hashed rather
   /// than a coded one, as gpg-agent counts them in the keys it keeps and an
-  /// OpenPGP card's KDF object gives it. Kemlock writes it only in a
+  /// OpenPGP card's KDF object gives it. Klavidor writes it only in a
   /// gpg-agent key.
   S2k.counted(this.hashAlgorithm, Uint8List this.salt, int this.byteCount)
     : type = iteratedSalted,
@@ -130,7 +130,7 @@ class S2k {
   /// as an exponent of two KiB.
   final ({int passes, int parallelism, int memoryExponent})? argon2Parameters;
 
-  /// The specifier's bytes, for the types Kemlock writes.
+  /// The specifier's bytes, for the types Klavidor writes.
   Uint8List get encoded => Uint8List.fromList([type, hashAlgorithm, ...?salt, ?codedCount]);
 
   /// The name of what this app does not read, or null when it reads it.

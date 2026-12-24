@@ -1,7 +1,7 @@
 /// What a finished move leaves in the sync settings and the scope states, kept apart from the wiring so it can be
 /// read and tested alone.
 ///
-/// - The Kemlock target now holds the vault's own entries, so the Kemlock scope starts from the entries the check
+/// - The Klavidor target now holds the vault's own entries, so the Klavidor scope starts from the entries the check
 ///   confirmed as its `known` ids, and nothing counts as removed at its first sync.
 /// - **A Vaultwarden home is left as it is**: the target is dropped from the settings and its scope forgotten.
 ///   Nothing is written to the server.

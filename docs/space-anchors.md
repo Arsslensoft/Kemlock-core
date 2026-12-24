@@ -1,6 +1,6 @@
 # Space anchors: the Owners they keep, and the end of a chain
 
-What a device keeps of a Kemlock Server space's chain, and two rules of the chain it applies. The
+What a device keeps of a Klavidor Server space's chain, and two rules of the chain it applies. The
 chain itself is the server's `docs/crypto.md`, "Space chain"; the test vectors are
 `test/fixtures/server/space-chain.json`.
 

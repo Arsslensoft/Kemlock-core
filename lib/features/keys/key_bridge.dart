@@ -177,7 +177,7 @@ String pgpListLine(crypto.PgpKeyInfo info) {
 /// reads is its primary key's fingerprint, `pgp:` and the hexadecimal, so
 /// a copy with more user IDs, subkeys or signatures is the same key. Any
 /// other key, and a PGP key whose public half does not read, is told by
-/// its public half, or by its private half for an algorithm Kemlock
+/// its public half, or by its private half for an algorithm Klavidor
 /// doesn't know, as before.
 String keyIdentity(VaultKey key) {
   final public = key.publicKey;
@@ -283,7 +283,7 @@ bool _encryptsAt(crypto.PgpKey key, DateTime now) =>
     key.canEncrypt && key.usable && !key.revoked && (key.expires == null || now.isBefore(key.expires!));
 
 /// The algorithm, as written on screen, that a message to [info] would be
-/// encrypted with when it is post-quantum: the subkey Kemlock takes, a
+/// encrypted with when it is post-quantum: the subkey Klavidor takes, a
 /// post-quantum one before any classical one; null for a key that is
 /// encrypted to classically.
 String? pgpPostQuantumEncryption(crypto.PgpKeyInfo info, {DateTime? now}) {
@@ -297,7 +297,7 @@ String? pgpPostQuantumEncryption(crypto.PgpKeyInfo info, {DateTime? now}) {
 }
 
 /// Whether a message to [info] at [now] is post-quantum protected: the
-/// encryption subkey Kemlock takes is ML-KEM or Kyber (design decision 3).
+/// encryption subkey Klavidor takes is ML-KEM or Kyber (design decision 3).
 bool pgpEncryptsPostQuantum(crypto.PgpKeyInfo info, DateTime now) =>
     [...info.subkeys, info.primary].any((k) => _encryptsAt(k, now) && _postQuantumEncryption(k.algorithm));
 

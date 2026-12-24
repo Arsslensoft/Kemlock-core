@@ -1,4 +1,4 @@
-/// What the Kemlock Server sync run asks of the account's crypto: sealing and
+/// What the Klavidor Server sync run asks of the account's crypto: sealing and
 /// opening an item, and signing and checking the manifest. The primitives are
 /// `lib/crypto/account`'s (`add-account-crypto`); this is the narrow interface
 /// the engine codes against, so a test can put a fake that uses cheap

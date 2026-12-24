@@ -1,4 +1,4 @@
-/// The data breaches Kemlock knows of, from Have I Been Pwned's list, trimmed to what the
+/// The data breaches Klavidor knows of, from Have I Been Pwned's list, trimmed to what the
 /// app shows (openspec: breach-alerts). `assets/data/breaches.json` is made from the API's
 /// answer by `tool/breaches/update.dart`, and the online update (`breach_refresh.dart`)
 /// trims a newer answer the same way, through [BreachList.fromHibp].

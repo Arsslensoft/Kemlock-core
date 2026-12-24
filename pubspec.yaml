@@ -1,9 +1,9 @@
 name: kemlock_core
-description: "The pure-Dart core of Kemlock, a post-quantum encrypted authenticator and password manager: its crypto, vault, sync engines, OTP and site matching, shared by the app and the browser extension."
+description: "The pure-Dart core of Klavidor, a post-quantum encrypted authenticator and password manager: its crypto, vault, sync engines, OTP and site matching, shared by the app and the browser extension."
 version: 0.1.0
 publish_to: none
-repository: https://github.com/Arsslensoft/Kemlock-core
-issue_tracker: https://github.com/Arsslensoft/Kemlock-core/issues
+repository: https://github.com/Arsslensoft/Klavidor-core
+issue_tracker: https://github.com/Arsslensoft/Klavidor-core/issues
 
 environment:
   sdk: ^3.14.3

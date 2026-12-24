@@ -79,7 +79,7 @@ void main() {
       });
     }
 
-    test('the keys Kemlock generated open what GnuPG wrote to them', () async {
+    test('the keys Klavidor generated open what GnuPG wrote to them', () async {
       for (final (fixture, key, algorithm) in [
         ('gnupg/to-kemlock-ed25519.gpg', Keys.kemlockEd, 'cv25519'),
         ('gnupg/to-kemlock-rsa4096.gpg', Keys.kemlockRsa, 'rsa4096'),

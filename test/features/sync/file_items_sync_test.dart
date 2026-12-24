@@ -97,7 +97,7 @@ void main() {
   });
 
   group('the other kinds of file', () {
-    test('Kemlock Server sees a File item as an item of kind `file` and reads it back from a document', () {
+    test('Klavidor Server sees a File item as an item of kind `file` and reads it back from a document', () {
       final entries = kmEntriesOf(const Lists(files: [_lease]));
 
       expect(entries.single.kind, KmKind.file);

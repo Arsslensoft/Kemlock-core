@@ -208,7 +208,7 @@ SettingValue<int> _days(Object? json) {
 
 /// The id of the account's settings item: the first 16 bytes of `SHA-256("kemlock-settings-v1|" + userId)` with the version
 /// nibble set to 8 and the variant to RFC 4122, as a lower-case UUID. Every device of the account computes the same id, so two
-/// first writes merge instead of making two items. [userId] is the Kemlock Server user id; without an account use
+/// first writes merge instead of making two items. [userId] is the Klavidor Server user id; without an account use
 /// [localSettingsItemId].
 String settingsItemId(String userId) {
   final bytes = [...hash.sha256.convert(utf8.encode('kemlock-settings-v1|$userId')).bytes.take(16)];
@@ -218,6 +218,6 @@ String settingsItemId(String userId) {
   return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
-/// The id of the settings item of a vault with no Kemlock Server account (local or WebDAV only): [settingsItemId] of
+/// The id of the settings item of a vault with no Klavidor Server account (local or WebDAV only): [settingsItemId] of
 /// `"local:" + vaultId`, [vaultId] being the vault's identity core already has.
 String localSettingsItemId(String vaultId) => settingsItemId('local:$vaultId');

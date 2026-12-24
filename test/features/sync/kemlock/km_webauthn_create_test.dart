@@ -78,7 +78,7 @@ void main() {
         {
           'publicKey': {
             'challenge': 'Y2g',
-            'rp': {'name': 'Kemlock'},
+            'rp': {'name': 'Klavidor'},
           },
         },
         _state,
@@ -229,7 +229,7 @@ void main() {
           return jsonResponse({
             'options': {
               'challenge': 'Y2g',
-              'rp': {'name': 'Kemlock'},
+              'rp': {'name': 'Klavidor'},
             },
           });
         }

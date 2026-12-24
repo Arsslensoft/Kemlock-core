@@ -187,7 +187,7 @@ void main() {
       );
     });
 
-    test('a kind of key Kemlock cannot check is named', () async {
+    test('a kind of key Klavidor cannot check is named', () async {
       await expectLater(
         readPgpPublicKey(pgpFixtureText('gnupg/brainpoolP256r1.public.asc')),
         throwsProblem(PgpProblem.unsupported, detail: 'brainpoolP256r1'),
@@ -213,7 +213,7 @@ void main() {
       expect(await pgpKeyTrouble(Keys.edPublic, fixtureNow), isNull);
       expect((await pgpKeyTrouble(expiry('expired'), fixtureNow))!.reason, PgpKeyTrouble.expired);
       expect((await pgpKeyTrouble(expiry('revoked'), fixtureNow))!.reason, PgpKeyTrouble.revoked);
-      // A version 6 key is written to since add-post-quantum-pgp; one of an algorithm Kemlock does not use is named
+      // A version 6 key is written to since add-post-quantum-pgp; one of an algorithm Klavidor does not use is named
       expect(await pgpKeyTrouble(Keys.v6Public, fixtureNow), isNull);
       expect(await pgpKeyTrouble(binaryKey('keys/rfc9980/a4-public.asc'), fixtureNow), isNull);
       expect((await pgpKeyTrouble(binaryKey('keys/rfc9980/a5-public.asc'), fixtureNow))!.detail, 'SLH-DSA-SHAKE-128s');

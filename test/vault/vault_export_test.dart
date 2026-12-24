@@ -220,8 +220,8 @@ void main() {
 
     for (final (input, message) in [
       ('not json', 'Invalid file — not valid JSON.'),
-      (jsonEncode({'app': 'Other', 'version': 1}), 'not a Kemlock export'),
-      (jsonEncode({'app': 'BackMyCodes'}), 'not a Kemlock export'),
+      (jsonEncode({'app': 'Other', 'version': 1}), 'not a Klavidor export'),
+      (jsonEncode({'app': 'BackMyCodes'}), 'not a Klavidor export'),
       (jsonEncode({'app': 'BackMyCodes', 'version': exportVersion + 1}), 'Unsupported export version ${exportVersion + 1}'),
     ]) {
       test('rejects invalid input: $input', () async {
@@ -840,8 +840,8 @@ void main() {
       );
     });
 
-    test('refuses files that are not Kemlock exports', () {
-      expect(() => importVaultPlaintext('{}'), throwsExportError('not a Kemlock export'));
+    test('refuses files that are not Klavidor exports', () {
+      expect(() => importVaultPlaintext('{}'), throwsExportError('not a Klavidor export'));
       expect(() => importVaultPlaintext('nope'), throwsExportError('not valid JSON'));
     });
   });
@@ -901,7 +901,7 @@ void main() {
 
     test('throws for files it does not recognise', () {
       expect(() => isEncryptedExport('nope'), throwsExportError('not valid JSON'));
-      expect(() => isEncryptedExport('{"app":"x"}'), throwsExportError('not a Kemlock export'));
+      expect(() => isEncryptedExport('{"app":"x"}'), throwsExportError('not a Klavidor export'));
     });
   });
 }

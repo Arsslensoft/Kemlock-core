@@ -1,7 +1,7 @@
 @TestOn('vm')
 library;
 
-// The Kemlock API client's limits on what a server sends (design 16): no redirect
+// The Klavidor API client's limits on what a server sends (design 16): no redirect
 // is followed, an answer is capped before its length is believed, a pre-signed
 // address gets no credentials, and a refresh token is used once.
 import 'dart:async';
