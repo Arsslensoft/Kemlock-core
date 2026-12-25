@@ -42,21 +42,27 @@ void main() {
     runs = SpaceRuns(clock: () => now);
   });
 
-  /// One run over both spaces; answers the ones it read and how long to wait for one that reads all.
+  /// One run over both spaces; answers the ones it read and how long to wait for one that reads all. A run that is not
+  /// [kept] is thrown away once it read them.
   ({Set<String> read, Duration? later}) run(
     SpaceItemsSeen? seen, {
     bool changed = true,
+    bool headed = true,
+    bool kept = true,
     Map<String, String> listed = listed,
     Map<String, Lists> local = const {},
-    Set<String> unclean = const {},
+    Map<String, SpaceRunEnd> ends = const {},
   }) {
-    final later = runs.begin(seen: seen, listed: listed, changed: changed);
-    final read = <String>{};
-    for (final MapEntry(key: space, value: standing) in listed.entries) {
-      final lists = local[space] ?? const Lists();
-      if (!runs.reads(space, seen: seen, standing: standing, local: lists)) continue;
-      read.add(space);
-      runs.ran(space, clean: !unclean.contains(space), seen: seen, standing: standing, local: lists);
+    final later = runs.begin(seen: seen, listed: listed, headed: headed, changed: changed);
+    final read = {
+      for (final MapEntry(key: space, value: standing) in listed.entries)
+        if (runs.reads(space, seen: seen, standing: standing, local: local[space] ?? const Lists())) space,
+    };
+    if (kept) {
+      for (final space in read) {
+        runs.ran(space, end: ends[space] ?? SpaceRunEnd.done, seen: seen, standing: listed[space]!, local: local[space] ?? const Lists());
+      }
+      runs.ended();
     }
     return (read: read, later: later);
   }
@@ -92,16 +98,16 @@ void main() {
     expect(run(_seen('1')).read, {_club});
   });
 
-  test('a space whose run left something open is read again when it changed, or after a while', () {
-    run(_seen('1'), changed: false, unclean: {_club});
+  test('a space that waits for something is read again when it changed, or after a while', () {
+    run(_seen('1'), changed: false, ends: {_club: SpaceRunEnd.waits});
     expect(run(_seen('2', own: 2)).read, isEmpty, reason: 'a change elsewhere');
-    expect(run(_seen('3', club: 2), unclean: {_club}).read, {_club});
+    expect(run(_seen('3', club: 2), ends: {_club: SpaceRunEnd.waits}).read, {_club});
     now = now.add(const Duration(seconds: 29));
     expect(run(_seen('4', club: 2, own: 3)).read, isEmpty);
     now = now.add(const Duration(seconds: 1));
     expect(run(_seen('5', club: 2, own: 4)).read, {_club});
     now = now.add(const Duration(minutes: 1));
-    expect(run(_seen('6', club: 2, own: 5)).read, isEmpty, reason: 'nothing is open any more');
+    expect(run(_seen('6', club: 2, own: 5)).read, isEmpty, reason: 'it waits for nothing any more');
   });
 
   test('a change nothing explains reads every space, at most twice a minute', () {
@@ -130,6 +136,44 @@ void main() {
     expect(run(_seen('3', own: 3)).read, {_team, _club});
     now = now.add(const Duration(seconds: 1));
     expect(run(_seen('4', own: 4)).later, isNull);
+  });
+
+  test('a space whose run failed is read by the next run', () {
+    run(_seen('1'), changed: false);
+    expect(run(_seen('2', club: 2), ends: {_club: SpaceRunEnd.failed}).read, {_club});
+    expect(run(_seen('3', club: 2, own: 2), ends: {_club: SpaceRunEnd.failed}).read, {_club});
+    expect(run(_seen('4', club: 2, own: 3)).read, {_club});
+    expect(run(_seen('5', club: 2, own: 4)).read, isEmpty);
+  });
+
+  test('a run that is thrown away leaves what it owed to the next', () {
+    run(_seen('1'), changed: false);
+    now = now.add(SpaceRuns.apart);
+    expect(run(_seen('1'), kept: false).read, {_team, _club}, reason: 'nothing explains the change');
+    expect(run(_seen('2', own: 2), kept: false).read, {_team, _club}, reason: 'and nothing did since');
+    expect(run(_seen('3', own: 3)).read, {_team, _club});
+    expect(run(_seen('4', team: 2), kept: false).read, {_team});
+    expect(run(_seen('4', team: 2)).read, {_team});
+    final after = run(_seen('5', team: 2, own: 4));
+    expect(after.read, isEmpty);
+    expect(after.later, isNull);
+  });
+
+  test("another record in a space's chain reads it, though an item changed elsewhere too", () {
+    run(_seen('1'), changed: false);
+    expect(run(_seen('2', own: 2), listed: _listedAs(listed, _club, 'confirmed 1 head2')).read, {_club});
+  });
+
+  test('a server that names no records owes a run over every space after each change', () {
+    run(_seen('1'), changed: false, headed: false);
+    now = now.add(const Duration(seconds: 10));
+    final soon = run(_seen('2', team: 2), headed: false);
+    expect(soon.read, {_team});
+    expect(soon.later, const Duration(seconds: 50));
+    now = now.add(const Duration(seconds: 50));
+    final then = run(_seen('3', team: 2, own: 2), headed: false);
+    expect(then.read, {_team, _club});
+    expect(then.later, isNull);
   });
 
   test('a clock put back does not hold the spaces up', () {
