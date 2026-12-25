@@ -23,8 +23,11 @@ class KmReads {
   /// How long an answer is given again. The live socket tells of a change made elsewhere, and [forget] ends it at once.
   static const shared = Duration(seconds: 5);
 
-  /// How long an answer about a space is given again while the list of spaces, read no longer than [shared] ago, says that
-  /// the space is as it was.
+  /// How long the list of spaces vouches for the spaces that are as they were. Longer than [shared]: a slow phone takes a
+  /// while to go through them.
+  static const vouched = Duration(seconds: 30);
+
+  /// How long an answer about a space is given again at most, however often the list vouches for it.
   static const kept = Duration(minutes: 5);
 
   final _held = <String, _Read>{};
@@ -49,7 +52,7 @@ class KmReads {
     // The token too: what one session was answered is never another's
     final key = '$token $url';
     _held.removeWhere((_, held) => held.answered && now.difference(held.asked) >= (held.standing == null ? shared : kept));
-    if (_held[key] case final held? when _fresh(held, now) || _unchanged(held, space, now)) {
+    if (_held[key] case final held? when _good(held, now, shared) || _unchanged(held, space, now)) {
       try {
         return await held.answer;
       } on Object {
@@ -70,12 +73,18 @@ class KmReads {
     }
   }
 
-  bool _fresh(_Read read, DateTime now) => !read.over && now.difference(read.asked) < shared;
+  /// Whether [read] was asked less than [time] ago, with no change since.
+  bool _good(_Read read, DateTime now, Duration time) => !read.over && now.difference(read.asked) < time;
 
-  /// Whether the list of spaces, asked since the last change, has the same entry for [space] as when [held] was asked.
+  /// Whether the list of spaces, asked since the last change and no longer than [vouched] ago, has the same entry for [space] as when
+  /// [held] was asked.
   bool _unchanged(_Read held, String? space, DateTime now) {
     final list = _list;
-    return list != null && list.token == held.token && _fresh(list, now) && held.standing != null && held.standing == _listed[space];
+    return list != null &&
+        list.token == held.token &&
+        _good(list, now, vouched) &&
+        held.standing != null &&
+        held.standing == _listed[space];
   }
 
   /// Notes what the list of spaces says, and drops what was held of a space that isn't as it was, or of another session.
