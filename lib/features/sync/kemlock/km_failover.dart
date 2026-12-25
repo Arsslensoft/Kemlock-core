@@ -3,7 +3,9 @@
 ///
 /// - **Failures.** [KmFailover.send] runs every request. One that doesn't
 ///   connect ([KmProblem.network]) or gets no answer within the first-byte
-///   timeout is a failure; any answer, even 500 or 409, counts as reached.
+///   timeout is a failure, and so is a 502, 503 or 504 a proxy gives in place
+///   of a stopped server; any answer of the server's own, even 500 or 409,
+///   counts as reached.
 /// - **Switching.** Two failures in a row, or one timeout, move the phone to
 ///   the next server. It signs in there with the device key, with no password
 ///   ([kmReplicaSignIn]); a replica that doesn't know the device yet is

@@ -177,6 +177,41 @@ void main() {
     expect(rig.replica.requests, isEmpty);
   });
 
+  // A server stopped behind its reverse proxy, which most homes run: the proxy still answers
+  for (final status in [502, 503, 504, 521, 530]) {
+    test('a proxy that answers $status for a stopped home: the phone goes on with the replica', () async {
+      final rig = await _rig();
+      rig.home.respond = (request) async => http.Response('<html><body>Bad gateway</body></html>', status);
+
+      await rig.sync();
+
+      expect(rig.away.single?.using.url, 'https://replica.example.com');
+      expect(rig.replica.events, contains('sync'));
+    });
+  }
+
+  test('a 503 of the server itself is an answer: no switch', () async {
+    final rig = await _rig();
+    rig.home.respond = (request) async => http.Response('{"type":"urn:kemlock:problem:overloaded"}', 503);
+
+    await expectLater(rig.sync(), throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.server)));
+
+    expect(rig.away.single, isNull);
+    expect(rig.replica.requests, isEmpty);
+  });
+
+  test('a proxy that answers for a stopped home does not count as the home being back', () async {
+    final rig = await _rig();
+    rig.home.respond = (request) async => http.Response('Bad gateway', 502);
+    await rig.sync();
+    for (var minute = 0; minute < 7; minute++) {
+      rig.clock.pass(const Duration(minutes: 1));
+      await rig.sync();
+    }
+
+    expect(rig.away.last?.using.url, 'https://replica.example.com');
+  });
+
   test('a replica that does not know the device is not used, and the run says the servers are unreachable', () async {
     final rig = await _rig(known: false);
     rig.home.respond = (request) async => _down(request);
