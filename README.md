@@ -39,7 +39,7 @@
 
 ---
 
-The project was called Kemlock until December 2026. The package name, the code and the stored formats keep the old name.
+The package name, the code and the stored formats use the name `kemlock`; it stays, so that every vault opens.
 
 Klavidor is a post-quantum encrypted authenticator and password manager. Klavidor-core is the part of
 it that has no screen: the code that keeps a vault safe and in sync, written once in Dart with no
