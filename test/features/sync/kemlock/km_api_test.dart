@@ -505,6 +505,27 @@ void main() {
       expect(connection.session.tokens.access, 'a2');
     });
 
+    test('a renewal keeps what was added to the stored session beside the tokens while it ran', () async {
+      var stored = session();
+      final api = _api((request) async {
+        if (request.url.path.endsWith('/auth/token')) {
+          stored = KmSession.fromJson({...stored.toJson(), 'server': 'https://d.example.com'});
+          return _json(tokens(2));
+        }
+        return _json({'items': [], 'cursor': 'c', 'more': false});
+      });
+      final connection = KmConnection.shared(
+        api: api,
+        server: _server,
+        holder: KmSessionHolder(stored, save: (s) async => stored = s, load: () async => stored),
+      );
+
+      await connection.call((token) => api.sync(_server, token));
+
+      expect(stored.tokens.refresh, 'r2');
+      expect(stored.extra['server'], 'https://d.example.com');
+    });
+
     test('renews once when the server refuses the token with invalid_token, then tries again', () async {
       var calls = 0;
       var refreshes = 0;

@@ -161,6 +161,9 @@ class FakeKemlockServer {
   /// How many batches were refused as stale.
   int staleBatches = 0;
 
+  /// Sets this server's tokens apart from another fake's: two servers never know each other's.
+  var tokenName = '';
+
   var _seq = 0;
   var _tokens = 0;
   var _nonce = 'nonce-1';
@@ -186,8 +189,8 @@ class FakeKemlockServer {
 
   /// Tokens for the device whose key has [jkt], as a sign-in answers them.
   Map<String, Object?> issueTokens(String jkt) {
-    final access = 'access-${++_tokens}';
-    final refresh = 'refresh-$_tokens';
+    final access = 'access-$tokenName${++_tokens}';
+    final refresh = 'refresh-$tokenName$_tokens';
     _accessTokens[access] = jkt;
     _refreshTokens[refresh] = jkt;
     return {

@@ -406,6 +406,28 @@ void main() {
       );
     });
 
+    // Signed in again at the old home, after the move: the phone holds that address and nothing else
+    KemlockTarget signedInAgain() => target(epoch: 0).copyWith(
+      servers: [KemlockServer(url: _home.url, pin: 'AA:BB')],
+    );
+
+    test('a phone that never took a list learns a moved home as a replica, and keeps the home it signed in at', () async {
+      final next = await acceptServerList(signedInAgain(), list(moved(), epoch: 4, promotion: good));
+      expect(next.servers.map((s) => (s.url, s.role)), [(_home.url, KemlockServer.home), (_one.url, KemlockServer.replica)]);
+      expect(next.home.url, _home.url);
+      expect(next.home.pin, 'AA:BB');
+      expect(next.servers.last.identityKey, b64urlEncode(onePair.publicKey));
+      expect(next.homeEpoch, 4);
+      // The same list again moves nothing: the epoch is the stored one
+      expect(await refused(acceptServerList(next, list(moved(), epoch: 4, promotion: good))), KmListIssue.oldEpoch);
+    });
+
+    test('a phone that never took a list still needs the record, signed by the key the list names', () async {
+      expect(await refused(acceptServerList(signedInAgain(), list(moved(), epoch: 4))), KmListIssue.noPromotion);
+      final byHome = await record(signer: homePair.privateKey);
+      expect(await refused(acceptServerList(signedInAgain(), list(moved(), epoch: 4, promotion: byHome))), KmListIssue.badPromotion);
+    });
+
     test('a new home without a record, or at an epoch that is not above the stored one, is refused', () async {
       expect(await refused(acceptServerList(target(), list(moved(), epoch: 4))), KmListIssue.noPromotion);
       expect(await refused(acceptServerList(target(), list(moved(), epoch: 3, promotion: null))), KmListIssue.oldEpoch);
