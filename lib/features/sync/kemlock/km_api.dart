@@ -37,6 +37,7 @@ import '../../../crypto/account/sig1.dart' show Sig1;
 import '../../../crypto/account/sig2.dart' show Sig2;
 import '../../../models/json.dart';
 import 'km_models.dart' show KemlockServer;
+import 'km_reads.dart';
 import 'km_session.dart';
 
 /// What went wrong talking to the server. The names are the ends of
@@ -688,10 +689,14 @@ class KmApi {
     this.timeout = const Duration(seconds: 30),
     this.fileTimeout = const Duration(minutes: 5),
     this.firstByte,
+    this.reads,
     this.clock = DateTime.now,
   });
 
   final http.Client client;
+
+  /// The answers this app's other reads of the account's spaces got a moment ago; null asks the server each time.
+  final KmReads? reads;
 
   /// Makes the DPoP proofs; null sends none, as a test of the transport alone does.
   final KmProofs? proofs;
@@ -837,7 +842,11 @@ class KmApi {
     // [root]: [route] is a path of the server itself (`/kem/v2/...`), not under `/kem/v1`
     var url = root ? server.replace(path: '${server.path}$route') : _api(server, route);
     if (query != null) url = url.replace(queryParameters: query);
-    final res = await _send(method, url, token: token, json: body, proof: proof, maxBytes: maxBytes, headers: headers);
+    final res = await _sending(
+      method,
+      url,
+      () => _send(method, url, token: token, json: body, proof: proof, maxBytes: maxBytes, headers: headers),
+    );
     if (absentIsNull && res.statusCode == 404) return null;
     // 202 Accepted with no body (a mail sent later, such as a new confirmation link) carries nothing to read either
     if (res.statusCode == 204 || (res.statusCode == 202 && res.bodyBytes.isEmpty)) return const {};
@@ -891,7 +900,21 @@ class KmApi {
     if (query != null) {
       url = url.replace(queryParameters: query);
     }
-    final res = await _send(method, url, token: token, json: body, maxBytes: maxBytes);
+    Future<Object?> read() => _value(method, url, token: token, body: body, absentIsNull: absentIsNull, maxBytes: maxBytes);
+    final reads = this.reads;
+    // The token too: what one session was answered is never another's
+    return reads != null && method == 'GET' && KmReads.shares(route) ? reads.of('$token $url', read) : read();
+  }
+
+  Future<Object?> _value(
+    String method,
+    Uri url, {
+    required String? token,
+    required Object? body,
+    required bool absentIsNull,
+    required int maxBytes,
+  }) async {
+    final res = await _sending(method, url, () => _send(method, url, token: token, json: body, maxBytes: maxBytes));
     if (absentIsNull && res.statusCode == 404) return null;
     if (res.statusCode == 204) return null;
     if (res.statusCode < 200 || res.statusCode >= 300) throw _failure(res, _jsonOrNull(res));
@@ -1163,6 +1186,18 @@ class KmApi {
   }
 
   // ─── Transport ─────────────────────────────────────────────────────────
+
+  /// Runs [send], a request that isn't a `GET`, and has [reads] forget what it may change: before, and after whatever
+  /// came of it, as a read made meanwhile may have been answered from before the change.
+  Future<http.Response> _sending(String method, Uri url, Future<http.Response> Function() send) async {
+    final reads = method != 'GET' && KmReads.changes(url.path) ? this.reads : null;
+    reads?.forget();
+    try {
+      return await send();
+    } finally {
+      reads?.forget();
+    }
+  }
 
   Future<http.Response> _send(
     String method,
