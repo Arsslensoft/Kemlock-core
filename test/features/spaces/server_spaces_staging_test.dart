@@ -2199,6 +2199,20 @@ void main() {
     }
   });
 
+  test('a space the account made syncs on its other devices with nothing to compare', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x15a));
+    rig
+      ..anchor = null
+      ..compared = false;
+
+    final result = await rig.runSync();
+
+    expect(result.doc.logins, hasLength(1));
+    expect(rig.compared, isTrue);
+    expect(rig.anchor!.seq, rig.chain.entries.length - 1);
+  });
+
   test('no name is opened, nor asked for, before a fingerprint was compared', () async {
     final rig = await newRig();
     await rig.sync.rememberAnchor((await rig.sync.chainForContact()).anchor!);
