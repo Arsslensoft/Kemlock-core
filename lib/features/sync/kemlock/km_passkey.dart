@@ -33,7 +33,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import '../../../core/public_suffix_list.dart';
 import '../../../crypto/account/encoding.dart';
 import 'km_api.dart' show KmError, KmProblem;
-import 'km_auth_api.dart' show KmPasskeyOptions, KmSignInAnswer;
+import 'km_auth_api.dart' show KmPasskeyGrant, KmPasskeyOptions, KmSignInAnswer;
 import 'km_signin.dart';
 
 /// What an authenticator answered: the assertion the server verifies, and the PRF output when it gave one.
@@ -139,7 +139,14 @@ Future<KmSignInStep> kmPasskeySignIn(
   final assertion = await asserter.assertion(options, prfInput, signIn.server);
   final prf = assertion.prfOutput;
   try {
-    final answer = await signIn.auth.passkeyVerify(signIn.server, options.sealedChallenge, kmPasskeyCredential(assertion), signIn.device);
+    final KmPasskeyGrant answer;
+    try {
+      answer = await signIn.auth.passkeyVerify(signIn.server, options.sealedChallenge, kmPasskeyCredential(assertion), signIn.device);
+    } on KmError catch (e) {
+      // No password was typed, so it can't be the wrong one
+      if (e.status == 401 && identical(kmSignInFailure(e), e)) throw const KmSignInError(KmSignInIssue.passkeyRejected);
+      rethrow;
+    }
     final step = await signIn.continueWith(KmSignInAnswer(grant: answer.grant), email: email);
     final wrap = answer.prf;
     if (step is KmSignedIn && prf != null && wrap != null) {
