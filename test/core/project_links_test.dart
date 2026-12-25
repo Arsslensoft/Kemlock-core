@@ -9,5 +9,6 @@ void main() {
     expect(sourceRepository, 'https://github.com/Arsslensoft/Klavidor');
     expect(reproducibleBuildsPage, Uri.parse('https://github.com/Arsslensoft/Klavidor/blob/main/docs/reproducible-builds.md'));
     expect(supportPage, Uri.parse('https://github.com/Arsslensoft/Klavidor#support'));
+    expect(donationPage, Uri.parse('https://github.com/sponsors/Arsslensoft'));
   });
 }
