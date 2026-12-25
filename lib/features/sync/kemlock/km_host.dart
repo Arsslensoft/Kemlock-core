@@ -302,13 +302,13 @@ class KmHost implements KemlockBackend {
 
   @override
   Future<KmSyncResult> sync(KemlockTarget target, Lists local, ScopeState state, {required int now, RemovalChoice? choice}) async {
-    final stored = await _load();
+    final stored = await _load(target);
     final ended = stored.session.extra[endedKey];
     if (ended is String) throw KmError(KmProblem.sessionEnded, reason: ended);
     final proofs = await proofsFor(stored.session);
     if (proofs == null) throw const KmError(KmProblem.sessionEnded, reason: 'device-key-lost');
     final failover = _failoverFor(target);
-    final signIn = _signInOf(target, stored.session, proofs);
+    final signIn = _SignIn(stored.session, stored.server, proofs);
     final accountSession = stored.account.openSession();
     try {
       final result = await _onServer<KmSyncResult>(
@@ -393,13 +393,13 @@ class KmHost implements KemlockBackend {
 
   /// [action] with the scope engine of the server in use, for a write made outside a run.
   Future<T> _outsideRun<T>(KemlockTarget target, Future<T> Function(KmScopeSync scope) action) async {
-    final stored = await _load();
+    final stored = await _load(target);
     final ended = stored.session.extra[endedKey];
     if (ended is String) throw KmError(KmProblem.sessionEnded, reason: ended);
     final proofs = await proofsFor(stored.session);
     if (proofs == null) throw const KmError(KmProblem.sessionEnded, reason: 'device-key-lost');
     final failover = _failoverFor(target);
-    final signIn = _signInOf(target, stored.session, proofs);
+    final signIn = _SignIn(stored.session, stored.server, proofs);
     final accountSession = stored.account.openSession();
     try {
       return await _onServer<T>(target, failover, signIn, stored.account, accountSession, action);
@@ -408,11 +408,6 @@ class KmHost implements KemlockBackend {
       accountSession.dispose();
       stored.account.wipeSecrets();
     }
-  }
-
-  _SignIn _signInOf(KemlockTarget target, KmSession session, KmProofs proofs) {
-    final server = session.extra[sessionServerKey];
-    return _SignIn(session, server is String ? server : _effective(target).home.url, proofs);
   }
 
   /// [action] with the scope engine of the server in use, moving to another as [KmFailover.send] does.
@@ -733,13 +728,13 @@ class KmHost implements KemlockBackend {
   /// Runs [action] with a connection to the server in use and the open account, for what happens outside a sync
   /// run (approving a device, listing devices). The account's keys are wiped when it returns.
   Future<T> withAccount<T>(KemlockTarget target, Future<T> Function(KmConnection connection, KmAccount account) action) async {
-    final stored = await _load();
+    final stored = await _load(target);
     final ended = stored.session.extra[endedKey];
     if (ended is String) throw KmError(KmProblem.sessionEnded, reason: ended);
     final proofs = await proofsFor(stored.session);
     if (proofs == null) throw const KmError(KmProblem.sessionEnded, reason: 'device-key-lost');
     final failover = _failoverFor(target);
-    final signIn = _signInOf(target, stored.session, proofs);
+    final signIn = _SignIn(stored.session, stored.server, proofs);
     try {
       final server = await _signedInServer(failover, signIn);
       final client = clientFor(server.pin);
@@ -828,7 +823,7 @@ class KmHost implements KemlockBackend {
   /// server sees). A token about to end is renewed first. Throws what a sync would: a session the server ended, or a
   /// device key the phone lost.
   Future<KmLiveUpgrade> liveUpgrade(KemlockTarget target) async {
-    final stored = await _load();
+    final stored = await _load(target);
     try {
       final ended = stored.session.extra[endedKey];
       if (ended is String) {
@@ -839,7 +834,7 @@ class KmHost implements KemlockBackend {
         throw const KmError(KmProblem.sessionEnded, reason: 'device-key-lost');
       }
       final failover = _failoverFor(target);
-      final signIn = _signInOf(target, stored.session, proofs);
+      final signIn = _SignIn(stored.session, stored.server, proofs);
       final server = await _signedInServer(failover, signIn);
       final client = clientFor(server.pin);
       _clients.add(client);
@@ -884,31 +879,41 @@ class KmHost implements KemlockBackend {
     await values.save(keyKemlockSession, ended.toJson());
   }
 
-  Future<({KmSession session, KmAccount account})> _load() async {
+  /// The stored sign-in, and the server that gave its session ([sessionServerKey]). A session that names none is the
+  /// home's, as the home was before it was read: a move learned meanwhile writes the name first and is known after, so
+  /// the tokens never go to the new home as if it had given them.
+  Future<({KmSession session, String server, KmAccount account})> _load(KemlockTarget target) async {
+    final home = _effective(target).home.url;
     final session = await values.load(keyKemlockSession);
     final account = await values.load(keyKemlockAccount);
     if (session is! Map<String, Object?> || account is! Map<String, Object?>) {
       throw const KmError(KmProblem.sessionEnded, reason: 'signed-out');
     }
     try {
-      return (session: KmSession.fromJson(session), account: KmAccount.fromJson(account));
+      return (session: KmSession.fromJson(session), server: _serverOf(session, home), account: KmAccount.fromJson(account));
     } on FormatException {
       // An account with only the OPAQUE mark: the sign-in never got as far as opening it
       throw const KmError(KmProblem.sessionEnded, reason: 'signed-out');
     }
   }
 
+  String _serverOf(Map<String, Object?> session, String home) {
+    final server = session[sessionServerKey];
+    return server is String ? server : home;
+  }
+
   /// Signs this phone out on the server: ends this device's session at the server that gave it, and takes it off the
   /// home too when the home has moved and had signed it in. A server that can't be reached throws, and "Turn off"
   /// forgets the session here anyway.
   Future<void> signOut(KemlockTarget target) async {
+    final before = _effective(target).home.url;
     final session = await values.load(keyKemlockSession);
     if (session is! Map<String, Object?>) return;
     final stored = KmSession.fromJson(session);
     final proofs = await proofsFor(stored);
     if (proofs == null) return;
     final known = _effective(target);
-    final signIn = _signInOf(target, stored, proofs);
+    final signIn = _SignIn(stored, _serverOf(session, before), proofs);
     final home = known.home;
     // The home first, and whatever becomes of it, the server that gave the session is told too
     Object? failed;
