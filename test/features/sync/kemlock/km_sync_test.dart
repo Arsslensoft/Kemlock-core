@@ -744,6 +744,43 @@ void main() {
       expect(w.server.items.values.every((item) => item.deleted), isTrue);
     });
 
+    test('emptying a large Trash does not stop the run on the device that did it, and does on another', () async {
+      final w = _world();
+      final trashed = [for (var i = 0; i < 8; i++) acct('3f2c9a71-e4b0-4856-8a00-00000000040$i').withTrashedAt(w.clock.ms)];
+      final live = [for (var i = 0; i < 4; i++) acct('3f2c9a71-e4b0-4856-8a00-00000000050$i')];
+      final one = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [...live, ...trashed]),
+      );
+      await one.run();
+      final two = one.another();
+      await two.run();
+
+      one.lists = Lists(accounts: live);
+      await one.run();
+
+      expect(w.server.items.values.where((item) => item.deleted), hasLength(8));
+      await expectLater(two.run(), throwsA(isA<KmSyncError>().having((e) => e.count, 'count', 8).having((e) => e.scope, 'scope', 12)));
+    });
+
+    test('live entries missing beside an emptied Trash still stop the run', () async {
+      final w = _world();
+      final trashed = [for (var i = 0; i < 40; i++) acct('3f2c9a71-e4b0-4856-8a00-0000000006${10 + i}').withTrashedAt(w.clock.ms)];
+      final live = [for (var i = 0; i < 8; i++) acct('3f2c9a71-e4b0-4856-8a00-00000000070$i')];
+      final one = KmPhone(
+        w.server,
+        clock: w.clock,
+        lists: Lists(accounts: [...live, ...trashed]),
+      );
+      await one.run();
+
+      one.lists = Lists(accounts: live.take(4).toList());
+
+      await expectLater(one.run(), throwsA(isA<KmSyncError>().having((e) => e.count, 'count', 4).having((e) => e.scope, 'scope', 8)));
+      expect(w.server.items.values.every((item) => !item.deleted), isTrue, reason: 'nothing was written');
+    });
+
     test('Keep everything brings back what is missing on either side', () async {
       final w = _world();
       final one = KmPhone(

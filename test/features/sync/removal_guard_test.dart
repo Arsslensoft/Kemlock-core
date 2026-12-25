@@ -32,6 +32,26 @@ void main() {
     });
   });
 
+  group('what is counted', () {
+    test('an entry gone on either side is a removal, and only one gone here is taken off this device', () {
+      final count = countRemovals(here: {'a', 'b', 'c'}, there: {'b', 'c', 'd'}, merged: {'b'}, trashedThere: const {});
+
+      expect(count, (removals: 3, removedHere: 2, scope: 3));
+    });
+
+    test('an entry deleted for good here, out of the Trash, is neither a removal nor in the scope', () {
+      final count = countRemovals(here: {'a'}, there: {'a', 'b', 'c'}, merged: {'a'}, trashedThere: {'b', 'c'});
+
+      expect(count, (removals: 0, removedHere: 0, scope: 1));
+    });
+
+    test('an entry of the Trash that another device deleted counts, and one that is new here does not', () {
+      final count = countRemovals(here: {'a', 'b'}, there: {'a', 'b', 'c'}, merged: {'a', 'c'}, trashedThere: {'b', 'c'});
+
+      expect(count, (removals: 1, removedHere: 1, scope: 3));
+    });
+  });
+
   group('the runs of the last day', () {
     test('five of 40 removed at each of four runs in an afternoon: the run that crosses a quarter stops and asks', () {
       var state = <String, Object?>{};
