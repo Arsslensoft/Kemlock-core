@@ -840,6 +840,24 @@ void main() {
       expect(second.cache.items[_b]!.revision, 2);
     });
 
+    test('a version that reaches the server while the set is resolved stays beside the item', () async {
+      final w = await head();
+      await sibling(w.server, w.first, login(_b, password: 'other', updatedAt: 2000));
+      final late = await w.first.crypto.sealItem(
+        itemId: _b,
+        revision: 1,
+        kind: 'login',
+        plaintext: Uint8List.fromList(utf8.encode(jsonEncode(login(_b, password: 'late', updatedAt: 3000).toJson()))),
+      );
+      w.server.beforeResolve = () =>
+          w.server.addSibling(id: _b, kind: 'login', revision: 1, ciphertext: late.ciphertext, itemKey: late.itemKey);
+
+      await w.first.another().run();
+
+      expect(w.server.siblings[_b], hasLength(1), reason: 'only the version the merge took in is dropped');
+      expect(w.server.siblings[_b]!.single.ciphertext, late.ciphertext);
+    });
+
     test('an older sibling adds nothing, and the head is still written again so the server can drop it', () async {
       final w = await head();
       await sibling(w.server, w.first, login(_b, password: 'older', updatedAt: 500));

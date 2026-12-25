@@ -276,22 +276,33 @@ void main() {
       final seen = <http.Request>[];
       final api = _api((_) async => _json({'resolved': 2}), seen: seen);
 
-      expect(await api.resolveSiblings(_server, 'tok', id), 2);
+      expect(await api.resolveSiblings(_server, 'tok', id, merged: [(revision: 3, hash: 'aGFzaA')]), 2);
 
       expect(seen.single.method, 'POST');
       expect(seen.single.url.path, '/kem/v1/items/$id/siblings/resolve');
+      expect(jsonDecode(seen.single.body), {
+        'merged': [
+          {'revision': 3, 'hash': 'aGFzaA'},
+        ],
+      });
       expect(seen.single.headers['Authorization'], 'DPoP tok');
     });
 
     test('a head already sent to another server, or an item that is gone, is null, not an error; any other answer is', () async {
-      expect(await _api((_) async => _problem(409, 'siblings-already-sent')).resolveSiblings(_server, 't', id), isNull);
-      expect(await _api((_) async => _problem(404, 'not-found')).resolveSiblings(_server, 't', id), isNull);
+      expect(await _api((_) async => _problem(409, 'siblings-already-sent')).resolveSiblings(_server, 't', id, merged: const []), isNull);
+      expect(await _api((_) async => _problem(404, 'not-found')).resolveSiblings(_server, 't', id, merged: const []), isNull);
       await expectLater(
-        _api((_) async => _problem(409, 'stale-revision')).resolveSiblings(_server, 't', id),
+        _api((_) async => _problem(409, 'stale-revision')).resolveSiblings(_server, 't', id, merged: const []),
         throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.stale)),
       );
-      await expectLater(_api((_) async => _problem(500, 'internal')).resolveSiblings(_server, 't', id), throwsA(isA<KmError>()));
-      await expectLater(_api((_) async => _json({'resolved': 'two'})).resolveSiblings(_server, 't', id), throwsA(isA<KmError>()));
+      await expectLater(
+        _api((_) async => _problem(500, 'internal')).resolveSiblings(_server, 't', id, merged: const []),
+        throwsA(isA<KmError>()),
+      );
+      await expectLater(
+        _api((_) async => _json({'resolved': 'two'})).resolveSiblings(_server, 't', id, merged: const []),
+        throwsA(isA<KmError>()),
+      );
     });
   });
 
