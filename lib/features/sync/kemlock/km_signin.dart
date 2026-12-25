@@ -97,14 +97,69 @@ enum KmSignInIssue {
   /// The sign-in took too long between two of its steps (400 `challenge-expired`): start again from the first, the password or
   /// the passkey. Nothing was wrong with what was typed. An older server answers a late second step as a wrong code.
   challengeExpired,
+
+  /// The server knows no sign-in passkey like the one used: it was removed, or is an account's second step only.
+  passkeyRejected,
+
+  // What follows the server says only once the person has proved who they are, or the provider has: none is a wrong password.
+
+  /// An administrator disabled the account (403 `account-disabled`).
+  accountDisabled,
+
+  /// The account was deleted, and the server's grace period before it is erased runs (403 `account-being-deleted`).
+  accountBeingDeleted,
+
+  /// The address of a new account isn't confirmed yet (403 `email-not-confirmed`): open the link in the mail. Signing in again
+  /// after five minutes sends a new one.
+  emailNotConfirmed,
+
+  /// The server has no single sign-on (404 `sso-not-configured`).
+  ssoNotConfigured,
+
+  /// The server refused the provider's token (401 `sso-token-refused`): an administrator checks the settings.
+  ssoTokenRefused,
+
+  /// The provider doesn't say the address is verified (403 `sso-email-not-verified`).
+  ssoEmailNotVerified,
+
+  /// The address's domain isn't proven to the server (403 `sso-domain-not-verified`).
+  ssoDomainNotVerified,
+
+  /// An account with the address exists, and the server doesn't link single sign-on to it (403 `sso-linking-off`).
+  ssoLinkingOff,
+
+  /// There is no account for the person, and the server makes none from single sign-on (403 `sso-no-account`).
+  ssoNoAccount,
 }
 
+/// The issue each reason of the server is, by the slug of its problem.
+const _refusals = {
+  'challenge-expired': KmSignInIssue.challengeExpired,
+  'account-disabled': KmSignInIssue.accountDisabled,
+  'account-being-deleted': KmSignInIssue.accountBeingDeleted,
+  'email-not-confirmed': KmSignInIssue.emailNotConfirmed,
+  'sso-state-invalid': KmSignInIssue.ssoFailed,
+  'sso-provider-failed': KmSignInIssue.ssoFailed,
+  'sso-not-configured': KmSignInIssue.ssoNotConfigured,
+  'sso-token-refused': KmSignInIssue.ssoTokenRefused,
+  'sso-email-not-verified': KmSignInIssue.ssoEmailNotVerified,
+  'sso-domain-not-verified': KmSignInIssue.ssoDomainNotVerified,
+  'sso-linking-off': KmSignInIssue.ssoLinkingOff,
+  'sso-no-account': KmSignInIssue.ssoNoAccount,
+};
+
 /// What a sheet or a test makes of [error]: a server's `sso-required` answer as the [KmSignInIssue.ssoRequired] it
-/// means, its `challenge-expired` as [KmSignInIssue.challengeExpired], and anything else as it is.
+/// means, a refusal whose reason the server names as the issue of that name, and anything else as it is.
 Object kmSignInFailure(Object error) => switch (error) {
   KmError(problem: KmProblem.ssoRequired, :final spaceId) => KmSignInError(KmSignInIssue.ssoRequired, detail: spaceId),
-  KmError(slug: 'challenge-expired') => const KmSignInError(KmSignInIssue.challengeExpired),
+  KmError(:final slug) when _refusals.containsKey(slug) => KmSignInError(_refusals[slug]!),
   _ => error,
+};
+
+/// A password sign-in the server refused at its last step: for the reason it names, else because the password is wrong.
+KmSignInError _refused(KmError error) => switch (kmSignInFailure(error)) {
+  final KmSignInError failure => failure,
+  _ => const KmSignInError(KmSignInIssue.wrongPassword),
 };
 
 /// A sign-in that stopped.
@@ -571,7 +626,7 @@ class KmSignIn {
     try {
       answer = await auth.opaqueFinish(server, email, first.loginState, finished.finalization, device);
     } on KmError catch (e) {
-      if (e.problem == KmProblem.auth) throw const KmSignInError(KmSignInIssue.wrongPassword);
+      if (e.problem == KmProblem.auth) throw _refused(e);
       rethrow;
     }
     return _afterAnswer(answer);
@@ -610,7 +665,7 @@ class KmSignIn {
     try {
       answer = await auth.opaque2LoginFinish(server, email, first.loginState, finished.finalization, device);
     } on KmError catch (e) {
-      if (e.problem == KmProblem.auth) throw const KmSignInError(KmSignInIssue.wrongPassword);
+      if (e.problem == KmProblem.auth) throw _refused(e);
       rethrow;
     }
     return _afterAnswer(answer);
