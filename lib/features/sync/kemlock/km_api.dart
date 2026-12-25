@@ -70,7 +70,8 @@ enum KmProblem {
   /// The server refused a body or a file as too large.
   tooLarge,
 
-  /// The server couldn't be reached, or its certificate isn't trusted.
+  /// The server couldn't be reached (a proxy that answers for a stopped server counts), or its certificate isn't
+  /// trusted.
   network,
 
   /// The server answers in a way this version can't use.
@@ -1218,6 +1219,9 @@ class KmApi {
         if (isTlsFailure(error)) throw const KmError(KmProblem.network, handshakeFailed: true);
         throw const KmError(KmProblem.network);
       }
+      if (_isProxyForMissingServer(res)) {
+        throw KmError(KmProblem.network, status: res.statusCode, message: 'a proxy answered for the server');
+      }
       signer?.observe(url, res.headers);
       if (res.statusCode >= 300 && res.statusCode < 400 && res.statusCode != 304) {
         throw KmError(KmProblem.server, status: res.statusCode, message: 'The server answered with a redirect');
@@ -1233,6 +1237,15 @@ class KmApi {
     final json = _jsonOrNull(res);
     return json?['error'] == 'use_dpop_nonce' || '${json?['type']}'.endsWith(':use-dpop-nonce');
   }
+}
+
+/// Whether a reverse proxy answered in place of a server that is stopped or gives it no answer: a 502, 503 or 504, or
+/// one of Cloudflare's own (520 to 530), without the problem type the server puts in every error of its own. The
+/// server wasn't reached then, so failover counts it as a connection that failed.
+bool _isProxyForMissingServer(http.Response res) {
+  final status = res.statusCode;
+  if (!(status >= 502 && status <= 504) && !(status >= 520 && status <= 530)) return false;
+  return _slug(_jsonOrNull(res)) == null;
 }
 
 String? _header(Map<String, String> headers, String lowerName) {
