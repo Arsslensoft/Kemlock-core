@@ -902,8 +902,7 @@ class KmApi {
     }
     Future<Object?> read() => _value(method, url, token: token, body: body, absentIsNull: absentIsNull, maxBytes: maxBytes);
     final reads = this.reads;
-    // The token too: what one session was answered is never another's
-    return reads != null && method == 'GET' && KmReads.shares(route) ? reads.of('$token $url', read) : read();
+    return reads != null && method == 'GET' && KmReads.shares(route) ? reads.of(token, route, url, read) : read();
   }
 
   Future<Object?> _value(
