@@ -84,12 +84,15 @@ enum KmSyncIssue {
 
 /// A sync that stopped before changing anything, and why.
 class KmSyncError implements Exception {
-  const KmSyncError(this.issue, {this.count = 0, this.detail});
+  const KmSyncError(this.issue, {this.count = 0, this.scope = 0, this.detail});
 
   final KmSyncIssue issue;
 
   /// For [KmSyncIssue.removals]: how many entries would go.
   final int count;
+
+  /// For [KmSyncIssue.removals]: how many entries there are, on the side that holds more.
+  final int scope;
 
   /// Which item or rule, for logs.
   final String? detail;
@@ -476,7 +479,7 @@ class KmScopeSync {
       now: now,
       choice: choice,
     );
-    if (guard.stop) throw KmSyncError(KmSyncIssue.removals, count: plan.removals);
+    if (guard.stop) throw KmSyncError(KmSyncIssue.removals, count: plan.removals, scope: plan.scope);
     work.lost = guard.lostNow;
 
     var doc = mergedDoc;
@@ -1208,18 +1211,24 @@ class KmScopeSync {
       if (cached == null || !cached.applied) continue;
       deletes.add(_Write(id: uuid, kind: cached.kind, revision: cached.revision + 1, expected: cached.revision));
     }
-    final localIds = {...local.ids};
-    final remoteIds = {
-      for (final item in work.items.values)
-        if (item.applied) item.entryId!,
-    };
-    final mergedIds = {...merged.ids};
+    final removed = countRemovals(
+      here: {...local.ids},
+      there: {
+        for (final item in work.items.values)
+          if (item.applied) item.entryId!,
+      },
+      merged: {...merged.ids},
+      trashedThere: {
+        for (final item in work.items.values)
+          if (item.applied && item.entry?['trashedAt'] != null) item.entryId!,
+      },
+    );
     return (
       writes: [...puts, ...deletes],
       clashing: clashing,
-      removals: {...localIds, ...remoteIds}.difference(mergedIds).length,
-      removedHere: localIds.difference(mergedIds).length,
-      scope: max(localIds.length, remoteIds.length),
+      removals: removed.removals,
+      removedHere: removed.removedHere,
+      scope: removed.scope,
     );
   }
 

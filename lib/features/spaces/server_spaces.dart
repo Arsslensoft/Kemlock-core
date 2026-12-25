@@ -2942,17 +2942,23 @@ class KmSpaceSync {
       }
       deletes.add(_Write(id: uuid, kind: cached.kind, collection: collection, revision: cached.revision + 1, expected: cached.revision));
     }
-    final localIds = {...local.ids};
-    final remoteIds = {
-      for (final item in work.items.values)
-        if (item.applied) item.entryId!,
-    };
-    final mergedIds = {...merged.ids};
+    final removed = countRemovals(
+      here: {...local.ids},
+      there: {
+        for (final item in work.items.values)
+          if (item.applied) item.entryId!,
+      },
+      merged: {...merged.ids},
+      trashedThere: {
+        for (final item in work.items.values)
+          if (item.applied && item.entry?['trashedAt'] != null) item.entryId!,
+      },
+    );
     return (
       writes: [...puts, ...deletes],
-      removals: {...localIds, ...remoteIds}.difference(mergedIds).length,
-      removedHere: localIds.difference(mergedIds).length,
-      scope: max(localIds.length, remoteIds.length),
+      removals: removed.removals,
+      removedHere: removed.removedHere,
+      scope: removed.scope,
       collections: chosen,
     );
   }
