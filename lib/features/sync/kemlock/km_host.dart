@@ -42,6 +42,7 @@ import 'km_live.dart';
 import 'km_models.dart';
 import 'km_move.dart' show kmCopyKey;
 import 'km_push.dart';
+import 'km_reads.dart';
 import 'km_session.dart';
 import 'km_signin.dart';
 import 'km_sync.dart';
@@ -102,6 +103,7 @@ class KmHost implements KemlockBackend {
     this.onHints,
     this.onMatching,
     this.flush,
+    this.reads,
   });
 
   final KmVaultValues values;
@@ -109,6 +111,10 @@ class KmHost implements KemlockBackend {
   /// Completes once what [values] saved is in storage, and throws when it can't be written. A renewed session is waited
   /// for with it before it is used: the server has taken the old token by then.
   final Future<void> Function()? flush;
+
+  /// What this host's reads of the account's spaces share, which the app tells of each change it hears of ([KmReads.forget]);
+  /// null asks the server each time.
+  final KmReads? reads;
 
   /// The gated, certificate-pinning client for a server (`kemlockClientFactoryProvider`).
   final http.Client Function(String? pin) clientFor;
@@ -401,7 +407,7 @@ class KmHost implements KemlockBackend {
     final client = clientFor(server.pin);
     _clients.add(client);
     try {
-      final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, clock: clock);
+      final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, reads: reads, clock: clock);
       final connection = await _connectionTo(failover, server, api, stored.session);
       final url = Uri.parse(server.url);
       final crypto = stored.account.itemCrypto(accountSession);
@@ -489,7 +495,7 @@ class KmHost implements KemlockBackend {
     final client = clientFor(server.pin);
     try {
       final auth = KmAuthApi(
-        KmApi(client, proofs: proofs, firstByte: failoverFirstByte, clock: clock),
+        KmApi(client, proofs: proofs, firstByte: failoverFirstByte, reads: reads, clock: clock),
         clock: clock,
       );
       final grant = await kmReplicaSignIn(auth, Uri.parse(server.url), stored.deviceId);
@@ -596,7 +602,7 @@ class KmHost implements KemlockBackend {
     _clients.add(client);
     try {
       if (!failover.onHome && _replicas[server.url] == null) await _signInTo(failover, server, stored.session, proofs);
-      final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, clock: clock);
+      final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, reads: reads, clock: clock);
       return await action(await _connectionTo(failover, server, api, stored.session), stored.account);
     } finally {
       stored.account.wipeSecrets();
@@ -672,7 +678,7 @@ class KmHost implements KemlockBackend {
         if (!failover.onHome && _replicas[server.url] == null) {
           await _signInTo(failover, server, stored.session, proofs);
         }
-        final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, clock: clock);
+        final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, reads: reads, clock: clock);
         final base = Uri.parse(server.url);
         final upgrade = base.replace(path: '${base.path}/kem/v1/live');
         final connection = await _connectionTo(failover, server, api, stored.session);
