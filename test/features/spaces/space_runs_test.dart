@@ -122,6 +122,37 @@ void main() {
     expect(run(_seen('2', own: 2, list: 'b')).read, {_team, _club}, reason: 'now nothing does');
   });
 
+  test('a run that took in the items and the list explains the message of the second, for a moment', () {
+    run(_seen('1', list: 'a'), changed: false);
+    now = now.add(const Duration(minutes: 1));
+    expect(run(_seen('2', own: 2, list: 'b')).read, isEmpty);
+    now = now.add(const Duration(seconds: 3));
+    final second = run(_seen('2', own: 2, list: 'b'));
+    expect(second.read, isEmpty);
+    expect(second.later, isNull);
+    expect(run(_seen('2', own: 2, list: 'b')).read, {_team, _club}, reason: 'a third message is one too many');
+
+    now = now.add(const Duration(minutes: 1));
+    expect(run(_seen('3', own: 3, list: 'c')).read, isEmpty);
+    now = now.add(const Duration(seconds: 10));
+    expect(run(_seen('3', own: 3, list: 'c')).read, {_team, _club}, reason: 'it came long after');
+  });
+
+  test('a run that took in a space’s items and its list explains the message of the second', () {
+    run(_seen('1'), changed: false);
+    now = now.add(const Duration(minutes: 1));
+    final after = _listedAs(listed, _team, 'confirmed 2');
+    expect(run(_seen('2', team: 2), listed: after).read, {_team});
+    expect(run(_seen('2', team: 2), listed: after).read, isEmpty);
+  });
+
+  test('a run that is thrown away leaves nothing to spare', () {
+    run(_seen('1', list: 'a'), changed: false);
+    now = now.add(const Duration(minutes: 1));
+    run(_seen('2', own: 2, list: 'b'), kept: false);
+    expect(run(_seen('1', list: 'a')).read, {_team, _club});
+  });
+
   test('a change nothing explains reads every space, at most twice a minute', () {
     run(_seen('1'), changed: false);
     now = now.add(const Duration(seconds: 10));

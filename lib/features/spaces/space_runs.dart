@@ -11,7 +11,9 @@
 /// the rest.
 ///
 /// A device stores the signed list right after the items, and the server tells the others of both. The second time no
-/// item is new, only the list: the vault's own is told by its signature, a space's by its counter.
+/// item is new, only the list: the vault's own is told by its signature, a space's by its counter. A run that starts
+/// between the two takes in both, so the message that then follows explains itself: a run that found two things new, for
+/// one message, has one to spare for the next.
 ///
 /// A change that none of it explains (a request to change a password) reads every space, no more often than
 /// [SpaceRuns.apart]. A server from before 0.5.1 names no records: a change of members can then hide behind one of items,
@@ -21,6 +23,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:crypto/crypto.dart' as hash;
 
@@ -88,6 +91,9 @@ class SpaceRuns {
   /// The same as [apart] with a server that doesn't name the last record of each space.
   static const apartBlind = Duration(seconds: 60);
 
+  /// How long after a run what it found new still explains another message.
+  static const spares = Duration(seconds: 10);
+
   final _last = <String, ({String? items, String standing, Lists local, DateTime? waitsSince})>{};
 
   /// When the last run that read every space began, and what the last run that ended had seen.
@@ -95,12 +101,17 @@ class SpaceRuns {
   ({String? cursor, String? list})? _vault;
   Set<String>? _listed;
 
+  /// How many more messages the last run that ended explains, and since when.
+  var _spare = (messages: 0, since: DateTime(0));
+
   /// The run that goes on.
-  ({bool all, DateTime at, ({String? cursor, String? list})? vault, Set<String> listed}) _now = (
+  ({bool all, DateTime at, ({String? cursor, String? list})? vault, Set<String> listed, int found, int spare}) _now = (
     all: true,
     at: DateTime(0),
     vault: null,
     listed: const {},
+    found: 0,
+    spare: 0,
   );
 
   /// Whether a change came that nothing explained, and no run read every space since.
@@ -116,13 +127,23 @@ class SpaceRuns {
     final known = _listed;
     final standings = {for (final MapEntry(:key, :value) in listed.entries) '$key $value'};
     final vault = seen == null ? null : (cursor: seen.cursor, list: seen.list);
-    final explained =
-        vault == null || vault != _vault || known == null || known.length != standings.length || !known.containsAll(standings);
-    if (!explained || !headed) _owed = true;
+    final before = _vault;
+    // Each thing that is new was worth a message of its own
+    final found = vault == null || before == null || known == null
+        ? 1
+        : [
+            vault.cursor != before.cursor,
+            vault.list != before.list,
+            for (final standing in standings) !known.contains(standing),
+            known.length > standings.length,
+          ].where((isNew) => isNew).length;
+    final idle = at.difference(_spare.since);
+    final left = idle < spares && !idle.isNegative ? _spare.messages : 0;
+    if (found + left == 0 || !headed) _owed = true;
     final least = headed ? apart : apartBlind;
     final since = _readAll == null ? least : at.difference(_readAll!);
     final all = !changed || seen == null || (_owed && (since >= least || since.isNegative));
-    _now = (all: all, at: at, vault: vault, listed: standings);
+    _now = (all: all, at: at, vault: vault, listed: standings, found: found, spare: max(0, (found > 0 ? found : left) - 1));
     return _owed && !all ? least - since : null;
   }
 
@@ -155,6 +176,7 @@ class SpaceRuns {
   void ended() {
     _vault = _now.vault;
     _listed = _now.listed;
+    _spare = (messages: _now.spare, since: _now.found > 0 ? clock() : _spare.since);
     if (_now.all) {
       _readAll = _now.at;
       _owed = false;
