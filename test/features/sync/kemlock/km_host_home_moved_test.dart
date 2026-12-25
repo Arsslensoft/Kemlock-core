@@ -4,6 +4,7 @@ library;
 // The vault's home moves to a replica (docs/federation.md, "Home epochs, promotion and the fence"). The phone's stored
 // session is the one of the server it signed in at, D: the new home, F, signs it in with its device key, and only F can
 // end the sign-in. Two fake servers that don't know each other's tokens stand for D and F.
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -83,10 +84,16 @@ class _Phone {
   var now = DateTime.now();
   final away = <KmAway?>[];
 
+  /// What opening the device's key waits for, as it does in a browser.
+  Future<void>? keyOpens;
+
   KmHost _newHost() => KmHost(
     values: values,
     clientFor: (pin) => pin == 'd' ? d.client : f.client,
-    proofsFor: (session) async => KmDpop(key),
+    proofsFor: (session) async {
+      await keyOpens;
+      return KmDpop(key);
+    },
     clock: () => now,
     onAway: away.add,
     // F's certificate is one the phone trusts, so it has no pin: the fake is told apart by D's
@@ -209,6 +216,30 @@ void main() {
     phone.restart();
     await phone.sync();
     expect(phone.sawDsTokens(phone.f), isFalse);
+  });
+
+  test('a call that began before the move is learned sends the old home\'s tokens to no other server', () async {
+    final phone = await _phone();
+    await phone.sync();
+    phone.down(phone.d);
+    await phone.sync();
+    phone.f.vaults = [_fIsHome()];
+
+    final opens = Completer<void>();
+    phone.keyOpens = opens.future;
+    final call = phone.host.withAccount(
+      phone.target,
+      (connection, account) => connection.call((token) => connection.api.sync(connection.server, token)),
+    );
+    await pumpEventQueue();
+    phone.keyOpens = null;
+    await phone.sync();
+    expect(phone.target.home.url, _fUrl);
+    opens.complete();
+    await call;
+
+    expect(phone.sawDsTokens(phone.f), isFalse);
+    expect((await phone.session()).extra[endedKey], isNull);
   });
 
   test('the old home, now a replica, is used with the session it gave', () async {
