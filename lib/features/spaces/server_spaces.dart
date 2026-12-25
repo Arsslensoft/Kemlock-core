@@ -81,6 +81,7 @@ import 'space_actions.dart';
 import 'space_bridge.dart';
 import 'space_chain.dart';
 import 'space_chain_client.dart';
+import 'space_contact.dart';
 import 'space_keys.dart';
 import 'space_manifest.dart';
 import 'space_move.dart';
@@ -386,8 +387,9 @@ class KmSpaceSync {
   /// keeps the next. [saveAnchor] is told when a fence replaced records the device had accepted, and `compared` when the
   /// anchor is stored by first contact, after the fingerprint was compared.
   ///
-  /// Reading a chain never makes an anchor: the run moves one that is stored, and only [rememberAnchor] (first contact)
-  /// stores the first, so an anchor with no [loadCompared] is not trusted. [loadCompared] says whether a fingerprint was
+  /// Reading a chain makes no anchor unless the account's own key vouches for it ([ownKeyVouches]): the run moves one that is
+  /// stored, and otherwise only [rememberAnchor] (first contact) stores the first, so an anchor with no [loadCompared] is not
+  /// trusted. [loadCompared] says whether a fingerprint was
   /// compared for the space, on this device or on another device of the account, which the anchors carry.
   final Future<ChainAnchor?> Function(String space) loadAnchor;
   final Future<bool> Function(String space) loadCompared;
@@ -1746,12 +1748,21 @@ class KmSpaceSync {
     if (joining && (held == null || !await loadCompared(space))) {
       throw const SpaceSyncError(SpaceSyncIssue.cantBeChecked, detail: 'no fingerprint was compared for this space on this account');
     }
-    final result = (held == null ? null : await _checkedFromKept(held)) ?? await _checkedChain(held);
+    var compared = held != null && await loadCompared(space);
+    final result = (held == null || !compared ? null : await _checkedFromKept(held)) ?? await _checkedChain(held);
     final anchor = result.anchor;
-    if (held != null && anchor != null) {
-      await saveAnchor(space, anchor, afterFence: result.droppedFrom != null);
+    // A space the account made, or that its own key vouches for, has no one to compare with: it opens on each of the
+    // account's devices by itself. After a restore the comparison is asked for whatever vouches.
+    final vouched =
+        !compared &&
+        !joining &&
+        anchor != null &&
+        (await loadRestores(space)).isEmpty &&
+        ownKeyVouches(state: result.state, chain: result.accepted, account: account.accountId, own: account.publicBundle);
+    if (anchor != null && (held != null || vouched)) {
+      await saveAnchor(space, anchor, afterFence: result.droppedFrom != null, compared: vouched);
     }
-    final compared = held != null && await loadCompared(space);
+    compared = compared || vouched;
     onChain?.call(space, account.accountId, result.state);
     if (compared) {
       onComparedChain?.call(space, account.accountId, result.state);
