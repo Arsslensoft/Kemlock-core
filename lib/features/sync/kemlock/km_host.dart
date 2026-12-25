@@ -25,6 +25,7 @@ import '../../../crypto/account/bundle.dart';
 import '../../../crypto/account/encoding.dart' show MalformedException;
 import '../../../crypto/account/session.dart';
 import '../../duplicates/duplicate_normalise.dart' show SiteResolver;
+import '../../spaces/space_runs.dart' show SpaceItemsSeen;
 import '../removal_guard.dart';
 import '../sync.dart';
 import '../sync_merge.dart';
@@ -331,6 +332,9 @@ class KmHost implements KemlockBackend {
     final at = now ?? clock().millisecondsSinceEpoch;
     return _outsideRun(target, (scope) => scope.pushEntry(entry, now: at, lastSyncAt: lastSyncAt));
   }
+
+  /// What the vault's last run saw of the items of its shared spaces, for [SpaceRuns] to say which of them to read.
+  Future<SpaceItemsSeen> spaceItemsSeen() async => SpaceItemsSeen.of(KmCache.fromJson(await values.load(keyKemlockCache)));
 
   /// The items of the own vault that are held out of the merge, since neither a signed manifest nor a write
   /// signature of this account vouches for them. Read from the sealed cache, so it works offline; a run's `skipped`
