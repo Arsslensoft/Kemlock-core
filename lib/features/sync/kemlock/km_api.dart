@@ -1462,6 +1462,10 @@ class KmSessionHolder {
     }
   }
 
+  /// Runs [action], which changes what is stored beside the tokens, while no renewal writes the session, so that neither
+  /// puts back what the other wrote.
+  Future<void> alongside(Future<void> Function() action) => _whileReplacing(action);
+
   /// Saves the session with [tokens] before memory holds it. A session that was forgotten meanwhile isn't put back, and one
   /// signed in anew stands. One marked as ended goes on: the server has just given it these.
   Future<void> _replace(KmTokens tokens) => _run(() async {
@@ -1476,7 +1480,8 @@ class KmSessionHolder {
       _take(stored);
       return;
     }
-    final next = _session.withTokens(tokens);
+    // On what the store holds: it may have gained members since this was read
+    final next = stored.withTokens(tokens);
     await save(next);
     _take(next);
   });
@@ -1540,7 +1545,7 @@ class KmSessionHolder {
       _take(now);
       return;
     }
-    final next = _session.withTokens(tokens);
+    final next = now.withTokens(tokens);
     await save(next);
     _take(next);
   }
