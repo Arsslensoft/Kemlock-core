@@ -14,6 +14,8 @@
 /// Pure Dart, no Flutter.
 library;
 
+import 'dart:math';
+
 /// What the user decided about a run the removal guard stopped.
 enum RemovalChoice {
   /// Go ahead and remove them.
@@ -41,6 +43,25 @@ List<LostRun> lostLately(Map<String, Object?> state, int now) => [
   for (final pair in (state[lostKey] as List<Object?>? ?? const []).whereType<List<Object?>>())
     if (pair case [final int at, final int count] when count > 0 && at > now - removalWindow.inMilliseconds) (at: at, count: count),
 ];
+
+/// What a run removes, as [checkRemovals] counts it: the ids [here] and [there] that [merged] no longer holds.
+///
+/// An entry of [trashedThere] (the server's copy is in the Trash) that is gone here was deleted for good on this device, by a
+/// person who was asked then: it is no surprise, and counts neither as a removal nor in the scope. One this device still holds
+/// is taken off it by another device, which counts whether it is in the Trash or not.
+({int removals, int removedHere, int scope}) countRemovals({
+  required Set<String> here,
+  required Set<String> there,
+  required Set<String> merged,
+  required Set<String> trashedThere,
+}) {
+  final deletedHere = trashedThere.difference(here).difference(merged);
+  return (
+    removals: {...here, ...there}.difference(merged).difference(deletedHere).length,
+    removedHere: here.difference(merged).length,
+    scope: max(here.length, there.difference(deletedHere).length),
+  );
+}
 
 /// What the guard decided about a run.
 class RemovalCheck {
