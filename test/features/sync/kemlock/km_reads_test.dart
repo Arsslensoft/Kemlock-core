@@ -87,6 +87,87 @@ void main() {
     expect(await second, ['answer 1']);
   });
 
+  group('while the list of spaces says that a space is as it was', () {
+    const other = '7f6124d7-a55f-4daf-8589-c4c8cc387677';
+    late Map<String, Map<String, Object?>> entries;
+
+    Map<String, Object?> entry(String id, int? seq, {String state = 'confirmed'}) => {
+      'space': {'id': id},
+      'member': {'state': state},
+      'chainHead': seq == null ? null : {'seq': seq, 'link': 'l$seq'},
+    };
+    KmApi listing() => KmApi(
+      MockClient((request) async {
+        asked.add(request.url.path.replaceFirst('/kem/v1', ''));
+        return http.Response(jsonEncode(request.url.path.endsWith('/spaces') ? [...entries.values] : ['answer ${asked.length}']), 200);
+      }),
+      reads: reads,
+    );
+    Future<Object?> list({String token = 'one'}) => listing().callValue('GET', server, '/spaces', token: token);
+    Future<List<String>> of(Future<Object?> Function() read) async {
+      asked.clear();
+      await read();
+      return [...asked];
+    }
+
+    Future<Object?> space(String id, {String token = 'one'}) => listing().callValue('GET', server, '/spaces/$id', token: token);
+
+    setUp(() async {
+      entries = {_space: entry(_space, 4), other: entry(other, 2)};
+      await list();
+      await space(_space);
+      await space(other);
+    });
+
+    test('what was read of it is given again after a change, for the price of the list', () async {
+      reads.forget();
+      expect(await of(list), ['/spaces']);
+      expect(await of(() => space(_space)), isEmpty);
+      now = now.add(const Duration(minutes: 1));
+      expect(await of(list), ['/spaces']);
+      expect(await of(() => space(_space)), isEmpty);
+      expect(await of(() => space(other)), isEmpty);
+    });
+
+    test('it is asked again when the list was not read since the change, or too long ago', () async {
+      reads.forget();
+      expect(await of(() => space(_space)), ['/spaces/$_space']);
+      await list();
+      now = now.add(KmReads.shared);
+      expect(await of(() => space(other)), isEmpty);
+      now = now.add(KmReads.vouched);
+      expect(await of(() => space(other)), ['/spaces/$other']);
+    });
+
+    test('it is asked again for another last record, another membership, or no record at all', () async {
+      for (final changed in [entry(_space, 5), entry(_space, 5, state: 'revoked'), entry(_space, null), entry(_space, null)]) {
+        reads.forget();
+        entries[_space] = changed;
+        await list();
+        expect(await of(() => space(_space)), ['/spaces/$_space'], reason: '$changed');
+        expect(await of(() => space(other)), isEmpty);
+      }
+    });
+
+    test('a list that was on its way when something changed says nothing', () async {
+      now = now.add(KmReads.vouched);
+      final late = list();
+      reads.forget();
+      await late;
+      expect(await of(() => space(_space)), ['/spaces/$_space']);
+    });
+
+    test('nothing is given again for good, nor to another session', () async {
+      now = now.add(KmReads.kept);
+      await list();
+      expect(await of(() => space(_space)), ['/spaces/$_space']);
+      await list(token: 'two');
+      expect(await of(() => space(_space, token: 'two')), ['/spaces/$_space']);
+      await list();
+      expect(await of(() => space(_space)), ['/spaces/$_space'], reason: 'dropped with the session it was read in');
+    });
+  });
+
   test('the members, the requests and the vault itself are read each time', () async {
     for (final route in ['/spaces/$_space/members', '/spaces/$_space/chain/pending', '/devices']) {
       await api().callValue('GET', server, route, token: 'one');
