@@ -10,8 +10,13 @@
 /// - [KmHost.sync] opens them, renews the access token when it ends (each new
 ///   session is sealed before the request that uses it, so a crash never leaves
 ///   the phone holding a refresh token the server has used), and runs the
-///   sync. Every connection of one host shares one renewal per server. When the server ends the session, the phone records why and says so
-///   at every run until the person signs in again; every entry stays.
+///   sync. Every connection of one host shares one renewal per server. When the home ends the sign-in, the phone records
+///   why and says so at every run until the person signs in again; every entry stays.
+/// - **A home that moved.** The stored session is the one of the server that gave it, and its tokens go to no other. Any
+///   other server, the new home too, signs this device in with its key. So a session one server ends ends nothing at
+///   another; the sign-in ends when the home has ended it: it ends the session it gave, or it no longer takes a device
+///   key it took before. Nobody else is asked after that. A home that never took the device may only not know it yet,
+///   so the phone goes on with the others, until none of them takes it.
 ///
 /// Pure Dart, no Flutter.
 library;
@@ -86,6 +91,37 @@ Future<void> kmKeepAccount(KmVaultValues values, KmAccount account) => values.sa
 
 /// The session the server ended, with why: kept sealed so the next runs say so without asking.
 const endedKey = 'ended';
+
+/// In the stored session: the address of the server that gave it, written when the home moves away. Without it the
+/// session is the home's.
+const sessionServerKey = 'server';
+
+/// In the stored session: the addresses of the servers that have signed this device in with its key, so that one that
+/// stops is told apart from one that never knew the device.
+const keyedKey = 'keyed';
+
+/// What one run, or one call, knows of the stored sign-in.
+class _SignIn {
+  _SignIn(this.session, this.server, this.proofs) : keyed = _texts(session.extra[keyedKey]);
+
+  /// The session as it was stored when the call began.
+  final KmSession session;
+
+  /// The server that gave it: the only one its tokens are sent to.
+  final String server;
+  final KmProofs proofs;
+
+  /// The servers that have taken the device key ([keyedKey]).
+  final Set<String> keyed;
+
+  /// Why [server] ended the session, when it isn't the home: that ends nothing else.
+  String? over;
+
+  /// The home didn't have this device when asked, and never had taken it.
+  var homeRefused = false;
+}
+
+Set<String> _texts(Object? value) => {if (value is List<Object?>) ...value.whereType<String>()};
 
 /// Runs Klavidor Server sync for the open vault.
 class KmHost implements KemlockBackend {
@@ -175,8 +211,8 @@ class KmHost implements KemlockBackend {
   KmFailover? _failover;
   String? _failoverKey;
 
-  /// The sessions the replicas gave this device when it signed in there with its key. They are kept in memory
-  /// only: a restart signs in again, with no password, and the home's stored session is never touched.
+  /// The sessions other servers gave this device when it signed in there with its key. They are kept in memory
+  /// only: a restart signs in again, with no password, and the stored session's tokens are never touched.
   final _replicas = <String, KmSession>{};
 
   /// The tokens of each server, shared by every connection this host makes to it: one renewal at a time, since a
@@ -187,7 +223,11 @@ class KmHost implements KemlockBackend {
   /// (the settings catch up through [onList]). A list learned for another account, or an older epoch, is not used.
   KemlockTarget _effective(KemlockTarget target) {
     final learned = _learned;
-    if (learned == null || learned.accountId != target.accountId || learned.homeEpoch < target.homeEpoch) {
+    // One learned before the person signed in again, which made a new device, is not the new sign-in's
+    if (learned == null ||
+        learned.accountId != target.accountId ||
+        learned.deviceId != target.deviceId ||
+        learned.homeEpoch < target.homeEpoch) {
       return target;
     }
     return target.copyWith(servers: learned.servers, homeEpoch: learned.homeEpoch);
@@ -196,7 +236,7 @@ class KmHost implements KemlockBackend {
   /// Takes the account's own vault from a `/config?vault=user:<uuid>` answer as its server list, if
   /// [acceptServerList] passes it; a list it refuses changes nothing and the old one stays. The list is in use from
   /// the next run, and [onList] hears of it.
-  Future<void> _learnList(KemlockTarget target, KmConfig config) async {
+  Future<void> _learnList(KemlockTarget target, KmConfig config, _SignIn signIn) async {
     final current = _effective(target);
     for (final vault in config.vaults) {
       if (vault.vault != 'user:${current.accountId}') {
@@ -205,6 +245,8 @@ class KmHost implements KemlockBackend {
       try {
         final next = await acceptServerList(current, vault);
         if (next != current) {
+          // The stored session stays with the server that gave it: that is written before anyone hears of the move
+          if (next.home.url != current.home.url) await _noteServer(signIn);
           _learned = next;
           onList?.call(next);
         }
@@ -217,17 +259,17 @@ class KmHost implements KemlockBackend {
 
   /// Reads the account's vault from the `/config` of the server in use after a run that went through, to learn its
   /// replicas. Best effort: a server that doesn't answer, or answers badly, leaves the list as it was.
-  Future<void> _readList(KemlockTarget target, KmFailover failover, KmProofs proofs) async {
+  Future<void> _readList(KemlockTarget target, KmFailover failover, _SignIn signIn) async {
     final server = failover.current;
     final client = clientFor(server.pin);
     try {
       final config = await KmApi(
         client,
-        proofs: proofs,
+        proofs: signIn.proofs,
         firstByte: failoverFirstByte,
         clock: clock,
       ).config(Uri.parse(server.url), vaults: ['user:${target.accountId}']);
-      await _learnList(target, config);
+      await _learnList(target, config, signIn);
     } on Object {
       // The run went through; the list is read again at the next
     } finally {
@@ -240,7 +282,7 @@ class KmHost implements KemlockBackend {
   KmFailover _failoverFor(KemlockTarget given) {
     final target = _effective(given);
     final servers = [target.home, ...target.servers.where((server) => server.url != target.home.url)];
-    final key = [for (final server in servers) '${server.url}|${server.pin}'].join('\n');
+    final key = [target.deviceId, for (final server in servers) '${server.url}|${server.pin}'].join('\n');
     final current = _failover;
     if (current != null && _failoverKey == key) return current;
     _replicas.clear();
@@ -266,48 +308,26 @@ class KmHost implements KemlockBackend {
     final proofs = await proofsFor(stored.session);
     if (proofs == null) throw const KmError(KmProblem.sessionEnded, reason: 'device-key-lost');
     final failover = _failoverFor(target);
+    final signIn = _signInOf(target, stored.session, proofs);
     final accountSession = stored.account.openSession();
     try {
-      // On a replica, each run also asks whether the home is back (at most once a minute)
-      if (!failover.onHome) await failover.checkHome((home) => _probe(target, home, proofs));
-      final result = await failover.send<KmSyncResult>(
-        (server) => _runOn(failover, server, stored, proofs, accountSession, target, local, state, now, choice),
-        signInTo: (server) => _signInTo(failover, server, stored.session, proofs),
-        perRequest: true,
+      final result = await _onServer<KmSyncResult>(
+        target,
+        failover,
+        signIn,
+        stored.account,
+        accountSession,
+        (scope) => scope.sync(target, local, state, now: now, choice: choice),
       );
-      await _readList(target, failover, proofs);
+      await _readList(target, failover, signIn);
       _startPushRegistration(target);
       return result;
-    } on KmFailoverExhausted {
-      throw const KmError(KmProblem.network);
     } finally {
       _report(failover);
       accountSession.dispose();
       stored.account.wipeSecrets();
     }
   }
-
-  /// One run on [server]: with the stored session on the home, with the replica's own anywhere else.
-  Future<KmSyncResult> _runOn(
-    KmFailover failover,
-    KemlockServer server,
-    ({KmSession session, KmAccount account}) stored,
-    KmProofs proofs,
-    AccountSession accountSession,
-    KemlockTarget target,
-    Lists local,
-    ScopeState state,
-    int now,
-    RemovalChoice? choice,
-  ) => _onScope(
-    failover,
-    server,
-    stored,
-    proofs,
-    accountSession,
-    target,
-    (scope) => scope.sync(target, local, state, now: now, choice: choice),
-  );
 
   /// Writes the one entry [entry] to the server now, with the files it names that this phone holds ([fileStore]) and the server
   /// lacks, without a full sync: what a client calls to upload a note or File item at once.
@@ -379,16 +399,10 @@ class KmHost implements KemlockBackend {
     final proofs = await proofsFor(stored.session);
     if (proofs == null) throw const KmError(KmProblem.sessionEnded, reason: 'device-key-lost');
     final failover = _failoverFor(target);
+    final signIn = _signInOf(target, stored.session, proofs);
     final accountSession = stored.account.openSession();
     try {
-      if (!failover.onHome) await failover.checkHome((home) => _probe(target, home, proofs));
-      return await failover.send<T>(
-        (server) => _onScope(failover, server, stored, proofs, accountSession, target, action),
-        signInTo: (server) => _signInTo(failover, server, stored.session, proofs),
-        perRequest: true,
-      );
-    } on KmFailoverExhausted {
-      throw const KmError(KmProblem.network);
+      return await _onServer<T>(target, failover, signIn, stored.account, accountSession, action);
     } finally {
       _report(failover);
       accountSession.dispose();
@@ -396,25 +410,64 @@ class KmHost implements KemlockBackend {
     }
   }
 
-  /// [action] with the scope engine for [server]: with the stored session on the home, with the replica's own anywhere else.
+  _SignIn _signInOf(KemlockTarget target, KmSession session, KmProofs proofs) {
+    final server = session.extra[sessionServerKey];
+    return _SignIn(session, server is String ? server : _effective(target).home.url, proofs);
+  }
+
+  /// [action] with the scope engine of the server in use, moving to another as [KmFailover.send] does.
+  Future<T> _onServer<T>(
+    KemlockTarget target,
+    KmFailover failover,
+    _SignIn signIn,
+    KmAccount account,
+    AccountSession accountSession,
+    Future<T> Function(KmScopeSync scope) action,
+  ) async {
+    try {
+      // On a replica, each run also asks whether the home is back (at most once a minute)
+      if (!failover.onHome) await failover.checkHome((home) => _probe(target, failover, home, signIn));
+      return await failover.send<T>(
+        (server) => _onScope(failover, server, signIn, account, accountSession, target, action),
+        signInTo: (server) => _signInTo(failover, server, signIn),
+        perRequest: true,
+      );
+    } on KmFailoverExhausted {
+      await _endIfNoneLeft(signIn);
+      throw const KmError(KmProblem.network);
+    } on KmRefusedHere catch (e) {
+      await _endIfNoneLeft(signIn);
+      throw e.cause;
+    }
+  }
+
+  /// [action] with the scope engine for [server]: with the stored session where it came from, with the session a key
+  /// sign-in gave anywhere else.
   Future<T> _onScope<T>(
     KmFailover failover,
     KemlockServer server,
-    ({KmSession session, KmAccount account}) stored,
-    KmProofs proofs,
+    _SignIn signIn,
+    KmAccount account,
     AccountSession accountSession,
     KemlockTarget target,
-    Future<T> Function(KmScopeSync scope) action,
-  ) async {
+    Future<T> Function(KmScopeSync scope) action, {
+    bool again = false,
+  }) async {
     final onHome = server.url == failover.home.url;
-    if (!onHome && _replicas[server.url] == null) await _signInTo(failover, server, stored.session, proofs);
+    final onStored = server.url == signIn.server;
+    try {
+      await _ensure(failover, server, signIn);
+    } on KmError catch (e) {
+      if (e.problem == KmProblem.network || e.problem == KmProblem.sessionEnded) rethrow;
+      throw KmRefusedHere(e);
+    }
     final client = clientFor(server.pin);
     _clients.add(client);
     try {
-      final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, reads: reads, clock: clock);
-      final connection = await _connectionTo(failover, server, api, stored.session);
+      final api = KmApi(client, proofs: signIn.proofs, firstByte: failoverFirstByte, reads: reads, clock: clock);
+      final connection = await _connectionTo(server, api, signIn);
       final url = Uri.parse(server.url);
-      final crypto = stored.account.itemCrypto(accountSession);
+      final crypto = account.itemCrypto(accountSession);
       // Server matching only on the home and only when the person turned it on: a replica has its own switch, which
       // says nothing of the vault's, and a vault with it off sends no tag
       final dedup = target.matching
@@ -441,15 +494,22 @@ class KmHost implements KemlockBackend {
       try {
         return await action(scope);
       } on KmError catch (e) {
-        if (e.problem == KmProblem.sessionEnded) {
-          // The home's session is over for good; a replica's is only made again
-          if (onHome) {
-            await _end(connection.session, e.reason ?? 'ended');
-          } else {
-            _replicas.remove(server.url);
-          }
+        if (e.problem != KmProblem.sessionEnded) rethrow;
+        if (onStored && onHome) {
+          // The home's session is over for good
+          await _end(connection.session, e.reason ?? 'ended');
+          rethrow;
         }
-        rethrow;
+        final refused = KmError(KmProblem.auth, status: 401, message: e.message, reason: e.reason);
+        if (onStored) {
+          // The server the person signed in at, no longer the home: it ends its own session and nothing else
+          signIn.over = e.reason ?? 'ended';
+          throw KmRefusedHere(refused);
+        }
+        // A session a key sign-in gave is made again, once: a server that no longer takes the key says so then
+        _replicas.remove(server.url);
+        if (again) throw KmRefusedHere(refused);
+        return await _onScope(failover, server, signIn, account, accountSession, target, action, again: true);
       }
     } finally {
       client.close();
@@ -457,32 +517,32 @@ class KmHost implements KemlockBackend {
     }
   }
 
-  /// A connection to [server]: the stored session on the home, whose renewals are sealed, and the replica's own,
-  /// whose renewals stay in memory.
-  Future<KmConnection> _connectionTo(KmFailover failover, KemlockServer server, KmApi api, KmSession stored) async {
-    final onHome = server.url == failover.home.url;
-    final holder = _holderFor(server.url, onHome, onHome ? stored : _replicas[server.url]!);
+  /// A connection to [server]: the stored session at the server that gave it, whose renewals are sealed, and elsewhere
+  /// the one a key sign-in gave, whose renewals stay in memory.
+  Future<KmConnection> _connectionTo(KemlockServer server, KmApi api, _SignIn signIn) async {
+    final onStored = server.url == signIn.server;
+    final holder = _holderFor(server.url, onStored, onStored ? signIn.session : _replicas[server.url]!);
     await holder.reread();
     return KmConnection.shared(api: api, server: Uri.parse(server.url), holder: holder, clock: clock);
   }
 
   /// The one holder of the session on [url]. Another account or device than it holds is another holder.
-  KmSessionHolder _holderFor(String url, bool onHome, KmSession session) {
-    final key = '$url|$onHome';
+  KmSessionHolder _holderFor(String url, bool onStored, KmSession session) {
+    final key = '$url|$onStored';
     final held = _holders[key];
     if (held != null && held.session.userId == session.userId && held.session.deviceId == session.deviceId) return held;
-    return _holders[key] = onHome
+    return _holders[key] = onStored
         ? KmSessionHolder(session, save: _saveSession, load: _storedSession)
         : KmSessionHolder(session, save: (next) async => _replicas[url] = next, load: () async => _replicas[url]);
   }
 
-  /// Seals the home's renewed session and waits for storage to hold it.
+  /// Seals the stored session once renewed and waits for storage to hold it.
   Future<void> _saveSession(KmSession next) async {
     await values.save(keyKemlockSession, next.toJson());
     await flush?.call();
   }
 
-  /// The home's session as it is stored now, null when it was forgotten; a `sessionEnded` [KmError] when it ended.
+  /// The session as it is stored now, null when it was forgotten; a `sessionEnded` [KmError] when it ended.
   Future<KmSession?> _storedSession() async {
     final stored = await values.load(keyKemlockSession);
     if (stored is! Map<String, Object?>) return null;
@@ -492,36 +552,114 @@ class KmHost implements KemlockBackend {
     return session;
   }
 
-  /// Signs this device in on [server] with its device key, with no password. The home needs nothing: the stored
-  /// session still stands. A replica that doesn't know the device throws the server's [KmError].
-  Future<void> _signInTo(KmFailover failover, KemlockServer server, KmSession stored, KmProofs proofs) async {
-    if (server.url == failover.home.url) return;
+  /// [_signInTo], unless the phone holds a session for [server] already.
+  Future<void> _ensure(KmFailover failover, KemlockServer server, _SignIn signIn) async {
+    if (_replicas[server.url] == null || server.url == signIn.server) await _signInTo(failover, server, signIn);
+  }
+
+  /// Signs this device in on [server] with its device key, with no password. The server that gave the stored session
+  /// needs nothing: that session still stands. A server that won't take the device throws its [KmError]. The home that
+  /// won't, having taken it before, has signed it out: the sign-in is ended and a `sessionEnded` [KmError] thrown, as
+  /// for an account the home has disabled.
+  Future<void> _signInTo(KmFailover failover, KemlockServer server, _SignIn signIn) async {
+    final url = server.url;
+    if (url == signIn.server) {
+      if (signIn.over != null) throw KmError(KmProblem.auth, status: 401, reason: signIn.over);
+      return;
+    }
+    try {
+      final grant = await _grantByKey(server, signIn);
+      _replicas[url] = KmSession(userId: grant.userId, deviceId: grant.deviceId, tokens: grant.tokens, deviceKey: signIn.session.deviceKey);
+    } on KmError catch (e) {
+      if (url == failover.home.url) {
+        final unknown = e.problem == KmProblem.sessionEnded || (e.status == 401 && e.slug == 'unauthorized');
+        final reason = e.status == 403 && (e.slug == 'account-disabled' || e.slug == 'account-being-deleted')
+            ? e.slug
+            : unknown && signIn.keyed.contains(url)
+            ? 'signed-out'
+            : null;
+        if (reason != null) {
+          await _endSignIn(signIn, reason);
+          throw KmError(KmProblem.sessionEnded, status: e.status, reason: reason);
+        }
+        if (unknown) signIn.homeRefused = true;
+      }
+      // Only the home ends a sign-in
+      if (e.problem == KmProblem.sessionEnded) throw KmError(KmProblem.auth, status: e.status, message: e.message);
+      rethrow;
+    }
+    if (signIn.keyed.add(url)) {
+      await _note(
+        signIn,
+        (stored) => {
+          keyedKey: {..._texts(stored[keyedKey]), url}.toList(),
+        },
+      );
+    }
+  }
+
+  Future<KmGrant> _grantByKey(KemlockServer server, _SignIn signIn) async {
     final client = clientFor(server.pin);
     try {
       final auth = KmAuthApi(
-        KmApi(client, proofs: proofs, firstByte: failoverFirstByte, reads: reads, clock: clock),
+        KmApi(client, proofs: signIn.proofs, firstByte: failoverFirstByte, reads: reads, clock: clock),
         clock: clock,
       );
-      final grant = await kmReplicaSignIn(auth, Uri.parse(server.url), stored.deviceId);
-      _replicas[server.url] = KmSession(userId: grant.userId, deviceId: grant.deviceId, tokens: grant.tokens, deviceKey: stored.deviceKey);
+      return await kmReplicaSignIn(auth, Uri.parse(server.url), signIn.session.deviceId);
     } finally {
       client.close();
     }
   }
 
-  /// Whether the home answers its config: the check that returns the phone to it after five healthy minutes.
-  Future<bool> _probe(KemlockTarget target, KemlockServer home, KmProofs proofs) async {
+  /// Adds what [add] answers to the stored session of this sign-in, in turn with its renewals. A session forgotten
+  /// meanwhile, or one of a new sign-in, is left alone.
+  Future<void> _note(_SignIn signIn, Map<String, Object?> Function(Map<String, Object?> stored) add) async {
+    Future<void> write() async {
+      final stored = await values.load(keyKemlockSession);
+      if (stored is! Map<String, Object?> || stored['deviceId'] != signIn.session.deviceId) return;
+      final more = add(stored);
+      if (more.isEmpty) return;
+      await values.save(keyKemlockSession, {...stored, ...more});
+      await flush?.call();
+    }
+
+    final holder = _holders['${signIn.server}|true'];
+    await (holder == null ? write() : holder.alongside(write));
+  }
+
+  Future<void> _noteServer(_SignIn signIn) =>
+      _note(signIn, (stored) => stored[sessionServerKey] == null ? {sessionServerKey: signIn.server} : const {});
+
+  /// Ends the whole sign-in: no server is asked again with it.
+  Future<void> _endSignIn(_SignIn signIn, String reason) async {
+    _replicas.clear();
+    await _note(signIn, (stored) => stored[endedKey] == null ? {endedKey: reason} : const {});
+  }
+
+  /// Nobody is left to ask: the server that gave the session ended it, and the home doesn't have the device.
+  Future<void> _endIfNoneLeft(_SignIn signIn) async {
+    final reason = signIn.over;
+    if (reason == null || !signIn.homeRefused) return;
+    await _endSignIn(signIn, reason);
+    throw KmError(KmProblem.sessionEnded, reason: reason);
+  }
+
+  /// Whether the home answers its config and takes this device: the check that returns the phone to it after five
+  /// healthy minutes.
+  Future<bool> _probe(KemlockTarget target, KmFailover failover, KemlockServer home, _SignIn signIn) async {
     final client = clientFor(home.pin);
     try {
       final config = await KmApi(
         client,
-        proofs: proofs,
+        proofs: signIn.proofs,
         firstByte: failoverFirstByte,
         clock: clock,
       ).config(Uri.parse(home.url), vaults: ['user:${target.accountId}']);
-      await _learnList(target, config);
+      await _learnList(target, config, signIn);
+      await _ensure(failover, home, signIn);
       return true;
-    } on KmError {
+    } on KmError catch (e) {
+      if (e.problem == KmProblem.sessionEnded) rethrow;
       return false;
     } finally {
       client.close();
@@ -601,17 +739,43 @@ class KmHost implements KemlockBackend {
     final proofs = await proofsFor(stored.session);
     if (proofs == null) throw const KmError(KmProblem.sessionEnded, reason: 'device-key-lost');
     final failover = _failoverFor(target);
-    final server = failover.current;
-    final client = clientFor(server.pin);
-    _clients.add(client);
+    final signIn = _signInOf(target, stored.session, proofs);
     try {
-      if (!failover.onHome && _replicas[server.url] == null) await _signInTo(failover, server, stored.session, proofs);
-      final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, reads: reads, clock: clock);
-      return await action(await _connectionTo(failover, server, api, stored.session), stored.account);
+      final server = await _signedInServer(failover, signIn);
+      final client = clientFor(server.pin);
+      _clients.add(client);
+      try {
+        final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, reads: reads, clock: clock);
+        final connection = await _connectionTo(server, api, signIn);
+        return await _endedOnlyByHome(failover, server, signIn, () => action(connection, stored.account));
+      } finally {
+        client.close();
+        _clients.remove(client);
+      }
     } finally {
       stored.account.wipeSecrets();
-      client.close();
-      _clients.remove(client);
+    }
+  }
+
+  /// The server in use once this device is signed in there, for a call outside a sync.
+  Future<KemlockServer> _signedInServer(KmFailover failover, _SignIn signIn) async {
+    try {
+      return await failover.signedIn(signInTo: (server) => _ensure(failover, server, signIn));
+    } on KmError {
+      await _endIfNoneLeft(signIn);
+      rethrow;
+    }
+  }
+
+  /// [call] on [server]. A session another server than the home ends is not the end of the sign-in, so it is no
+  /// `sessionEnded` to the caller.
+  Future<T> _endedOnlyByHome<T>(KmFailover failover, KemlockServer server, _SignIn signIn, Future<T> Function() call) async {
+    try {
+      return await call();
+    } on KmError catch (e) {
+      if (e.problem != KmProblem.sessionEnded || server.url == failover.home.url) rethrow;
+      if (server.url != signIn.server) _replicas.remove(server.url);
+      throw KmError(KmProblem.auth, status: 401, message: e.message, reason: e.reason);
     }
   }
 
@@ -675,25 +839,28 @@ class KmHost implements KemlockBackend {
         throw const KmError(KmProblem.sessionEnded, reason: 'device-key-lost');
       }
       final failover = _failoverFor(target);
-      final server = failover.current;
+      final signIn = _signInOf(target, stored.session, proofs);
+      final server = await _signedInServer(failover, signIn);
       final client = clientFor(server.pin);
       _clients.add(client);
       try {
-        if (!failover.onHome && _replicas[server.url] == null) {
-          await _signInTo(failover, server, stored.session, proofs);
-        }
         final api = KmApi(client, proofs: proofs, firstByte: failoverFirstByte, reads: reads, clock: clock);
         final base = Uri.parse(server.url);
         final upgrade = base.replace(path: '${base.path}/kem/v1/live');
-        final connection = await _connectionTo(failover, server, api, stored.session);
-        return await connection.call((token) async {
-          final proof = await proofs.proof('GET', upgrade, accessToken: token);
-          return KmLiveUpgrade(
-            url: upgrade.replace(scheme: 'wss'),
-            headers: {'Authorization': 'DPoP $token', 'DPoP': proof},
-            pin: server.pin,
-          );
-        });
+        final connection = await _connectionTo(server, api, signIn);
+        return await _endedOnlyByHome(
+          failover,
+          server,
+          signIn,
+          () => connection.call((token) async {
+            final proof = await proofs.proof('GET', upgrade, accessToken: token);
+            return KmLiveUpgrade(
+              url: upgrade.replace(scheme: 'wss'),
+              headers: {'Authorization': 'DPoP $token', 'DPoP': proof},
+              pin: server.pin,
+            );
+          }),
+        );
       } finally {
         client.close();
         _clients.remove(client);
@@ -731,27 +898,58 @@ class KmHost implements KemlockBackend {
     }
   }
 
-  /// Signs this phone out on the server: ends this device's session. A server that can't be reached
-  /// throws, and "Turn off" forgets the session here anyway.
+  /// Signs this phone out on the server: ends this device's session at the server that gave it, and takes it off the
+  /// home too when the home has moved and had signed it in. A server that can't be reached throws, and "Turn off"
+  /// forgets the session here anyway.
   Future<void> signOut(KemlockTarget target) async {
     final session = await values.load(keyKemlockSession);
     if (session is! Map<String, Object?>) return;
     final stored = KmSession.fromJson(session);
     final proofs = await proofsFor(stored);
     if (proofs == null) return;
-    final server = target.home;
-    final client = clientFor(server.pin);
+    final known = _effective(target);
+    final signIn = _signInOf(target, stored, proofs);
+    final home = known.home;
+    // The home first, and whatever becomes of it, the server that gave the session is told too
+    Object? failed;
+    StackTrace? trace;
+    // A sign-in that has ended has nothing left to take off the home
+    if (stored.extra[endedKey] == null && home.url != signIn.server && signIn.keyed.contains(home.url)) {
+      try {
+        await _signOutByKey(home, signIn);
+      } catch (e, at) {
+        failed = e;
+        trace = at;
+      }
+    }
+    final server = [...known.servers, ...target.servers].where((server) => server.url == signIn.server).firstOrNull;
+    final client = clientFor(server?.pin);
     try {
-      final url = Uri.parse(server.url);
+      final url = Uri.parse(signIn.server);
       final connection = KmConnection.shared(
         api: KmApi(client, proofs: proofs, clock: clock),
         server: url,
-        holder: _holderFor(server.url, true, stored),
+        holder: _holderFor(signIn.server, true, stored),
         clock: clock,
       );
       await connection.holder.reread();
       final auth = KmAuthApi(connection.api, clock: clock);
       await connection.call((token) => auth.signOutDevice(url, token, stored.deviceId));
+    } finally {
+      client.close();
+    }
+    if (failed != null) Error.throwWithStackTrace(failed, trace!);
+  }
+
+  Future<void> _signOutByKey(KemlockServer server, _SignIn signIn) async {
+    final grant = await _grantByKey(server, signIn);
+    final client = clientFor(server.pin);
+    try {
+      final auth = KmAuthApi(
+        KmApi(client, proofs: signIn.proofs, clock: clock),
+        clock: clock,
+      );
+      await auth.signOutDevice(Uri.parse(server.url), grant.tokens.access, signIn.session.deviceId);
     } finally {
       client.close();
     }
