@@ -91,10 +91,11 @@ void main() {
     const other = '7f6124d7-a55f-4daf-8589-c4c8cc387677';
     late Map<String, Map<String, Object?>> entries;
 
-    Map<String, Object?> entry(String id, int? seq, {String state = 'confirmed'}) => {
+    Map<String, Object?> entry(String id, int? seq, {String state = 'confirmed', int items = 1}) => {
       'space': {'id': id},
       'member': {'state': state},
       'chainHead': seq == null ? null : {'seq': seq, 'link': 'l$seq'},
+      'manifestCounter': items,
     };
     KmApi listing() => KmApi(
       MockClient((request) async {
@@ -124,6 +125,7 @@ void main() {
       expect(await of(list), ['/spaces']);
       expect(await of(() => space(_space)), isEmpty);
       now = now.add(const Duration(minutes: 1));
+      entries[_space] = entry(_space, 4, items: 2);
       expect(await of(list), ['/spaces']);
       expect(await of(() => space(_space)), isEmpty);
       expect(await of(() => space(other)), isEmpty);

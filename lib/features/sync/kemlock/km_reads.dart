@@ -94,7 +94,9 @@ class KmReads {
     _listed = {
       if (answer is List<Object?>)
         for (final entry in answer)
-          if (entry case {'space': {'id': final String id}, 'chainHead': Map<String, Object?> _}) id.toLowerCase(): jsonEncode(entry),
+          // The number of its list of items goes up with them, and says nothing of what is held here
+          if (entry case {'space': {'id': final String id}, 'chainHead': Map<String, Object?> _})
+            id.toLowerCase(): jsonEncode({...entry}..remove('manifestCounter')),
     };
     final standings = {..._listed.values};
     _held.removeWhere(

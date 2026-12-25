@@ -17,9 +17,10 @@ KmCachedItem _item(int revision, {String? space}) => KmCachedItem(
   extra: {if (space != null) kmOwnerKey: 'space:$space'},
 );
 
-SpaceItemsSeen _seen(String cursor, {int team = 1, int club = 1, int own = 1}) => SpaceItemsSeen.of(
+SpaceItemsSeen _seen(String cursor, {int team = 1, int club = 1, int own = 1, String? list}) => SpaceItemsSeen.of(
   KmCache(
     cursor: cursor,
+    manifestSignature: list?.codeUnits,
     items: {
       'a': _item(own),
       'b': _item(team, space: _team),
@@ -108,6 +109,17 @@ void main() {
     expect(run(_seen('5', club: 2, own: 4)).read, {_club});
     now = now.add(const Duration(minutes: 1));
     expect(run(_seen('6', club: 2, own: 5)).read, isEmpty, reason: 'it waits for nothing any more');
+  });
+
+  test('the vault’s own signed list, stored right after its items, explains a second change', () {
+    run(_seen('1', list: 'a'), changed: false);
+    now = now.add(const Duration(minutes: 1));
+    for (final list in ['a', 'b']) {
+      final ran = run(_seen('2', own: 2, list: list));
+      expect(ran.read, isEmpty);
+      expect(ran.later, isNull);
+    }
+    expect(run(_seen('2', own: 2, list: 'b')).read, {_team, _club}, reason: 'now nothing does');
   });
 
   test('a change nothing explains reads every space, at most twice a minute', () {

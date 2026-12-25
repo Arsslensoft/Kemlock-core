@@ -6,8 +6,12 @@
 ///
 /// The vault's run tells what changed: its answer holds the changed items of every space, and the vault's cache keeps
 /// each one's revision under its owner. The server's list of spaces names the last record of each one's chain, which
-/// another member, role, grant, name or key moves. So a run that follows a change reads the spaces with another item,
-/// another standing in the list, or another entry on this device, and leaves the rest.
+/// another member, role, grant, name or key moves, and the counter of its signed list of items. So a run that follows a
+/// change reads the spaces with another item, another standing in the list, or another entry on this device, and leaves
+/// the rest.
+///
+/// A device stores the signed list right after the items, and the server tells the others of both. The second time no
+/// item is new, only the list: the vault's own is told by its signature, a space's by its counter.
 ///
 /// A change that none of it explains (a request to change a password) reads every space, no more often than
 /// [SpaceRuns.apart]. A server from before 0.5.1 names no records: a change of members can then hide behind one of items,
@@ -25,7 +29,7 @@ import '../sync/sync_merge.dart' show Lists, sameLists;
 
 /// What the vault's last run left in its cache: how far it read, and each space's items by their revision.
 class SpaceItemsSeen {
-  const SpaceItemsSeen({this.cursor, this.bySpace = const {}});
+  const SpaceItemsSeen({this.cursor, this.list, this.bySpace = const {}});
 
   /// What [cache], the vault's own, holds.
   factory SpaceItemsSeen.of(KmCache cache) {
@@ -37,11 +41,18 @@ class SpaceItemsSeen {
     }
     return SpaceItemsSeen(
       cursor: cache.cursor,
+      list: switch (cache.manifestSignature) {
+        final signature? => base64Encode(signature),
+        null => null,
+      },
       bySpace: {for (final MapEntry(:key, :value) in found.entries) key: _digest((value..sort()).join('\n'))},
     );
   }
 
   final String? cursor;
+
+  /// The signature of the vault's own signed list of items.
+  final String? list;
 
   /// A digest of the items of each space that has any, by the space's id.
   final Map<String, String> bySpace;
@@ -81,11 +92,16 @@ class SpaceRuns {
 
   /// When the last run that read every space began, and what the last run that ended had seen.
   DateTime? _readAll;
-  String? _cursor;
+  ({String? cursor, String? list})? _vault;
   Set<String>? _listed;
 
   /// The run that goes on.
-  ({bool all, DateTime at, String? cursor, Set<String> listed}) _now = (all: true, at: DateTime(0), cursor: null, listed: const {});
+  ({bool all, DateTime at, ({String? cursor, String? list})? vault, Set<String> listed}) _now = (
+    all: true,
+    at: DateTime(0),
+    vault: null,
+    listed: const {},
+  );
 
   /// Whether a change came that nothing explained, and no run read every space since.
   var _owed = false;
@@ -99,13 +115,14 @@ class SpaceRuns {
     final at = clock();
     final known = _listed;
     final standings = {for (final MapEntry(:key, :value) in listed.entries) '$key $value'};
+    final vault = seen == null ? null : (cursor: seen.cursor, list: seen.list);
     final explained =
-        seen == null || seen.cursor != _cursor || known == null || known.length != standings.length || !known.containsAll(standings);
+        vault == null || vault != _vault || known == null || known.length != standings.length || !known.containsAll(standings);
     if (!explained || !headed) _owed = true;
     final least = headed ? apart : apartBlind;
     final since = _readAll == null ? least : at.difference(_readAll!);
     final all = !changed || seen == null || (_owed && (since >= least || since.isNegative));
-    _now = (all: all, at: at, cursor: seen?.cursor, listed: standings);
+    _now = (all: all, at: at, vault: vault, listed: standings);
     return _owed && !all ? least - since : null;
   }
 
@@ -136,7 +153,7 @@ class SpaceRuns {
 
   /// The run ended and what it found is kept.
   void ended() {
-    _cursor = _now.cursor;
+    _vault = _now.vault;
     _listed = _now.listed;
     if (_now.all) {
       _readAll = _now.at;
