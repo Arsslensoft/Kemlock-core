@@ -175,8 +175,8 @@ KmCachedItem kmCarryingHad(KmCachedItem next, KmCachedItem? before) {
 ///
 /// Returns null for a set with a deleted sibling, a higher revision than the head, another kind or entry, or a version
 /// that doesn't open: it is left alone altogether. Else the head holding the merge, whether it is to be written and
-/// whether the set is then to be resolved.
-Future<({KmCachedItem item, bool write, bool resolve})?> kmMergeSiblingSet({
+/// the versions the resolve is then to name, those merged and those this phone had already; null for a set left unresolved.
+Future<({KmCachedItem item, bool write, List<KmMergedVersion>? resolve})?> kmMergeSiblingSet({
   required KmCachedItem head,
   required KmCachedItem? held,
   required Iterable<KmWireItem> versions,
@@ -185,6 +185,7 @@ Future<({KmCachedItem item, bool write, bool resolve})?> kmMergeSiblingSet({
 }) async {
   final had = <String>{..._had(head)};
   var ours = (kind: head.kind, json: head.entry!);
+  final taken = <KmMergedVersion>[];
   var blocked = false;
   for (final version in versions) {
     if (version.kind != head.kind) return null;
@@ -195,6 +196,7 @@ Future<({KmCachedItem item, bool write, bool resolve})?> kmMergeSiblingSet({
       if (!((held != null && held.revision == version.revision && held.hash == sum) || had.contains(sum))) {
         blocked = true;
       }
+      taken.add((revision: version.revision, hash: sum));
       continue;
     }
     if (version.revision != head.revision) return null;
@@ -202,9 +204,10 @@ Future<({KmCachedItem item, bool write, bool resolve})?> kmMergeSiblingSet({
     if (!opened.applied || opened.entryId != head.entryId) return null;
     ours = (kind: head.kind, json: await _joined(ours, (kind: head.kind, json: opened.entry!), now));
     had.add(sum);
+    taken.add((revision: version.revision, hash: sum));
   }
   final item = head.withEntry(ours.json, more: {if (had.isNotEmpty) _hadKey: _newest(had)});
-  return (item: item, write: !blocked || canonical(ours.json) != canonical(head.entry), resolve: !blocked);
+  return (item: item, write: !blocked || canonical(ours.json) != canonical(head.entry), resolve: blocked ? null : taken);
 }
 
 /// [ours] and [theirs], two versions of one entry, as one: `mergeScope`'s, with the key copies combined first.
@@ -924,10 +927,15 @@ class KmScopeSync {
   /// cache's copy of the head, so the run's merge sees it as the server's copy, and the item is written as the next
   /// revision whatever the merge changed, as the server wants before it drops the siblings.
   ///
-  /// Returns the items to write whatever the merge changed, and those of them whose sets to resolve.
-  Future<({Set<String> write, Set<String> resolve})> _mergeSiblings(KmCache work, KmCache stored, List<KmSiblingSet> sets, int now) async {
+  /// Returns the items to write whatever the merge changed, and those of them whose sets to resolve, with the versions to name.
+  Future<({Set<String> write, Map<String, List<KmMergedVersion>> resolve})> _mergeSiblings(
+    KmCache work,
+    KmCache stored,
+    List<KmSiblingSet> sets,
+    int now,
+  ) async {
     final write = <String>{};
-    final resolve = <String>{};
+    final resolve = <String, List<KmMergedVersion>>{};
     for (final set in sets) {
       final head = work.items[set.itemId];
       if (head == null || !head.applied) {
@@ -944,22 +952,22 @@ class KmScopeSync {
         continue;
       }
       work.items[set.itemId] = merged.item;
-      if (merged.resolve) resolve.add(set.itemId);
+      if (merged.resolve case final versions?) resolve[set.itemId] = versions;
       if (merged.write) write.add(set.itemId);
     }
     return (write: write, resolve: resolve);
   }
 
-  /// Tells the server that each item of [ids] that this run wrote now replaces its siblings. One it can't resolve
+  /// Tells the server that each item of [sets] that this run wrote now replaces the versions beside it. One it can't resolve
   /// yet (its head was already sent to another server) keeps them, and the next run merges them again into a
   /// newer version.
-  Future<void> _resolve(Set<String> ids, List<_Write> writes) async {
+  Future<void> _resolve(Map<String, List<KmMergedVersion>> sets, List<_Write> writes) async {
     final written = {for (final write in writes) write.id};
-    for (final id in ids) {
+    for (final MapEntry(key: id, value: merged) in sets.entries) {
       if (!written.contains(id)) {
         continue;
       }
-      await connection.call((token) => _api.resolveSiblings(server, token, id));
+      await connection.call((token) => _api.resolveSiblings(server, token, id, merged: merged));
     }
   }
 

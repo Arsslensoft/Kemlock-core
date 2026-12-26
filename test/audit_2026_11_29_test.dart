@@ -254,7 +254,7 @@ void main() {
       await expectLater(api.uploadFile(_server, 't', _idA, badStart, Uint8List(4)), throwsServerError());
       await expectLater(api.downloadFile(_server, 't', _idA, bad, maxBytes: 100), throwsServerError());
       await expectLater(api.deleteFile(_server, 't', _idA, bad), throwsServerError());
-      await expectLater(api.resolveSiblings(_server, 't', bad), throwsServerError());
+      await expectLater(api.resolveSiblings(_server, 't', bad, merged: const []), throwsServerError());
       await expectLater(api.manifest(_server, 't', bad), throwsServerError());
       await expectLater(authApi.setPasskeyPrf(_server, 't', bad, Uint8List(92), 1), throwsServerError());
       await expectLater(authApi.approvalPoll(_server, bad), throwsServerError());

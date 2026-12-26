@@ -617,6 +617,9 @@ class KmSiblingSet {
   final List<KmWireItem> versions;
 }
 
+/// A version of an item that a merge took in, as a resolve names it: [hash] is the SHA-256 of its ciphertext, base64url.
+typedef KmMergedVersion = ({int revision, String hash});
+
 /// Watches one read of the changes, and stops one that would never end or brings more than a vault holds: a page that
 /// says more follow but holds nothing or doesn't move the cursor, or more items or bytes than [maxItems] and [maxBytes].
 class KmPageGuard {
@@ -978,12 +981,23 @@ class KmApi {
   }
 
   /// Tells the server that the item's head, a merge of its siblings written as the next revision, replaces them
-  /// (`POST /items/{id}/siblings/resolve`); returns how many it dropped. Null when it can't be done now: the head
+  /// (`POST /items/{id}/siblings/resolve`); returns how many it dropped. [merged] names them, so that a version another
+  /// server sends in the meantime stays; a server before 0.5.2 reads no body and drops every one below the head's
+  /// revision. Null when it can't be done now: the head
   /// was already sent to another server (a 409 `siblings-already-sent`, which a newer version fixes at the next
   /// run), or the item isn't in the vault any more or the server has no federation (a 404).
-  Future<int?> resolveSiblings(Uri server, String token, String itemId) async {
+  Future<int?> resolveSiblings(Uri server, String token, String itemId, {required List<KmMergedVersion> merged}) async {
     final safeItemId = kmPathSegment(itemId, label: 'itemId');
-    final res = await _send('POST', _api(server, '/items/$safeItemId/siblings/resolve'), token: token);
+    final res = await _send(
+      'POST',
+      _api(server, '/items/$safeItemId/siblings/resolve'),
+      token: token,
+      json: {
+        'merged': [
+          for (final (:revision, :hash) in merged) {'revision': revision, 'hash': hash},
+        ],
+      },
+    );
     if (res.statusCode == 404) {
       return null;
     }

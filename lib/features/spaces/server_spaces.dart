@@ -735,8 +735,8 @@ class KmSpaceSync {
       if (!_unchanged(work, stored)) await saveCache(work);
       // Only once the writes are listed and what this phone had of each item is stored: a resolve that fails is made again from there
       for (final write in plan.writes) {
-        if (joined.resolve.contains(write.id)) {
-          await connection.call((token) => _api.resolveSiblings(server, token, write.id));
+        if (joined.resolve[write.id] case final merged?) {
+          await connection.call((token) => _api.resolveSiblings(server, token, write.id, merged: merged));
         }
       }
       // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
@@ -2757,8 +2757,9 @@ class KmSpaceSync {
   /// Merges what the server holds beside each item of the space into it, with the field merge the account's own vault
   /// uses ([kmMergeSiblingSet]), where this account may write the item; where it may only view, the item stays as served.
   /// A version is merged only when a member who may write the item's collection signed it, since every member holds its
-  /// key. Returns the items to write whatever the merge changed, and those of them whose sets to resolve once written.
-  Future<({Set<String> write, Set<String> resolve})> _mergeSiblings(
+  /// key. Returns the items to write whatever the merge changed, and those of them whose sets to resolve once written, with the
+  /// versions to name.
+  Future<({Set<String> write, Map<String, List<KmMergedVersion>> resolve})> _mergeSiblings(
     KmCache work,
     KmCache stored,
     _Served served,
@@ -2769,7 +2770,7 @@ class KmSpaceSync {
     int now,
   ) async {
     final write = <String>{};
-    final resolve = <String>{};
+    final resolve = <String, List<KmMergedVersion>>{};
     for (final MapEntry(key: id, value: versions) in served.siblings.entries) {
       final head = work.items[id];
       final collection = head?.extra[_collectionKey];
@@ -2792,7 +2793,7 @@ class KmSpaceSync {
         continue;
       }
       work.items[id] = merged.item;
-      if (merged.resolve) resolve.add(id);
+      if (merged.resolve case final taken?) resolve[id] = taken;
       if (merged.write) write.add(id);
     }
     return (write: write, resolve: resolve);
