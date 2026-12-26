@@ -3,17 +3,22 @@
 ///
 /// - **Failures.** [KmFailover.send] runs every request. One that doesn't
 ///   connect ([KmProblem.network]) or gets no answer within the first-byte
-///   timeout is a failure; any answer, even 500 or 409, counts as reached.
+///   timeout is a failure, and so is a 502, 503 or 504 a proxy gives in place
+///   of a stopped server; any answer of the server's own, even 500 or 409,
+///   counts as reached.
 /// - **Switching.** Two failures in a row, or one timeout, move the phone to
 ///   the next server. It signs in there with the device key, with no password
 ///   ([kmReplicaSignIn]); a replica that doesn't know the device yet is
-///   reported ([KmFailover.unknown]) and the phone tries the others.
+///   reported ([KmFailover.unknown]) and the phone tries the others. So does a
+///   server in use that stops taking this device ([KmRefusedHere]), whichever it
+///   is: only the home can end the sign-in (`km_host.dart`).
 /// - **Returning.** On a replica, [KmFailover.checkHome] reads the home's
 ///   `/kem/v1/config`, at most once a minute. Five minutes of unbroken answers
 ///   return to the home; one miss resets the clock.
 /// - **A new list** ([acceptServerList], from `GET /kem/v1/config?vault=user:<uuid>`) must name at least one known
 ///   server. A new home, or a later epoch, also needs the signed promotion record, checked with the identity key
-///   already pinned for the new home, at an epoch above the stored one.
+///   already pinned for the new home, at an epoch above the stored one. A phone that never took a list and doesn't
+///   know the new home's key learns that server as a replica and keeps the home it has.
 /// - **Home-only changes** (the master password, two-step login) are refused
 ///   on a replica with [KmHomeAway] ([KmFailover.requireHome]).
 ///
@@ -86,6 +91,17 @@ class KmFailoverExhausted implements Exception {
   String toString() => 'No server of the list answered: $last';
 }
 
+/// The server in use doesn't take this device: it wouldn't sign it in with its key, or it ended the session it gave.
+/// [KmFailover.send] goes on with another server. [cause] is what the server said, thrown when none takes it.
+class KmRefusedHere implements Exception {
+  const KmRefusedHere(this.cause);
+
+  final KmError cause;
+
+  @override
+  String toString() => 'KmRefusedHere($cause)';
+}
+
 /// Which side of the list the phone is on.
 enum KmFailoverMode {
   /// On the home.
@@ -136,7 +152,9 @@ class KmFailover {
   /// Runs [request] on the server in use. A failure counts and the request goes again; after two in a row, or a
   /// timeout, the phone moves to the next server that signs this device in ([signInTo]) and tries there. Any answer,
   /// whatever its status, ends the request: a [KmError] other than a network failure is rethrown as the server's.
-  /// Throws a [KmFailoverExhausted] when every server failed. With [perRequest], [request] is a whole run of
+  /// A server that refuses the device ([KmRefusedHere]) is left at once, and its refusal is thrown when every other
+  /// refused it too. Throws a [KmFailoverExhausted] when every server failed, or one that might have taken the device
+  /// couldn't be reached. With [perRequest], [request] is a whole run of
   /// requests that times each of its own (`KmApi.firstByte`, which fails with a `timedOut` [KmError]): no timer is
   /// put on the run, and a failed run is begun again, as a run killed midway is.
   Future<T> send<T>(
@@ -146,6 +164,7 @@ class KmFailover {
     bool perRequest = false,
   }) async {
     Object last = StateError('no request was made');
+    Object? unreached;
     final failedHere = <int>{};
     while (true) {
       final server = current;
@@ -166,28 +185,69 @@ class KmFailover {
       } on TimeoutException catch (e) {
         last = e;
         timedOut = true;
+      } on KmRefusedHere {
+        // Reached, and of no use to this device
+        _failures = 0;
+        unknown.add(server.url);
+        failedHere.add(_index);
+        if (await _moveOn(failedHere, signInTo, onUnreached: (e) => unreached = e)) continue;
+        // The refusal is the answer only when nobody else is left who might have said otherwise
+        final away = unreached;
+        if (away != null) throw KmFailoverExhausted(away);
+        rethrow;
       }
       _failures++;
       if (!timedOut && _failures < failoverFailures) continue;
       failedHere.add(_index);
-      if (!await _moveOn(failedHere, signInTo)) throw KmFailoverExhausted(last);
+      unreached = last;
+      if (!await _moveOn(failedHere, signInTo, onUnreached: (e) => unreached = e)) throw KmFailoverExhausted(last);
     }
   }
 
-  /// Moves to the next server that wasn't tried and signs this device in there; false when none is left.
-  Future<bool> _moveOn(Set<int> tried, Future<void> Function(KemlockServer server) signInTo) async {
+  /// The server in use with this device signed in to it ([signInTo]), for what runs outside [send]: a server that
+  /// refuses it moves the phone on to the next that doesn't, and its refusal is thrown when there is none. A server
+  /// that can't be reached is thrown as it is.
+  Future<KemlockServer> signedIn({required Future<void> Function(KemlockServer server) signInTo}) async {
+    try {
+      await signInTo(current);
+    } on KmError catch (e) {
+      if (e.problem == KmProblem.network || e.problem == KmProblem.sessionEnded) rethrow;
+      unknown.add(current.url);
+      Object? unreached;
+      if (!await _moveOn({_index}, signInTo, onUnreached: (e) => unreached = e)) {
+        final away = unreached;
+        if (away != null) throw away;
+        rethrow;
+      }
+    }
+    return current;
+  }
+
+  /// Moves to the next server that wasn't tried and signs this device in there; false when none is left. A
+  /// `sessionEnded` [KmError] of [signInTo] says the whole sign-in is over, and is thrown.
+  Future<bool> _moveOn(
+    Set<int> tried,
+    Future<void> Function(KemlockServer server) signInTo, {
+    required void Function(Object error) onUnreached,
+  }) async {
     for (var step = 1; step <= servers.length; step++) {
       final next = (_index + step) % servers.length;
       if (tried.contains(next)) continue;
       try {
         await signInTo(servers[next]);
       } on KmError catch (e) {
+        if (e.problem == KmProblem.sessionEnded) rethrow;
         // A replica that doesn't know the device yet, or can't be reached: report it and try the others
         tried.add(next);
-        if (e.problem != KmProblem.network) unknown.add(servers[next].url);
+        if (e.problem == KmProblem.network) {
+          onUnreached(e);
+        } else {
+          unknown.add(servers[next].url);
+        }
         continue;
-      } on TimeoutException {
+      } on TimeoutException catch (e) {
         tried.add(next);
+        onUnreached(e);
         continue;
       }
       _switchTo(next);
@@ -216,7 +276,8 @@ class KmFailover {
     var answered = false;
     try {
       answered = await probe(home).timeout(firstByte);
-    } on KmError {
+    } on KmError catch (e) {
+      if (e.problem == KmProblem.sessionEnded) rethrow;
       answered = false;
     } on TimeoutException {
       answered = false;
@@ -387,6 +448,10 @@ class KmListRefused implements Exception {
 /// keeps the identity key and certificate pin it was first seen with. A new home, or an epoch above a stored one,
 /// needs the promotion record: signed by the new home with the identity key already pinned for it, for this vault
 /// and epoch, naming the list's own servers. An epoch below the stored one is old news.
+///
+/// A phone that never took a list, signed in at a server that is no longer the home, has no key of the new home. When
+/// the record verifies under the key the list names, the list is taken with the new home as a replica, its key kept at
+/// first sight as any replica's is, and the home stays the one the phone has: only the list says whose key that is.
 Future<KemlockTarget> acceptServerList(
   KemlockTarget current,
   KmVaultServers incoming, {
@@ -447,21 +512,37 @@ Future<KemlockTarget> acceptServerList(
   if (!forThisList) {
     throw const KmListRefused(KmListIssue.badPromotion);
   }
-  final key = known[incoming.home.address]?.identityKey;
-  if (key == null) {
+  final pinned = known[incoming.home.address]?.identityKey;
+  // Never a list the phone has taken one of before: there, a new home vouches with a key the phone already holds
+  final firstSight = pinned == null && current.homeEpoch == 0 && homeMoved && merged.any((server) => server.url == current.home.url);
+  if (pinned == null && !firstSight) {
     throw const KmListRefused(KmListIssue.badPromotion);
   }
   final bool ok;
   try {
-    ok = await verify(b64urlDecode(key), record.body, record.signature);
+    ok = await verify(pinned == null ? incoming.home.identityKey : b64urlDecode(pinned), record.body, record.signature);
   } on Object {
     throw const KmListRefused(KmListIssue.badPromotion);
   }
   if (!ok) {
     throw const KmListRefused(KmListIssue.badPromotion);
   }
+  if (firstSight) {
+    return current.copyWith(
+      servers: [
+        for (final server in merged)
+          if (server.url == current.home.url) _withRole(server, KemlockServer.home),
+        for (final server in merged)
+          if (server.url != current.home.url) _withRole(server, KemlockServer.replica),
+      ],
+      homeEpoch: incoming.epoch,
+    );
+  }
   return current.copyWith(servers: merged, homeEpoch: incoming.epoch);
 }
+
+KemlockServer _withRole(KemlockServer server, String role) =>
+    KemlockServer(url: server.url, role: role, pin: server.pin, identityKey: server.identityKey, extra: server.extra);
 
 bool _sameBytes(List<int> a, List<int> b) {
   if (a.length != b.length) {

@@ -34,7 +34,8 @@
 //
 // An anchor says which chain a device accepted, not that anyone compared a fingerprint: a chain a server made up
 // verifies and could be anchored like any other. So each space's entry may also carry `"compared": true`, set only where
-// a fingerprint was compared (the first-contact screen, the creator's own device) and never by reading a chain. First
+// a fingerprint was compared (the first-contact screen) or the account's own key vouches for the chain (`ownKeyVouches`),
+// and never by reading any other chain. First
 // contact is that record and nothing else ([SpaceAnchors.hasCompared]). An entry without it is an anchor no one
 // compared, as an earlier build of this branch wrote by anchoring whatever it read: that space goes through first
 // contact again.

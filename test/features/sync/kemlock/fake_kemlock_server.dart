@@ -44,6 +44,9 @@ class FakeItem {
 
   bool get deleted => ciphertext == null;
 
+  /// The hash a resolve names this version by.
+  String get sum => ciphertext == null ? b64urlEncode(Uint8List(32)) : b64urlEncode(sha256.convert(ciphertext!).bytes);
+
   Map<String, Object?> toJson() => {
     'id': id,
     'owner': owner,
@@ -161,6 +164,9 @@ class FakeKemlockServer {
   /// How many batches were refused as stale.
   int staleBatches = 0;
 
+  /// Sets this server's tokens apart from another fake's: two servers never know each other's.
+  var tokenName = '';
+
   var _seq = 0;
   var _tokens = 0;
   var _nonce = 'nonce-1';
@@ -186,8 +192,8 @@ class FakeKemlockServer {
 
   /// Tokens for the device whose key has [jkt], as a sign-in answers them.
   Map<String, Object?> issueTokens(String jkt) {
-    final access = 'access-${++_tokens}';
-    final refresh = 'refresh-$_tokens';
+    final access = 'access-$tokenName${++_tokens}';
+    final refresh = 'refresh-$tokenName$_tokens';
     _accessTokens[access] = jkt;
     _refreshTokens[refresh] = jkt;
     return {
@@ -259,13 +265,28 @@ class FakeKemlockServer {
     return version;
   }
 
-  /// `POST /items/{id}/siblings/resolve`: drops the siblings of an item of the account, unless its head was sent
-  /// to another server; 404 for an item that isn't there.
-  http.Response _resolve(String id) {
+  /// Runs once, as a resolve reaches the server: a version another server sends at that moment.
+  void Function()? beforeResolve;
+
+  /// `POST /items/{id}/siblings/resolve`: drops the siblings of an item of the account that the request names, unless
+  /// its head was sent to another server; 404 for an item that isn't there.
+  http.Response _resolve(String id, String body) {
+    final hook = beforeResolve;
+    beforeResolve = null;
+    hook?.call();
     events.add('resolve');
     if (!items.containsKey(id)) return problem(404, 'not-found');
     if (headSent.contains(id)) return problem(409, 'siblings-already-sent');
-    return _ok({'resolved': siblings.remove(id)?.length ?? 0});
+    final named = {
+      for (final version in (jsonDecode(body) as Map<String, Object?>)['merged']! as List<Object?>)
+        if (version case {'revision': final int revision, 'hash': final String hash}) (revision, hash),
+    };
+    final held = siblings[id] ?? [];
+    final before = held.length;
+    held.removeWhere((version) => named.contains((version.revision, version.sum)));
+    final dropped = before - held.length;
+    if (held.isEmpty) siblings.remove(id);
+    return _ok({'resolved': dropped});
   }
 
   /// The client that talks to this server. While a contract test runs ([OpenApiChecker.active]), each exchange is checked
@@ -351,7 +372,7 @@ class FakeKemlockServer {
     final file = RegExp(r'^/items/([^/]+)/files(?:/([^/]+))?$').firstMatch(route);
     if (file != null) return _files(request, file[1]!, file[2]);
     final resolve = RegExp(r'^/items/([^/]+)/siblings/resolve$').firstMatch(route);
-    if (resolve != null && method == 'POST') return _resolve(resolve[1]!);
+    if (resolve != null && method == 'POST') return _resolve(resolve[1]!, request.body);
     final item = RegExp(r'^/items/([^/]+)$').firstMatch(route);
     if (item != null && method == 'PUT') return _put(request, item[1]!);
     return problem(404, 'not-found');

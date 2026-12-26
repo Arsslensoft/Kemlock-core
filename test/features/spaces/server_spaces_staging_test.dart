@@ -135,6 +135,16 @@ class _FakeSpaceServer {
   final Person caller;
 
   final items = <String, _StoredSpaceItem>{};
+
+  /// The versions held beside an item, listed on every page, as a server of a federation does.
+  final siblings = <String, List<Map<String, Object?>>>{};
+
+  /// The items whose siblings were resolved.
+  final resolved = <String>[];
+
+  /// Set while the server fails every resolve.
+  bool failResolve = false;
+
   final batchWrites = <Map<String, Object?>>[];
 
   /// Whether another owner holds an id: a batch that writes it is refused whole, naming it while [namesTaken].
@@ -341,7 +351,19 @@ class _FakeSpaceServer {
         ],
         'cursor': '$_seqCounter',
         'more': endlessSync,
+        if (siblings.isNotEmpty)
+          'siblings': [
+            for (final MapEntry(:key, :value) in siblings.entries) {'itemId': key, 'versions': value},
+          ],
       });
+    }
+    final resolve = RegExp(r'^/kem/v1/items/([^/]+)/siblings/resolve$').firstMatch(path);
+    if (resolve != null && request.method == 'POST') {
+      if (failResolve) {
+        return http.Response('', 500);
+      }
+      resolved.add(resolve[1]!);
+      return _json({'resolved': siblings.remove(resolve[1])?.length ?? 0});
     }
     if (request.method == 'POST' && path == '/kem/v1/items:batch') {
       final body = jsonDecode(request.body) as Map<String, Object?>;
@@ -439,27 +461,29 @@ class _SpaceRig {
     required this.spaceKey,
     required this.collectionKey,
     KmFileStore? fileStore,
+    Person? caller,
   }) : chain = ChainBuilder(space, seals: seals) {
+    final me = caller ?? alice;
     chain
       ..create(alice, collection: collection)
       ..invite(alice, bob, grants: {collection: CollectionPermission.view})
       ..confirm(alice, bob)
       ..seal(alice, [const KeyRef.space(), KeyRef.collection(collection)]);
-    server = _FakeSpaceServer(space: space, chain: chain, seals: seals, caller: alice);
+    server = _FakeSpaceServer(space: space, chain: chain, seals: seals, caller: me);
     final account = KmAccount(
-      accountId: alice.id,
-      keyVersion: alice.keyVersion,
+      accountId: me.id,
+      keyVersion: me.keyVersion,
       rootKey: Uint8List(64),
       kx1PrivateKey: Uint8List.fromList(aliceKx1Private),
       sig1PrivateKey: Uint8List.fromList(aliceSig1Private),
-      kx1PublicKey: alice.bundle.kx1PublicKey,
-      sig1PublicKey: alice.bundle.sig1PublicKey,
+      kx1PublicKey: me.bundle.kx1PublicKey,
+      sig1PublicKey: me.bundle.sig1PublicKey,
     );
     final connection = KmConnection(
       api: KmApi(server.client),
       server: _FakeSpaceServer.url,
       session: KmSession(
-        userId: alice.id,
+        userId: me.id,
         deviceId: uuid(0xd1),
         tokens: KmTokens(access: 'token', refresh: 'refresh', accessExpiresAt: 1 << 50, refreshExpiresAt: 1 << 50),
       ),
@@ -492,8 +516,8 @@ class _SpaceRig {
         }
       },
       chainCrypto: const FakeChainCrypto(),
-      manifestCrypto: _FakeSpaceManifestCrypto({b64urlEncode(aliceSig1Private): alice.bundle.sig1PublicKey}),
-      signRecord: (entry, _) async => SignedChainEntry(entry, fakeSignature(alice.bundle.sig1PublicKey, 'space-chain', entry.bytes)),
+      manifestCrypto: _FakeSpaceManifestCrypto({b64urlEncode(aliceSig1Private): me.bundle.sig1PublicKey}),
+      signRecord: (entry, _) async => SignedChainEntry(entry, fakeSignature(me.bundle.sig1PublicKey, 'space-chain', entry.bytes)),
       clock: () => DateTime.fromMillisecondsSinceEpoch(nowMs),
       files: fileStore == null ? null : KmFiles(store: fileStore, connection: connection, server: _FakeSpaceServer.url),
     );
@@ -614,11 +638,12 @@ void main() {
   late Uint8List aliceKx1Priv;
   late Uint8List aliceSig1Priv;
   late Uint8List bobSig1Priv;
+  late Uint8List bobKx1Priv;
   late SealRegistry seals;
 
   setUpAll(() async {
     aliceKx1Priv = _seq(96, 17);
-    final bobKx1Priv = _seq(96, 29);
+    bobKx1Priv = _seq(96, 29);
     aliceSig1Priv = _seq(64, 53);
     bobSig1Priv = _seq(64, 71);
     alice = Person(1, kx1PublicKey: await Kx1.publicKeyOf(aliceKx1Priv), sig1PublicKey: await Sig1.publicKeyOf(aliceSig1Priv));
@@ -637,18 +662,20 @@ void main() {
     await seals.prepare(keys: [KeyRef.collection(finance)], versions: [1], people: [alice, bob]);
   });
 
-  Future<_SpaceRig> newRig({KmFileStore? fileStore}) async {
+  Future<_SpaceRig> newRig({KmFileStore? fileStore, Person? caller}) async {
     final rig = _SpaceRig(
       space: space,
       collection: everyone,
       alice: alice,
       bob: bob,
-      aliceKx1Private: aliceKx1Priv,
-      aliceSig1Private: aliceSig1Priv,
+      // The keys of whoever runs
+      aliceKx1Private: caller == null ? aliceKx1Priv : bobKx1Priv,
+      aliceSig1Private: caller == null ? aliceSig1Priv : bobSig1Priv,
       seals: seals,
       spaceKey: spaceKey,
       collectionKey: everyoneKey,
       fileStore: fileStore,
+      caller: caller,
     );
     await rig.trustSpace();
     return rig;
@@ -2199,6 +2226,20 @@ void main() {
     }
   });
 
+  test('a space the account made syncs on its other devices with nothing to compare', () async {
+    final rig = await newRig();
+    await listedLogin(rig, uuid(0x15a));
+    rig
+      ..anchor = null
+      ..compared = false;
+
+    final result = await rig.runSync();
+
+    expect(result.doc.logins, hasLength(1));
+    expect(rig.compared, isTrue);
+    expect(rig.anchor!.seq, rig.chain.entries.length - 1);
+  });
+
   test('no name is opened, nor asked for, before a fingerprint was compared', () async {
     final rig = await newRig();
     await rig.sync.rememberAnchor((await rig.sync.chainForContact()).anchor!);
@@ -2527,6 +2568,250 @@ void main() {
       await move(rig, lists: () => vault, rename: (ids) async => vault = withNewIds(vault, ids));
 
       expect(vault.logins.map((login) => login.id), unorderedEquals([kmMovedId(old, rig.owner), other]));
+    });
+  });
+
+  group('two writes of one revision, a head picked by two paired servers', () {
+    Login base() => _login(uuid(0x150), name: 'Mail', password: 'pw-1');
+
+    /// The copy signed as listed changed the name, the other one the password, later.
+    Login renamed() =>
+        stampChanged([_login(uuid(0x150), name: 'Work mail', password: 'pw-1', updatedAt: 2000)], [base()], now: 2000).single;
+    Login repassworded() => stampChanged([base().withPassword('pw-2', 3000)], [base()], now: 3000).single;
+
+    Future<Map<String, Object?>> signed(_SpaceRig rig, Login login, {required Person? by, required int revision}) async {
+      final sealed = await rig.sealLogin(login, revision: revision);
+      final stored = _StoredSpaceItem(
+        id: kmItemId(login.id, rig.owner),
+        owner: rig.owner.toWire(),
+        kind: KmKind.login,
+        collectionId: everyone,
+        revision: revision,
+        keyVersion: sealed.keyVersion,
+        seq: 0,
+        ciphertext: sealed.ciphertext,
+        itemKey: sealed.itemKey,
+      );
+      if (by != null) {
+        final wire = await KmItemSigner(
+          accountId: by.id,
+          keyVersion: by.keyVersion,
+          privateKey: by.id == alice.id ? aliceSig1Priv : bobSig1Priv,
+        ).signed(KmWireItem.fromJson(stored.toJson()), owner: rig.owner.toWire(), collectionId: everyone);
+        stored.signature = {
+          'writer': wire.writer,
+          'writerKeyVersion': wire.writerKeyVersion,
+          'writeSignature': b64urlEncode(wire.writeSignature!),
+        };
+      }
+      return stored.toJson();
+    }
+
+    /// Makes [version] the server's item.
+    void serve(_SpaceRig rig, Map<String, Object?> version) {
+      final id = version['id']! as String;
+      rig.server.items[id] =
+          _StoredSpaceItem(
+              id: id,
+              owner: rig.owner.toWire(),
+              kind: KmKind.login,
+              collectionId: everyone,
+              revision: version['revision']! as int,
+              keyVersion: version['keyVersion']! as int,
+              seq: rig.server.nextSeq(),
+              ciphertext: b64urlDecode(version['ciphertext']! as String),
+              itemKey: b64urlDecode(version['itemKey']! as String),
+            )
+            ..signature = {
+              for (final name in const ['writer', 'writerKeyVersion', 'writeSignature']) name: ?version[name],
+            };
+    }
+
+    ServerItemState listedAs(Map<String, Object?> version) => ServerItemState.live(
+      itemId: uuidBytes(version['id']! as String),
+      revision: version['revision']! as int,
+      ciphertext: b64urlDecode(version['ciphertext']! as String),
+    );
+
+    String itemIdOf(_SpaceRig rig) => kmItemId(base().id, rig.owner);
+
+    /// A rig that has synced the item at revision 1, Bob granted edit unless [bobViews].
+    Future<_SpaceRig> synced({bool bobViews = false, Person? caller}) async {
+      final rig = await newRig(caller: caller);
+      if (!bobViews) rig.chain.grant(alice, everyone, 'user:${bob.id}', CollectionPermission.edit);
+      final first = await signed(rig, base(), by: alice, revision: 1);
+      serve(rig, first);
+      rig.server.setManifest(alice, 1, [listedAs(first)]);
+      await rig.runSync();
+      return rig;
+    }
+
+    /// Both servers' writes of revision 2, the renamed one listed. [head] is which the server picked; the other is its
+    /// sibling unless [shown] is false.
+    Future<({Map<String, Object?> listed, Map<String, Object?> other})> twoWrites(
+      _SpaceRig rig, {
+      bool headIsListed = false,
+      bool shown = true,
+      Person? listedBy,
+      Person? otherBy,
+      bool unsignedOther = false,
+    }) async {
+      final listed = await signed(rig, renamed(), by: listedBy ?? alice, revision: 2);
+      final other = await signed(rig, repassworded(), by: unsignedOther ? null : otherBy ?? bob, revision: 2);
+      serve(rig, headIsListed ? listed : other);
+      if (shown) rig.server.siblings[itemIdOf(rig)] = [headIsListed ? other : listed];
+      rig.server.setManifest(alice, 2, [listedAs(listed)]);
+      return (listed: listed, other: other);
+    }
+
+    /// The later write wins and the other is kept among the earlier versions, as for the account's own items.
+    void expectBoth(Map<String, Object?> entry) {
+      expect((entry['name'], entry['password']), ('Mail', 'pw-2'));
+      expect(jsonEncode(entry), contains('Work mail'));
+    }
+
+    Future<void> expectMerged(_SpaceRig rig, SpaceSyncResult result) async {
+      final itemId = itemIdOf(rig);
+      expectBoth(result.doc.logins.single.toJson());
+      expect(result.skipped, 0);
+      final stored = rig.server.items[itemId]!;
+      expect(stored.revision, 3);
+      expectBoth(await rig.openServerItem(stored));
+      expect(rig.server.resolved, [itemId]);
+      final entry = rig.server.manifest!.entryFor(uuidBytes(itemId))!;
+      expect((entry.revision, b64urlEncode(entry.ciphertextHash)), (3, stored.ciphertextHashB64));
+
+      final written = rig.server.batchWrites.length;
+      await rig.runSync();
+      expect(rig.server.batchWrites.length, written, reason: 'merged once');
+      expect(rig.cache.items[itemId]!.heldSince, isNull);
+    }
+
+    for (final headIsListed in [false, true]) {
+      test('both shown and signed by writers, the ${headIsListed ? 'listed' : 'other'} one picked: merged and resolved', () async {
+        final rig = await synced();
+        await twoWrites(rig, headIsListed: headIsListed);
+
+        await expectMerged(rig, await rig.runSync());
+      });
+    }
+
+    test('a phone that holds the listed copy takes the picked one beside it, and merges', () async {
+      final rig = await synced();
+      final listed = await signed(rig, renamed(), by: alice, revision: 2);
+      serve(rig, listed);
+      rig.server.setManifest(alice, 2, [listedAs(listed)]);
+      await rig.runSync();
+
+      final other = await signed(rig, repassworded(), by: bob, revision: 2);
+      serve(rig, other);
+      rig.server.siblings[itemIdOf(rig)] = [listed];
+
+      await expectMerged(rig, await rig.runSync());
+    });
+
+    test('a copy held for an older server is taken once the server shows the listed one', () async {
+      final rig = await synced();
+      final writes = await twoWrites(rig, shown: false);
+      final before = await rig.runSync();
+      expect(before.doc.logins.single.password, 'pw-1');
+      expect(rig.cache.items[itemIdOf(rig)]!.heldSince, isNotNull);
+
+      rig.server.siblings[itemIdOf(rig)] = [writes.listed];
+
+      await expectMerged(rig, await rig.runSync());
+    });
+
+    test('a resolve that failed is made by the next run', () async {
+      final rig = await synced();
+      await twoWrites(rig);
+      rig.server.failResolve = true;
+      await expectLater(rig.runSync(), throwsA(isA<KmError>()));
+
+      rig.server.failResolve = false;
+      final result = await rig.runSync();
+
+      expectBoth(result.doc.logins.single.toJson());
+      expect(rig.server.siblings, isEmpty);
+    });
+
+    Future<void> expectHeld(_SpaceRig rig) async {
+      final itemId = itemIdOf(rig);
+      final result = await rig.runSync();
+      expect((result.doc.logins.single.name, result.doc.logins.single.password), ('Mail', 'pw-1'));
+      expect(rig.cache.items[itemId]!.heldSince, isNotNull);
+      expect(rig.server.batchWrites, isEmpty);
+      expect(rig.server.resolved, isEmpty);
+    }
+
+    test('a second copy with no sibling, or beside another than the listed one, is held', () async {
+      final rig = await synced();
+      await twoWrites(rig, shown: false);
+      await expectHeld(rig);
+
+      final third = await signed(rig, base().withPassword('pw-3', 4000), by: alice, revision: 2);
+      rig.server.siblings[itemIdOf(rig)] = [third];
+      await expectHeld(rig);
+    });
+
+    test('a picked copy signed by a member who may only view, or by nobody, is held', () async {
+      final viewer = await synced(bobViews: true);
+      await twoWrites(viewer, otherBy: bob);
+      await expectHeld(viewer);
+
+      final unsigned = await synced();
+      await twoWrites(unsigned, unsignedOther: true);
+      await expectHeld(unsigned);
+    });
+
+    test('a listed copy beside it that a member who may only view signed leaves the picked one held', () async {
+      final rig = await synced(bobViews: true);
+      await twoWrites(rig, listedBy: bob, otherBy: alice);
+
+      await expectHeld(rig);
+    });
+
+    test('a sibling of the listed item that no writer signed is neither merged nor resolved', () async {
+      for (final unsigned in [false, true]) {
+        final rig = await synced(bobViews: true);
+        await twoWrites(rig, headIsListed: true, unsignedOther: unsigned);
+
+        final result = await rig.runSync();
+
+        expect((result.doc.logins.single.name, result.doc.logins.single.password), ('Work mail', 'pw-1'));
+        expect(rig.cache.items[itemIdOf(rig)]!.heldSince, isNull);
+        expect(rig.server.batchWrites, isEmpty);
+        expect(rig.server.resolved, isEmpty);
+      }
+    });
+
+    test('a member who may only view is shown the picked copy, and writes and resolves nothing', () async {
+      final rig = await synced(bobViews: true, caller: bob);
+      // Two of Alice's devices
+      await twoWrites(rig, otherBy: alice);
+      final listedManifest = rig.server.manifest!.bytes;
+
+      var result = await rig.runSync();
+
+      final itemId = itemIdOf(rig);
+      expect((result.doc.logins.single.name, result.doc.logins.single.password), ('Mail', 'pw-2'));
+      expect(rig.cache.items[itemId]!.heldSince, isNull);
+      expect(rig.server.batchWrites, isEmpty);
+      expect(rig.server.resolved, isEmpty);
+      expect(rig.server.manifest!.bytes, listedManifest);
+
+      // Later runs, which the server sends no item, with the sibling listed and without
+      result = await rig.runSync();
+      rig.server.siblings.clear();
+      result = await rig.runSync();
+      expect(result.doc.logins.single.password, 'pw-2');
+      expect(rig.cache.items[itemId]!.heldSince, isNull);
+
+      // And another swap at that revision, with nothing beside it, is held
+      serve(rig, await signed(rig, base().withPassword('pw-3', 4000), by: alice, revision: 2));
+      result = await rig.runSync();
+      expect(result.doc.logins.single.password, 'pw-2');
+      expect(rig.cache.items[itemId]!.heldSince, isNotNull);
     });
   });
 }

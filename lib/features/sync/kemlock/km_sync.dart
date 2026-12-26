@@ -84,12 +84,15 @@ enum KmSyncIssue {
 
 /// A sync that stopped before changing anything, and why.
 class KmSyncError implements Exception {
-  const KmSyncError(this.issue, {this.count = 0, this.detail});
+  const KmSyncError(this.issue, {this.count = 0, this.scope = 0, this.detail});
 
   final KmSyncIssue issue;
 
   /// For [KmSyncIssue.removals]: how many entries would go.
   final int count;
+
+  /// For [KmSyncIssue.removals]: how many entries there are, on the side that holds more.
+  final int scope;
 
   /// Which item or rule, for logs.
   final String? detail;
@@ -144,6 +147,76 @@ const _hadKey = 'mergedSiblings';
 
 /// How many of those hashes are kept for an item: the newest.
 const _hadLimit = 16;
+
+/// The hashes this phone had of [item] ([_hadKey]).
+List<String> _had(KmCachedItem item) {
+  final had = item.extra[_hadKey];
+  return [if (had is List<Object?>) ...had.whereType<String>()];
+}
+
+List<String> _newest(Iterable<String> had) => had.skip(max(0, had.length - _hadLimit)).toList();
+
+/// [next] with the hashes this phone had of the item it replaces: those [before] listed, and its own when it was applied.
+KmCachedItem kmCarryingHad(KmCachedItem next, KmCachedItem? before) {
+  if (before == null) return next;
+  final had = <String>{..._had(before), if (before.applied) before.hash}..remove(next.hash);
+  return had.isEmpty ? next : next.withExtra({...next.extra, _hadKey: _newest(had)});
+}
+
+/// [versions], the siblings of [head], merged into it with the field merge every sync uses: each live one at the head's
+/// revision (copies changed at the same time are ordered by their content, so the result never depends on which is the
+/// head). [open] reads a version under the sum of its ciphertext; one that comes back not applied can't be read, or may
+/// not be merged. [held] is the copy the last run stored.
+///
+/// A lower-revision sibling is never merged: it may be a replay of an old revision. It is left out, and dropped by the
+/// resolve, only when this phone can show it had it already: it is [held] (same revision and hash), or one whose hash
+/// this phone kept. Any other may be a genuine write a replica took, and a resolve would delete it, so the set is left
+/// unresolved; the same-revision ones beside it are still merged, and the head written when that changed it.
+///
+/// Returns null for a set with a deleted sibling, a higher revision than the head, another kind or entry, or a version
+/// that doesn't open: it is left alone altogether. Else the head holding the merge, whether it is to be written and
+/// the versions the resolve is then to name, those merged and those this phone had already; null for a set left unresolved.
+Future<({KmCachedItem item, bool write, List<KmMergedVersion>? resolve})?> kmMergeSiblingSet({
+  required KmCachedItem head,
+  required KmCachedItem? held,
+  required Iterable<KmWireItem> versions,
+  required Future<KmCachedItem> Function(KmWireItem version, String sum) open,
+  required int now,
+}) async {
+  final had = <String>{..._had(head)};
+  var ours = (kind: head.kind, json: head.entry!);
+  final taken = <KmMergedVersion>[];
+  var blocked = false;
+  for (final version in versions) {
+    if (version.kind != head.kind) return null;
+    // A deleted sibling carries no ciphertext or manifest proof: never apply unverified deletions from page.siblings
+    if (version.deleted) return null;
+    final sum = b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes);
+    if (version.revision < head.revision) {
+      if (!((held != null && held.revision == version.revision && held.hash == sum) || had.contains(sum))) {
+        blocked = true;
+      }
+      taken.add((revision: version.revision, hash: sum));
+      continue;
+    }
+    if (version.revision != head.revision) return null;
+    final opened = await open(version, sum);
+    if (!opened.applied || opened.entryId != head.entryId) return null;
+    ours = (kind: head.kind, json: await _joined(ours, (kind: head.kind, json: opened.entry!), now));
+    had.add(sum);
+    taken.add((revision: version.revision, hash: sum));
+  }
+  final item = head.withEntry(ours.json, more: {if (had.isNotEmpty) _hadKey: _newest(had)});
+  return (item: item, write: !blocked || canonical(ours.json) != canonical(head.entry), resolve: blocked ? null : taken);
+}
+
+/// [ours] and [theirs], two versions of one entry, as one: `mergeScope`'s, with the key copies combined first.
+Future<Map<String, Object?>> _joined(KmEntry ours, KmEntry theirs, int now) async {
+  final remote = kmDocOf([theirs]);
+  final merged = mergeScope(await combineKeyCopies(kmDocOf([ours]), remote, now: now), const [], remote, now: now);
+  final entries = kmEntriesOf(merged.doc);
+  return entries.length == 1 ? entries.single.json : ours.json;
+}
 
 /// The key of the scope state that lists the ids of the entries the server refused to store, since another owner's item
 /// sits on their item id.
@@ -318,7 +391,7 @@ class KmScopeSync {
     if (result.ciphertextHash.isEmpty) {
       return result;
     }
-    work.items[itemId] = _carrying(
+    work.items[itemId] = kmCarryingHad(
       KmCachedItem(
         revision: result.revision,
         kind: entry.kind,
@@ -476,7 +549,7 @@ class KmScopeSync {
       now: now,
       choice: choice,
     );
-    if (guard.stop) throw KmSyncError(KmSyncIssue.removals, count: plan.removals);
+    if (guard.stop) throw KmSyncError(KmSyncIssue.removals, count: plan.removals, scope: plan.scope);
     work.lost = guard.lostNow;
 
     var doc = mergedDoc;
@@ -773,7 +846,7 @@ class KmScopeSync {
       if (wire.revision == existing.revision && sum == existing.hash && !reopen.contains(wire.id)) return;
     }
     if (wire.deleted) {
-      work.items[wire.id] = _carrying(
+      work.items[wire.id] = kmCarryingHad(
         KmCachedItem(
           revision: wire.revision,
           kind: wire.kind,
@@ -794,23 +867,8 @@ class KmScopeSync {
       );
       return;
     }
-    work.items[wire.id] = _carrying(await _open(wire, sum, existing), existing);
+    work.items[wire.id] = kmCarryingHad(await _open(wire, sum, existing), existing);
   }
-
-  /// The hashes this phone had of [item] ([_hadKey]).
-  List<String> _had(KmCachedItem item) {
-    final had = item.extra[_hadKey];
-    return [if (had is List<Object?>) ...had.whereType<String>()];
-  }
-
-  /// [next] with the hashes this phone had of the item it replaces: those [before] listed, and its own when it was applied.
-  KmCachedItem _carrying(KmCachedItem next, KmCachedItem? before) {
-    if (before == null) return next;
-    final had = <String>{..._had(before), if (before.applied) before.hash}..remove(next.hash);
-    return had.isEmpty ? next : next.withExtra({...next.extra, _hadKey: _newest(had)});
-  }
-
-  List<String> _newest(Iterable<String> had) => had.skip(max(0, had.length - _hadLimit)).toList();
 
   /// The item as the cache holds it: its entry opened, or marked opaque when this version doesn't read it
   /// (another owner, another format, a kind it doesn't know, an item that doesn't open or whose entry's
@@ -864,94 +922,52 @@ class KmScopeSync {
 
   // ─── Siblings ──────────────────────────────────────────────────────────
 
-  /// Merges each item's same-revision siblings into its head, on this phone, with the field merge every sync uses: a head
-  /// that is live and readable here is merged with each live sibling at the head's revision that it can open (copies changed
-  /// at the same time are ordered by their content, so the result never depends on which is the head). The merge is put in
-  /// the cache's copy of the head, so the run's merge sees it as the server's copy, and the item is written as the next
+  /// Merges each item's same-revision siblings into its head, on this phone ([kmMergeSiblingSet]): a head that is live
+  /// and readable here is merged with each live sibling at the head's revision that it can open. The merge is put in the
+  /// cache's copy of the head, so the run's merge sees it as the server's copy, and the item is written as the next
   /// revision whatever the merge changed, as the server wants before it drops the siblings.
   ///
-  /// A lower-revision sibling is never merged: it may be a replay of an old revision. It is left out, and dropped by the
-  /// resolve, only when this phone can show it had it already: it is the copy the last run held ([stored], same revision and
-  /// hash), or one whose hash this phone kept ([_hadKey]). Any other may be a genuine write a replica took, and a resolve
-  /// would delete it, so the set is left unresolved; the same-revision ones beside it are still merged, and the head written
-  /// when that changed it. A set with a deleted sibling, a higher revision than the manifest-verified head, another kind or
-  /// entry, or a version that doesn't open is left alone altogether.
-  ///
-  /// Returns the items to write whatever the merge changed, and those of them whose sets to resolve.
-  Future<({Set<String> write, Set<String> resolve})> _mergeSiblings(KmCache work, KmCache stored, List<KmSiblingSet> sets, int now) async {
+  /// Returns the items to write whatever the merge changed, and those of them whose sets to resolve, with the versions to name.
+  Future<({Set<String> write, Map<String, List<KmMergedVersion>> resolve})> _mergeSiblings(
+    KmCache work,
+    KmCache stored,
+    List<KmSiblingSet> sets,
+    int now,
+  ) async {
     final write = <String>{};
-    final resolve = <String>{};
+    final resolve = <String, List<KmMergedVersion>>{};
     for (final set in sets) {
       final head = work.items[set.itemId];
       if (head == null || !head.applied) {
         continue;
       }
-      final held = stored.items[set.itemId];
-      final had = <String>{..._had(head)};
-      var ours = (kind: head.kind, json: head.entry!);
-      var readable = true;
-      var blocked = false;
-      for (final version in set.versions) {
-        if (version.kind != head.kind) {
-          readable = false;
-          break;
-        }
-        if (version.deleted) {
-          // A deleted sibling carries no ciphertext or manifest proof: never apply unverified deletions from page.siblings
-          readable = false;
-          break;
-        }
-        final sum = b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes);
-        if (version.revision < head.revision) {
-          if (!((held != null && held.revision == version.revision && held.hash == sum) || had.contains(sum))) {
-            blocked = true;
-          }
-          continue;
-        }
-        if (version.revision != head.revision) {
-          readable = false;
-          break;
-        }
-        final opened = await _open(version, sum, null);
-        if (!opened.applied || opened.entryId != head.entryId) {
-          readable = false;
-          break;
-        }
-        ours = (kind: head.kind, json: await _joined(ours, (kind: head.kind, json: opened.entry!), now));
-        had.add(sum);
-      }
-      if (!readable) {
+      final merged = await kmMergeSiblingSet(
+        head: head,
+        held: stored.items[set.itemId],
+        versions: set.versions,
+        open: (version, sum) => _open(version, sum, null),
+        now: now,
+      );
+      if (merged == null) {
         continue;
       }
-      work.items[set.itemId] = head.withEntry(ours.json, more: {if (had.isNotEmpty) _hadKey: _newest(had)});
-      if (!blocked) {
-        resolve.add(set.itemId);
-        write.add(set.itemId);
-      } else if (canonical(ours.json) != canonical(head.entry)) {
-        write.add(set.itemId);
-      }
+      work.items[set.itemId] = merged.item;
+      if (merged.resolve case final versions?) resolve[set.itemId] = versions;
+      if (merged.write) write.add(set.itemId);
     }
     return (write: write, resolve: resolve);
   }
 
-  /// [ours] and [theirs], two versions of one entry, as one: `mergeScope`'s, with the key copies combined first.
-  Future<Map<String, Object?>> _joined(KmEntry ours, KmEntry theirs, int now) async {
-    final remote = kmDocOf([theirs]);
-    final merged = mergeScope(await combineKeyCopies(kmDocOf([ours]), remote, now: now), const [], remote, now: now);
-    final entries = kmEntriesOf(merged.doc);
-    return entries.length == 1 ? entries.single.json : ours.json;
-  }
-
-  /// Tells the server that each item of [ids] that this run wrote now replaces its siblings. One it can't resolve
+  /// Tells the server that each item of [sets] that this run wrote now replaces the versions beside it. One it can't resolve
   /// yet (its head was already sent to another server) keeps them, and the next run merges them again into a
   /// newer version.
-  Future<void> _resolve(Set<String> ids, List<_Write> writes) async {
+  Future<void> _resolve(Map<String, List<KmMergedVersion>> sets, List<_Write> writes) async {
     final written = {for (final write in writes) write.id};
-    for (final id in ids) {
+    for (final MapEntry(key: id, value: merged) in sets.entries) {
       if (!written.contains(id)) {
         continue;
       }
-      await connection.call((token) => _api.resolveSiblings(server, token, id));
+      await connection.call((token) => _api.resolveSiblings(server, token, id, merged: merged));
     }
   }
 
@@ -1208,18 +1224,24 @@ class KmScopeSync {
       if (cached == null || !cached.applied) continue;
       deletes.add(_Write(id: uuid, kind: cached.kind, revision: cached.revision + 1, expected: cached.revision));
     }
-    final localIds = {...local.ids};
-    final remoteIds = {
-      for (final item in work.items.values)
-        if (item.applied) item.entryId!,
-    };
-    final mergedIds = {...merged.ids};
+    final removed = countRemovals(
+      here: {...local.ids},
+      there: {
+        for (final item in work.items.values)
+          if (item.applied) item.entryId!,
+      },
+      merged: {...merged.ids},
+      trashedThere: {
+        for (final item in work.items.values)
+          if (item.applied && item.entry?['trashedAt'] != null) item.entryId!,
+      },
+    );
     return (
       writes: [...puts, ...deletes],
       clashing: clashing,
-      removals: {...localIds, ...remoteIds}.difference(mergedIds).length,
-      removedHere: localIds.difference(mergedIds).length,
-      scope: max(localIds.length, remoteIds.length),
+      removals: removed.removals,
+      removedHere: removed.removedHere,
+      scope: removed.scope,
     );
   }
 
@@ -1319,7 +1341,7 @@ class KmScopeSync {
                 entryId: write.json!['id'] as String,
               );
         // What this phone had of the item stays known: a resolve that can't be done yet meets these siblings again
-        work.items[sent.id] = _carrying(work.items[sent.id]!, cached);
+        work.items[sent.id] = kmCarryingHad(work.items[sent.id]!, cached);
         // The server holds this revision's tags, or there are none to hold
         if (matching != null &&
             !sent.deleted &&

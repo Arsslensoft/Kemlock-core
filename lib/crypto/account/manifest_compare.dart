@@ -22,7 +22,9 @@
 //   sibling      the same revision with another hash is a federation sibling,
 //                handed to the merge. Only where the caller allows it
 //                ([compareItems]'s `acceptSiblings`): a space's items don't, and
-//                there it is unlisted.
+//                there it is unlisted. The space's run takes it all the same
+//                when the server shows the listed copy beside it, both signed
+//                by writers (`server_spaces.dart`).
 
 library;
 

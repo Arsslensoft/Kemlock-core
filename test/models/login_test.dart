@@ -64,6 +64,13 @@ void main() {
     expect(login.copyWith(previousPasswords: <PreviousPassword>[]).toJson().keys, isNot(contains('previousPasswords')));
   });
 
+  test('reads a username and password the web vault left blank as none', () {
+    final login = Login.fromJson({'id': 'l1', 'name': 'Door', 'username': '', 'password': '', 'addedAt': 1});
+    expect(login.username, isNull);
+    expect(login.password, isNull);
+    expect(login.toJson(), {'id': 'l1', 'name': 'Door', 'addedAt': 1});
+  });
+
   test('ignores fields of the wrong type rather than failing', () {
     final read = Login.fromJson({'id': 'l', 'name': 3, 'password': 4, 'previousPasswords': 'x', 'addedAt': 'now'});
     expect(read.name, '');

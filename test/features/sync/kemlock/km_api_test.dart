@@ -276,22 +276,33 @@ void main() {
       final seen = <http.Request>[];
       final api = _api((_) async => _json({'resolved': 2}), seen: seen);
 
-      expect(await api.resolveSiblings(_server, 'tok', id), 2);
+      expect(await api.resolveSiblings(_server, 'tok', id, merged: [(revision: 3, hash: 'aGFzaA')]), 2);
 
       expect(seen.single.method, 'POST');
       expect(seen.single.url.path, '/kem/v1/items/$id/siblings/resolve');
+      expect(jsonDecode(seen.single.body), {
+        'merged': [
+          {'revision': 3, 'hash': 'aGFzaA'},
+        ],
+      });
       expect(seen.single.headers['Authorization'], 'DPoP tok');
     });
 
     test('a head already sent to another server, or an item that is gone, is null, not an error; any other answer is', () async {
-      expect(await _api((_) async => _problem(409, 'siblings-already-sent')).resolveSiblings(_server, 't', id), isNull);
-      expect(await _api((_) async => _problem(404, 'not-found')).resolveSiblings(_server, 't', id), isNull);
+      expect(await _api((_) async => _problem(409, 'siblings-already-sent')).resolveSiblings(_server, 't', id, merged: const []), isNull);
+      expect(await _api((_) async => _problem(404, 'not-found')).resolveSiblings(_server, 't', id, merged: const []), isNull);
       await expectLater(
-        _api((_) async => _problem(409, 'stale-revision')).resolveSiblings(_server, 't', id),
+        _api((_) async => _problem(409, 'stale-revision')).resolveSiblings(_server, 't', id, merged: const []),
         throwsA(isA<KmError>().having((e) => e.problem, 'problem', KmProblem.stale)),
       );
-      await expectLater(_api((_) async => _problem(500, 'internal')).resolveSiblings(_server, 't', id), throwsA(isA<KmError>()));
-      await expectLater(_api((_) async => _json({'resolved': 'two'})).resolveSiblings(_server, 't', id), throwsA(isA<KmError>()));
+      await expectLater(
+        _api((_) async => _problem(500, 'internal')).resolveSiblings(_server, 't', id, merged: const []),
+        throwsA(isA<KmError>()),
+      );
+      await expectLater(
+        _api((_) async => _json({'resolved': 'two'})).resolveSiblings(_server, 't', id, merged: const []),
+        throwsA(isA<KmError>()),
+      );
     });
   });
 
@@ -503,6 +514,27 @@ void main() {
       expect(refreshed, ['r1']);
       expect(saved.single.tokens.refresh, 'r2');
       expect(connection.session.tokens.access, 'a2');
+    });
+
+    test('a renewal keeps what was added to the stored session beside the tokens while it ran', () async {
+      var stored = session();
+      final api = _api((request) async {
+        if (request.url.path.endsWith('/auth/token')) {
+          stored = KmSession.fromJson({...stored.toJson(), 'server': 'https://d.example.com'});
+          return _json(tokens(2));
+        }
+        return _json({'items': [], 'cursor': 'c', 'more': false});
+      });
+      final connection = KmConnection.shared(
+        api: api,
+        server: _server,
+        holder: KmSessionHolder(stored, save: (s) async => stored = s, load: () async => stored),
+      );
+
+      await connection.call((token) => api.sync(_server, token));
+
+      expect(stored.tokens.refresh, 'r2');
+      expect(stored.extra['server'], 'https://d.example.com');
     });
 
     test('renews once when the server refuses the token with invalid_token, then tries again', () async {

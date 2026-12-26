@@ -132,6 +132,47 @@ void main() {
       expect((failure as KmSignInError).detail, '5c9d0e1f-1111-4222-8333-444455556666');
     });
 
+    for (final (slug, issue) in [
+      ('account-disabled', KmSignInIssue.accountDisabled),
+      ('account-being-deleted', KmSignInIssue.accountBeingDeleted),
+      ('email-not-confirmed', KmSignInIssue.emailNotConfirmed),
+    ]) {
+      test('the right password of an account the server refuses is not a wrong one: $slug', () async {
+        final server = await _opaqueServer();
+        server.refusal = slug;
+        await expectLater(
+          _signIn(server).signIn.password(_email, _password),
+          throwsA(isA<KmSignInError>().having((e) => e.issue, 'issue', issue)),
+        );
+      });
+    }
+
+    test('a passkey the server does not know is not a wrong password', () async {
+      final server = await _opaqueServer();
+      server.passkeyKnown = false;
+      await expectLater(
+        kmPasskeySignIn(_signIn(server).signIn, _FakeAsserter(), _email, Uint8List(32)),
+        throwsA(isA<KmSignInError>().having((e) => e.issue, 'issue', KmSignInIssue.passkeyRejected)),
+      );
+    });
+
+    test('each way the server refuses single sign-on has a name of its own', () {
+      KmSignInIssue? of(String slug, int status, KmProblem problem) =>
+          switch (kmSignInFailure(KmError(problem, status: status, slug: slug))) {
+            KmSignInError(:final issue) => issue,
+            _ => null,
+          };
+      expect(of('sso-state-invalid', 400, KmProblem.server), KmSignInIssue.ssoFailed);
+      expect(of('sso-provider-failed', 502, KmProblem.server), KmSignInIssue.ssoFailed);
+      expect(of('sso-not-configured', 404, KmProblem.server), KmSignInIssue.ssoNotConfigured);
+      expect(of('sso-token-refused', 401, KmProblem.auth), KmSignInIssue.ssoTokenRefused);
+      expect(of('sso-email-not-verified', 403, KmProblem.auth), KmSignInIssue.ssoEmailNotVerified);
+      expect(of('sso-domain-not-verified', 403, KmProblem.auth), KmSignInIssue.ssoDomainNotVerified);
+      expect(of('sso-linking-off', 403, KmProblem.auth), KmSignInIssue.ssoLinkingOff);
+      expect(of('sso-no-account', 403, KmProblem.auth), KmSignInIssue.ssoNoAccount);
+      expect(of('unauthorized', 401, KmProblem.auth), isNull);
+    });
+
     test('any other failure is left as it is', () {
       const other = KmError(KmProblem.auth, status: 403);
       expect(kmSignInFailure(other), same(other));
@@ -376,7 +417,7 @@ class _FakeAsserter implements KmPasskeyAsserter {
   Future<KmPasskeyAssertion> assertion(KmPasskeyOptions options, Uint8List prfInput, Uri server) async {
     asked.add(options);
     return KmPasskeyAssertion(
-      credentialId: options.credentialIds.single,
+      credentialId: options.credentialIds.firstOrNull ?? Uint8List(16),
       authenticatorData: Uint8List.fromList([1, 2, 3]),
       clientData: Uint8List.fromList(utf8.encode('{"type":"webauthn.get"}')),
       signature: Uint8List.fromList([4, 5, 6]),

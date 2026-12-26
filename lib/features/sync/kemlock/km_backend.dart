@@ -36,9 +36,10 @@ abstract interface class KemlockBackend {
 /// Runs the server spaces of the vault's account, one scope each, beside the vault's own scope
 /// (docs/plans/add-server-spaces.md, "Server spaces as a sync scope"). A space is the scheduler's scope under its UUID.
 abstract interface class KemlockSpacesBackend {
-  /// The ids of the spaces the server lists with the account a confirmed member. A space whose invitation waits, or
-  /// that the account left, is not among them. Throws what `problemOf` reads when the server can't be reached.
-  Future<List<String>> confirmedSpaces(KemlockTarget target);
+  /// The spaces the server lists with the account a confirmed member, by id, each with the last record of its chain as the
+  /// server names it, or null when it names none (one from before 0.5.1). A space whose invitation waits, or that the account
+  /// left, is not among them. Throws what `problemOf` reads when the server can't be reached.
+  Future<Map<String, String?>> confirmedSpaces(KemlockTarget target);
 
   /// Syncs the space [space] once: [local] is this phone's entries in it and [state] what the last run kept. [joining] is for a
   /// phone that holds the space's WebDAV copy and has not joined: it needs a stored anchor and makes none. [bridged] is for a moved

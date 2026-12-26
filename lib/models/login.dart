@@ -103,8 +103,8 @@ class Login implements Trashable<Login> {
   factory Login.fromJson(Map<String, Object?> json) => Login(
     id: asString(json['id']),
     name: asString(json['name']),
-    username: asOptionalString(json['username']),
-    password: asOptionalString(json['password']),
+    username: _filled(json['username']),
+    password: _filled(json['password']),
     websites: readWebsites(json, urls: true).websites,
     uris: readWebsites(json, urls: true).uris,
     sitesFromUrls: websitesFromUrls(json),
@@ -129,6 +129,9 @@ class Login implements Trashable<Login> {
       if (json['notes'] is String) 'notes',
     }),
   );
+
+  /// A text that says something: the web vault writes a box left blank as an empty text, which is no username and no password.
+  static String? _filled(Object? value) => value == '' ? null : asOptionalString(value);
 
   static const _keys = {
     'id',

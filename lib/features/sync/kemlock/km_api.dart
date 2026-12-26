@@ -37,6 +37,7 @@ import '../../../crypto/account/sig1.dart' show Sig1;
 import '../../../crypto/account/sig2.dart' show Sig2;
 import '../../../models/json.dart';
 import 'km_models.dart' show KemlockServer;
+import 'km_reads.dart';
 import 'km_session.dart';
 
 /// What went wrong talking to the server. The names are the ends of
@@ -70,7 +71,8 @@ enum KmProblem {
   /// The server refused a body or a file as too large.
   tooLarge,
 
-  /// The server couldn't be reached, or its certificate isn't trusted.
+  /// The server couldn't be reached (a proxy that answers for a stopped server counts), or its certificate isn't
+  /// trusted.
   network,
 
   /// The server answers in a way this version can't use.
@@ -615,6 +617,9 @@ class KmSiblingSet {
   final List<KmWireItem> versions;
 }
 
+/// A version of an item that a merge took in, as a resolve names it: [hash] is the SHA-256 of its ciphertext, base64url.
+typedef KmMergedVersion = ({int revision, String hash});
+
 /// Watches one read of the changes, and stops one that would never end or brings more than a vault holds: a page that
 /// says more follow but holds nothing or doesn't move the cursor, or more items or bytes than [maxItems] and [maxBytes].
 class KmPageGuard {
@@ -687,10 +692,14 @@ class KmApi {
     this.timeout = const Duration(seconds: 30),
     this.fileTimeout = const Duration(minutes: 5),
     this.firstByte,
+    this.reads,
     this.clock = DateTime.now,
   });
 
   final http.Client client;
+
+  /// The answers this app's other reads of the account's spaces got a moment ago; null asks the server each time.
+  final KmReads? reads;
 
   /// Makes the DPoP proofs; null sends none, as a test of the transport alone does.
   final KmProofs? proofs;
@@ -836,7 +845,11 @@ class KmApi {
     // [root]: [route] is a path of the server itself (`/kem/v2/...`), not under `/kem/v1`
     var url = root ? server.replace(path: '${server.path}$route') : _api(server, route);
     if (query != null) url = url.replace(queryParameters: query);
-    final res = await _send(method, url, token: token, json: body, proof: proof, maxBytes: maxBytes, headers: headers);
+    final res = await _sending(
+      method,
+      url,
+      () => _send(method, url, token: token, json: body, proof: proof, maxBytes: maxBytes, headers: headers),
+    );
     if (absentIsNull && res.statusCode == 404) return null;
     // 202 Accepted with no body (a mail sent later, such as a new confirmation link) carries nothing to read either
     if (res.statusCode == 204 || (res.statusCode == 202 && res.bodyBytes.isEmpty)) return const {};
@@ -890,7 +903,20 @@ class KmApi {
     if (query != null) {
       url = url.replace(queryParameters: query);
     }
-    final res = await _send(method, url, token: token, json: body, maxBytes: maxBytes);
+    Future<Object?> read() => _value(method, url, token: token, body: body, absentIsNull: absentIsNull, maxBytes: maxBytes);
+    final reads = this.reads;
+    return reads != null && method == 'GET' && KmReads.shares(route) ? reads.of(token, route, url, read) : read();
+  }
+
+  Future<Object?> _value(
+    String method,
+    Uri url, {
+    required String? token,
+    required Object? body,
+    required bool absentIsNull,
+    required int maxBytes,
+  }) async {
+    final res = await _sending(method, url, () => _send(method, url, token: token, json: body, maxBytes: maxBytes));
     if (absentIsNull && res.statusCode == 404) return null;
     if (res.statusCode == 204) return null;
     if (res.statusCode < 200 || res.statusCode >= 300) throw _failure(res, _jsonOrNull(res));
@@ -955,12 +981,23 @@ class KmApi {
   }
 
   /// Tells the server that the item's head, a merge of its siblings written as the next revision, replaces them
-  /// (`POST /items/{id}/siblings/resolve`); returns how many it dropped. Null when it can't be done now: the head
+  /// (`POST /items/{id}/siblings/resolve`); returns how many it dropped. [merged] names them, so that a version another
+  /// server sends in the meantime stays; a server before 0.5.2 reads no body and drops every one below the head's
+  /// revision. Null when it can't be done now: the head
   /// was already sent to another server (a 409 `siblings-already-sent`, which a newer version fixes at the next
   /// run), or the item isn't in the vault any more or the server has no federation (a 404).
-  Future<int?> resolveSiblings(Uri server, String token, String itemId) async {
+  Future<int?> resolveSiblings(Uri server, String token, String itemId, {required List<KmMergedVersion> merged}) async {
     final safeItemId = kmPathSegment(itemId, label: 'itemId');
-    final res = await _send('POST', _api(server, '/items/$safeItemId/siblings/resolve'), token: token);
+    final res = await _send(
+      'POST',
+      _api(server, '/items/$safeItemId/siblings/resolve'),
+      token: token,
+      json: {
+        'merged': [
+          for (final (:revision, :hash) in merged) {'revision': revision, 'hash': hash},
+        ],
+      },
+    );
     if (res.statusCode == 404) {
       return null;
     }
@@ -1163,6 +1200,18 @@ class KmApi {
 
   // ─── Transport ─────────────────────────────────────────────────────────
 
+  /// Runs [send], a request that isn't a `GET`, and has [reads] forget what it may change: before, and after whatever
+  /// came of it, as a read made meanwhile may have been answered from before the change.
+  Future<http.Response> _sending(String method, Uri url, Future<http.Response> Function() send) async {
+    final reads = method != 'GET' && KmReads.changes(url.path) ? this.reads : null;
+    reads?.forget();
+    try {
+      return await send();
+    } finally {
+      reads?.forget();
+    }
+  }
+
   Future<http.Response> _send(
     String method,
     Uri url, {
@@ -1218,6 +1267,9 @@ class KmApi {
         if (isTlsFailure(error)) throw const KmError(KmProblem.network, handshakeFailed: true);
         throw const KmError(KmProblem.network);
       }
+      if (_isProxyForMissingServer(res)) {
+        throw KmError(KmProblem.network, status: res.statusCode, message: 'a proxy answered for the server');
+      }
       signer?.observe(url, res.headers);
       if (res.statusCode >= 300 && res.statusCode < 400 && res.statusCode != 304) {
         throw KmError(KmProblem.server, status: res.statusCode, message: 'The server answered with a redirect');
@@ -1233,6 +1285,15 @@ class KmApi {
     final json = _jsonOrNull(res);
     return json?['error'] == 'use_dpop_nonce' || '${json?['type']}'.endsWith(':use-dpop-nonce');
   }
+}
+
+/// Whether a reverse proxy answered in place of a server that is stopped or gives it no answer: a 502, 503 or 504, or
+/// one of Cloudflare's own (520 to 530), without the problem type the server puts in every error of its own. The
+/// server wasn't reached then, so failover counts it as a connection that failed.
+bool _isProxyForMissingServer(http.Response res) {
+  final status = res.statusCode;
+  if (!(status >= 502 && status <= 504) && !(status >= 520 && status <= 530)) return false;
+  return _slug(_jsonOrNull(res)) == null;
 }
 
 String? _header(Map<String, String> headers, String lowerName) {
@@ -1415,6 +1476,10 @@ class KmSessionHolder {
     }
   }
 
+  /// Runs [action], which changes what is stored beside the tokens, while no renewal writes the session, so that neither
+  /// puts back what the other wrote.
+  Future<void> alongside(Future<void> Function() action) => _whileReplacing(action);
+
   /// Saves the session with [tokens] before memory holds it. A session that was forgotten meanwhile isn't put back, and one
   /// signed in anew stands. One marked as ended goes on: the server has just given it these.
   Future<void> _replace(KmTokens tokens) => _run(() async {
@@ -1429,7 +1494,8 @@ class KmSessionHolder {
       _take(stored);
       return;
     }
-    final next = _session.withTokens(tokens);
+    // On what the store holds: it may have gained members since this was read
+    final next = stored.withTokens(tokens);
     await save(next);
     _take(next);
   });
@@ -1493,7 +1559,7 @@ class KmSessionHolder {
       _take(now);
       return;
     }
-    final next = _session.withTokens(tokens);
+    final next = now.withTokens(tokens);
     await save(next);
     _take(next);
   }

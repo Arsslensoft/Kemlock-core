@@ -13,6 +13,9 @@
 // 4. checks the space's signed manifest against every envelope (`space_manifest.dart`): a rolled-back,
 //    missing or resurrected item, or a manifest that fails, stops the run as older data before anything is
 //    stored; an item no permitted signer lists is held and flagged;
+//    Two writes of one revision on two paired servers: the copy served as the item is taken when its siblings hold
+//    the listed one and members who may write its collection signed both, so nothing is hidden. Where this account may
+//    write it, the siblings are merged into it (`kmMergeSiblingSet`), written as the next revision and resolved;
 // 5. merges with `mergeScope`, as `syncScope` and the vault's run do, and diffs the result into puts and
 //    deletes, each in the collection of its entry (kept in the scope state, never in the entry's JSON,
 //    `space_scope.dart`), sealed under that collection's key at its current version and sent in
@@ -72,6 +75,7 @@ import '../sync/kemlock/km_files.dart';
 import '../sync/kemlock/km_item_signer.dart';
 import '../sync/kemlock/km_kinds.dart';
 import '../sync/kemlock/km_move_plan.dart' show kmEntryHash;
+import '../sync/kemlock/km_sync.dart' show kmCarryingHad, kmMergeSiblingSet;
 import '../sync/kemlock/km_taken.dart';
 import '../sync/removal_guard.dart';
 import '../sync/space_bridge_run.dart' show listsAsDoc;
@@ -81,6 +85,7 @@ import 'space_actions.dart';
 import 'space_bridge.dart';
 import 'space_chain.dart';
 import 'space_chain_client.dart';
+import 'space_contact.dart';
 import 'space_keys.dart';
 import 'space_manifest.dart';
 import 'space_move.dart';
@@ -236,6 +241,12 @@ String? itemRefusal({
   return null;
 }
 
+/// What a run read of the space: its items as the server sent them, and the versions it holds beside them.
+class _Served {
+  final items = <String, KmWireItem>{};
+  final siblings = <String, List<KmWireItem>>{};
+}
+
 /// How many attempts a run gets when items keep changing under it.
 const _attempts = 3;
 
@@ -287,6 +298,11 @@ const _refusedListedKey = 'refusedListed';
 /// The key of the plaintext (base64url) of an item a key replacement opened and can't read as an entry: what it is sealed
 /// again from, since the old key is gone once the replacement is in the chain. Removed once it is written again.
 const _plainKey = 'plain';
+
+/// The key of an accepted copy's mark that it isn't the one the manifest lists at its revision: the hash of the listed
+/// one, which the server showed beside it ([KmSpaceSync._shownBeside]). Removed once a manifest lists this copy, or a
+/// newer revision is written.
+const _besideKey = 'besideListed';
 
 /// The key of the verified chain state a run keeps with the cache, which is sealed where the anchor is: a later read verifies
 /// only the records after it.
@@ -386,8 +402,9 @@ class KmSpaceSync {
   /// keeps the next. [saveAnchor] is told when a fence replaced records the device had accepted, and `compared` when the
   /// anchor is stored by first contact, after the fingerprint was compared.
   ///
-  /// Reading a chain never makes an anchor: the run moves one that is stored, and only [rememberAnchor] (first contact)
-  /// stores the first, so an anchor with no [loadCompared] is not trusted. [loadCompared] says whether a fingerprint was
+  /// Reading a chain makes no anchor unless the account's own key vouches for it ([ownKeyVouches]): the run moves one that is
+  /// stored, and otherwise only [rememberAnchor] (first contact) stores the first, so an anchor with no [loadCompared] is not
+  /// trusted. [loadCompared] says whether a fingerprint was
   /// compared for the space, on this device or on another device of the account, which the anchors carry.
   final Future<ChainAnchor?> Function(String space) loadAnchor;
   final Future<bool> Function(String space) loadCompared;
@@ -567,7 +584,7 @@ class KmSpaceSync {
       final work = stored.copy();
       await _resealKept(work, chain, keyring);
       final seenAt = min(now, state.lastSyncAt ?? now);
-      final served = <String, KmWireItem>{};
+      final served = _Served();
       await _pull(work, crypto, chain, seenAt, served: served);
       // Writes of this phone's that a run cut short never listed: listed now, so this run signs a manifest whatever else it does
       final healed = await _checkPulled(work, stored, crypto, chain, seenAt, now, served: served);
@@ -577,6 +594,8 @@ class KmSpaceSync {
         // A phone that agreed to join found the move unfinished (no marker): nothing of it is merged, and nothing is uploaded
         return stopped(BridgeSignal.pending, confirmed: true);
       }
+
+      final joined = await _mergeSiblings(work, stored, served, crypto, chain, keyring, me.id, now);
 
       final localEntries = kmEntriesOf(local);
       final idByUuid = {
@@ -630,7 +649,7 @@ class KmSpaceSync {
           for (final MapEntry(:key, :value) in collections.entries)
             if (seen[key] != value) key,
       };
-      final plan = _plan(work, local, mergedDoc, chain, keyring, me.id, collections, moved);
+      final plan = _plan(work, local, mergedDoc, chain, keyring, me.id, collections, moved, forced: joined.write);
       final guard = checkRemovals(
         removals: plan.removals,
         removedHere: plan.removedHere,
@@ -714,6 +733,12 @@ class KmSpaceSync {
       }
       work.extra[_chainStateKey] = chain.toJson();
       if (!_unchanged(work, stored)) await saveCache(work);
+      // Only once the writes are listed and what this phone had of each item is stored: a resolve that fails is made again from there
+      for (final write in plan.writes) {
+        if (joined.resolve[write.id] case final merged?) {
+          await connection.call((token) => _api.resolveSiblings(server, token, write.id, merged: merged));
+        }
+      }
       // Outside what the run must get right: a file that can't be fetched now is tried again at the next run
       await files?.download(doc, itemIdOf: (id) => kmItemId(id, owner));
 
@@ -821,7 +846,7 @@ class KmSpaceSync {
       if (chain.keysNeedReplacing) {
         work.cursor = null;
       }
-      final served = <String, KmWireItem>{};
+      final served = _Served();
       final reading = SpaceItemCrypto(space: space, keyring: old);
       await _pull(work, reading, chain, now, served: served);
       final healed = await _checkPulled(work, stored, reading, chain, now, now, served: served);
@@ -864,7 +889,7 @@ class KmSpaceSync {
             for (final key in marked)
               if (!key.isSpace) key.collection!,
           };
-          final held = await _openListed(work, served, chain, SpaceItemCrypto(space: space, keyring: old), replaced, holdUnreadable);
+          final held = await _openListed(work, served.items, chain, SpaceItemCrypto(space: space, keyring: old), replaced, holdUnreadable);
           final built = await buildKeysRecord(state: chain, signer: me.id, rotate: marked, at: now ~/ 1000, makeKey: makeKey, names: names);
           final signed = await signRecord(built.entry, account.sig1PrivateKey);
           try {
@@ -1005,7 +1030,7 @@ class KmSpaceSync {
             }
             recordOwnWrites();
             // Another writer got there first: read the space again, take what it wrote, and plan again
-            final reread = <String, KmWireItem>{};
+            final reread = _Served();
             await _pull(work, crypto, chain, now, served: reread);
             // Items this run already re-wrapped in an earlier batch are not yet in the server's manifest because
             // _signManifest waits for the last batch; restore them to listed() when the server echoed them unchanged.
@@ -1423,7 +1448,7 @@ class KmSpaceSync {
       final stored = await _cacheSinceRestore();
       final work = stored.copy();
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
-      final served = <String, KmWireItem>{};
+      final served = _Served();
       await _pull(work, crypto, chain, now, served: served);
       await _checkPulled(work, stored, crypto, chain, now, now, served: served);
       if (bridgeSignalOf(chain, work.items, owner) == null) {
@@ -1453,7 +1478,7 @@ class KmSpaceSync {
     try {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
       final check = KmCache(extra: {});
-      final served = <String, KmWireItem>{};
+      final served = _Served();
       await _pull(check, crypto, chain, now, served: served);
       await _checkPulled(check, KmCache(), crypto, chain, now, now, served: served);
       bool matches(KmCachedItem? item, String sum) => item != null && item.applied && kmEntryHash(item.entry!) == sum;
@@ -1492,7 +1517,7 @@ class KmSpaceSync {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
       final stored = await _cacheSinceRestore();
       final work = stored.copy();
-      final served = <String, KmWireItem>{};
+      final served = _Served();
       await _pull(work, crypto, chain, now, served: served);
       final healed = await _checkPulled(work, stored, crypto, chain, now, now, served: served);
       final entryId = closed ? kmBridgeClosedId : kmBridgeOpenId;
@@ -1559,12 +1584,12 @@ class KmSpaceSync {
     try {
       final stored = await _cacheSinceRestore();
       final work = stored.copy()..cursor = null;
-      final served = <String, KmWireItem>{};
+      final served = _Served();
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
       await _pull(work, crypto, chain, now, served: served);
       await _checkPulled(work, stored, crypto, chain, now, now, served: served);
       final found = <HeldSpaceItem>[];
-      for (final wire in served.values) {
+      for (final wire in served.items.values) {
         final accepted = _keptCopy(work.items[wire.id]);
         if (!_isHeld(wire, work.items[wire.id], now) || (wire.deleted && accepted?.entry == null)) {
           continue;
@@ -1601,11 +1626,11 @@ class KmSpaceSync {
     try {
       final stored = await _cacheSinceRestore();
       final work = stored.copy()..cursor = null;
-      final served = <String, KmWireItem>{};
+      final served = _Served();
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
       await _pull(work, crypto, chain, now, served: served);
       await _checkPulled(work, stored, crypto, chain, now, now, served: served);
-      final wire = served[id];
+      final wire = served.items[id];
       final collection = wire?.collectionId ?? work.items[id]?.extra[_collectionKey];
       final held = work.items[id];
       if (wire == null || wire.deleted || !_isHeld(wire, held, now) || _acceptedItem(held) != null || collection is! String) {
@@ -1684,10 +1709,10 @@ class KmSpaceSync {
       final crypto = SpaceItemCrypto(space: space, keyring: keyring);
       final stored = await _cacheSinceRestore();
       final work = stored.copy()..cursor = null;
-      final served = <String, KmWireItem>{};
+      final served = _Served();
       await _pull(work, crypto, chain, now, served: served);
       await _checkPulled(work, stored, crypto, chain, now, now, served: served);
-      final serverHeld = served[id];
+      final serverHeld = served.items[id];
       final accepted = _keptCopy(work.items[id]);
       final collection = accepted?.extra[_collectionKey] ?? serverHeld?.collectionId;
       if (serverHeld == null || !_isHeld(serverHeld, work.items[id], now) || collection is! String) {
@@ -1746,12 +1771,21 @@ class KmSpaceSync {
     if (joining && (held == null || !await loadCompared(space))) {
       throw const SpaceSyncError(SpaceSyncIssue.cantBeChecked, detail: 'no fingerprint was compared for this space on this account');
     }
-    final result = (held == null ? null : await _checkedFromKept(held)) ?? await _checkedChain(held);
+    var compared = held != null && await loadCompared(space);
+    final result = (held == null || !compared ? null : await _checkedFromKept(held)) ?? await _checkedChain(held);
     final anchor = result.anchor;
-    if (held != null && anchor != null) {
-      await saveAnchor(space, anchor, afterFence: result.droppedFrom != null);
+    // A space the account made, or that its own key vouches for, has no one to compare with: it opens on each of the
+    // account's devices by itself. After a restore the comparison is asked for whatever vouches.
+    final vouched =
+        !compared &&
+        !joining &&
+        anchor != null &&
+        (await loadRestores(space)).isEmpty &&
+        ownKeyVouches(state: result.state, chain: result.accepted, account: account.accountId, own: account.publicBundle);
+    if (anchor != null && (held != null || vouched)) {
+      await saveAnchor(space, anchor, afterFence: result.droppedFrom != null, compared: vouched);
     }
-    final compared = held != null && await loadCompared(space);
+    compared = compared || vouched;
     onChain?.call(space, account.accountId, result.state);
     if (compared) {
       onComparedChain?.call(space, account.accountId, result.state);
@@ -2126,8 +2160,9 @@ class KmSpaceSync {
 
   // ─── The delta ─────────────────────────────────────────────────────────
 
-  /// Takes what changed since [work]'s cursor. [served] is filled with this space's items as the server sent them.
-  Future<void> _pull(KmCache work, SpaceItemCrypto crypto, SpaceState chain, int seenAt, {Map<String, KmWireItem>? served}) async {
+  /// Takes what changed since [work]'s cursor. [served] is filled with this space's items as the server sent them, and
+  /// with the siblings the last page listed for them.
+  Future<void> _pull(KmCache work, SpaceItemCrypto crypto, SpaceState chain, int seenAt, {_Served? served}) async {
     var since = work.cursor;
     var full = false;
     // Items an older version kept opaque, of a kind this one reads, are opened by one full read: the server wouldn't send them again
@@ -2168,10 +2203,16 @@ class KmSpaceSync {
       for (final item in page.items) {
         // The vault's own items and the other spaces' come in the same answer
         if (item.owner == owner.toWire()) {
-          served?[item.id] = item;
+          served?.items[item.id] = item;
           await _apply(work, crypto, chain, item, seenAt, reopen);
         }
       }
+      served?.siblings
+        ?..clear()
+        ..addAll({
+          for (final set in page.siblings)
+            if (set.versions.every((version) => version.owner == owner.toWire())) set.itemId: set.versions,
+        });
       work.cursor = page.cursor;
       if (!page.more) {
         return;
@@ -2442,7 +2483,7 @@ class KmSpaceSync {
   ///
   /// An unlisted item of [served] that a member who may write it signed is listed as well: the signature says who wrote it,
   /// which the manifest would only repeat once its writer signed one.
-  Future<bool> _checkManifest(KmCache work, KmCache stored, SpaceState chain, Map<String, KmWireItem> served, int now) async {
+  Future<bool> _checkManifest(KmCache work, KmCache stored, SpaceState chain, _Served served, int now) async {
     var healed = false;
     final fetched = await _fetchManifest();
     final answer = <ServerItemState>[];
@@ -2573,13 +2614,23 @@ class KmSpaceSync {
           copy != null &&
           (verdict == ItemVerdict.expected || verdict == ItemVerdict.sibling) &&
           !_holds(_acceptedItem(existing), staged) &&
-          !await _signedCopy(chain, served[id], copy, _acceptedItem(existing))) {
+          !await _signedCopy(chain, served.items[id], copy, _acceptedItem(existing))) {
         verdict = ItemVerdict.unlisted;
+      }
+      // Two people wrote one revision on two servers: the server picked one as the item and shows the listed one beside it
+      String? beside;
+      if (verdict == ItemVerdict.unlisted && !serverHeld && named != null && !named.deleted && copy != null) {
+        final listed = b64urlEncode(named.ciphertextHash);
+        if ((accepted?.extra[_besideKey] == listed && accepted?.revision == named.revision && _holds(accepted, staged)) ||
+            await _shownBeside(chain, served, id, copy, accepted, named.revision, listed)) {
+          verdict = ItemVerdict.expected;
+          beside = listed;
+        }
       }
       if (verdict == ItemVerdict.unlisted && !serverHeld && copy != null) {
         if (work.isOwn(id, copy, check.manifest) ||
             (!old.contains(id) &&
-                await _signedUnlisted(chain, served[id], copy, _acceptedItem(existing), check.manifest.entryFor(finding.itemId)))) {
+                await _signedUnlisted(chain, served.items[id], copy, _acceptedItem(existing), check.manifest.entryFor(finding.itemId)))) {
           verdict = ItemVerdict.expected;
           healed = true;
         }
@@ -2603,6 +2654,9 @@ class KmSpaceSync {
             work.items[id] = work.staged.remove(id)!.listed();
           } else if (existing != null) {
             work.items[id] = existing.listed();
+          }
+          if (work.items[id] case final item? when !serverHeld && item.extra[_besideKey] != beside) {
+            work.items[id] = item.withExtra({...Map.of(item.extra)..remove(_besideKey), _besideKey: ?beside});
           }
       }
     }
@@ -2664,6 +2718,94 @@ class KmSpaceSync {
     return _signedByWriter(chain, wire, accepted);
   }
 
+  /// Whether this run's read shows both writes of one revision: [copy], served as the item [id], and the listed one (at
+  /// [revision], hashing to [listed]) among its siblings, each signed by a member who may write the item's collection.
+  /// Nothing is hidden then, so the copy is taken. Any other copy at a listed revision is a swap, and stays held.
+  Future<bool> _shownBeside(
+    SpaceState chain,
+    _Served served,
+    String id,
+    KmCachedItem copy,
+    KmCachedItem? accepted,
+    int revision,
+    String listed,
+  ) async {
+    final head = served.items[id];
+    if (head == null || head.deleted || head.held || head.revision != revision) {
+      return false;
+    }
+    // As for a newer unlisted write: an item that doesn't open never takes the place of one that did
+    if (copy.revision != revision ||
+        copy.hash != b64urlEncode(hash.sha256.convert(head.ciphertext!).bytes) ||
+        copy.extra[_unacceptedKey] == true ||
+        (copy.opaque && accepted?.entry != null)) {
+      return false;
+    }
+    final collection = head.collectionId ?? accepted?.extra[_collectionKey];
+    for (final version in served.siblings[id] ?? const <KmWireItem>[]) {
+      if (!version.deleted &&
+          !version.held &&
+          version.revision == revision &&
+          (version.collectionId ?? collection) == collection &&
+          b64urlEncode(hash.sha256.convert(version.ciphertext!).bytes) == listed) {
+        return await _signedByWriter(chain, head, accepted) && await _signedByWriter(chain, version, accepted);
+      }
+    }
+    return false;
+  }
+
+  /// Merges what the server holds beside each item of the space into it, with the field merge the account's own vault
+  /// uses ([kmMergeSiblingSet]), where this account may write the item; where it may only view, the item stays as served.
+  /// A version is merged only when a member who may write the item's collection signed it, since every member holds its
+  /// key. Returns the items to write whatever the merge changed, and those of them whose sets to resolve once written, with the
+  /// versions to name.
+  Future<({Set<String> write, Map<String, List<KmMergedVersion>> resolve})> _mergeSiblings(
+    KmCache work,
+    KmCache stored,
+    _Served served,
+    SpaceItemCrypto crypto,
+    SpaceState chain,
+    SpaceKeyring keyring,
+    String me,
+    int now,
+  ) async {
+    final write = <String>{};
+    final resolve = <String, List<KmMergedVersion>>{};
+    for (final MapEntry(key: id, value: versions) in served.siblings.entries) {
+      final head = work.items[id];
+      final collection = head?.extra[_collectionKey];
+      if (head == null || !head.applied || _refusedNewer(head) || collection is! String || !_mayWrite(chain, keyring, me, collection)) {
+        continue;
+      }
+      final merged = await kmMergeSiblingSet(
+        head: head,
+        held: stored.items[id],
+        versions: versions,
+        open: (version, sum) async {
+          final refusal = itemRefusal(chain: chain, collection: collection, keyVersion: version.keyVersion, revision: version.revision);
+          return refusal == null && (version.collectionId ?? collection) == collection && await _signedByWriter(chain, version, head)
+              ? _open(crypto, version, sum, null, collection)
+              : KmCachedItem(revision: version.revision, kind: version.kind, keyVersion: version.keyVersion, hash: sum, opaque: true);
+        },
+        now: now,
+      );
+      if (merged == null) {
+        continue;
+      }
+      work.items[id] = merged.item;
+      if (merged.resolve case final taken?) resolve[id] = taken;
+      if (merged.write) write.add(id);
+    }
+    return (write: write, resolve: resolve);
+  }
+
+  /// Whether [me] may write an item of [collection] now: granted edit, holding its current key, and no key of it marked.
+  bool _mayWrite(SpaceState chain, SpaceKeyring keyring, String me, String collection) =>
+      (chain.accessOf(me, collection)?.edit ?? false) &&
+      keyring.currentVersion(collection) != null &&
+      !chain.spaceKeyMarked &&
+      !chain.markedCollections.contains(collection);
+
   /// Notes beside the manifest [work] now holds whether a former writer signed it, which every later run must know.
   void _noteSigner(KmCache work, {required bool byFormer}) {
     if (byFormer) {
@@ -2683,7 +2825,7 @@ class KmSpaceSync {
     SpaceState chain,
     int seenAt,
     int now, {
-    required Map<String, KmWireItem> served,
+    required _Served served,
   }) async {
     try {
       return await _checkManifest(work, stored, chain, served, now);
@@ -2741,6 +2883,17 @@ class KmSpaceSync {
       deleted: sum.isEmpty,
     );
     if (item.heldSince == null) {
+      // A copy taken beside the listed one is not signed for until someone who may write it has merged the two
+      final beside = item.extra[_besideKey];
+      final other = previous?.entryFor(uuidBytes(id));
+      if (beside != null &&
+          !byFormer &&
+          other != null &&
+          !other.deleted &&
+          other.revision == item.revision &&
+          b64urlEncode(other.ciphertextHash) == beside) {
+        return state(other.revision, beside as String);
+      }
       final refused = item.extra[_refusedListedKey] == true;
       return state(refused ? item.extra[_refusedKey]! as int : item.revision, refused ? item.extra[_refusedHashKey]! as String : item.hash);
     }
@@ -2858,19 +3011,16 @@ class KmSpaceSync {
     SpaceKeyring keyring,
     String me,
     Map<String, String> collections,
-    Set<String> moved,
-  ) {
+    Set<String> moved, {
+    Set<String> forced = const {},
+  }) {
     final puts = <_Write>[];
     final deletes = <_Write>[];
     final liveIds = <String>{};
     final chosen = <String, String>{};
     // A new entry goes in the space's first collection, "Everyone", until a screen picks another
     final fallback = chain.collections.keys.firstOrNull;
-    bool mayWrite(String collection) =>
-        (chain.accessOf(me, collection)?.edit ?? false) &&
-        keyring.currentVersion(collection) != null &&
-        !chain.spaceKeyMarked &&
-        !chain.markedCollections.contains(collection);
+    bool mayWrite(String collection) => _mayWrite(chain, keyring, me, collection);
 
     for (final entry in kmEntriesOf(merged)) {
       final id = kmEntryId(entry);
@@ -2894,8 +3044,10 @@ class KmSpaceSync {
         continue;
       }
       chosen[id] = collection;
-      // Model against model: another client leaves out members this one writes, which is no change
-      if (cached != null &&
+      // Model against model: another client leaves out members this one writes, which is no change. An item whose
+      // siblings were merged is written all the same: the server drops them only for a head written after it listed them
+      if (!forced.contains(uuid) &&
+          cached != null &&
           cached.applied &&
           collection == kept &&
           canonical(_asModel(cached.kind, cached.entry!) ?? cached.entry) == canonical(entry.json)) {
@@ -2931,17 +3083,23 @@ class KmSpaceSync {
       }
       deletes.add(_Write(id: uuid, kind: cached.kind, collection: collection, revision: cached.revision + 1, expected: cached.revision));
     }
-    final localIds = {...local.ids};
-    final remoteIds = {
-      for (final item in work.items.values)
-        if (item.applied) item.entryId!,
-    };
-    final mergedIds = {...merged.ids};
+    final removed = countRemovals(
+      here: {...local.ids},
+      there: {
+        for (final item in work.items.values)
+          if (item.applied) item.entryId!,
+      },
+      merged: {...merged.ids},
+      trashedThere: {
+        for (final item in work.items.values)
+          if (item.applied && item.entry?['trashedAt'] != null) item.entryId!,
+      },
+    );
     return (
       writes: [...puts, ...deletes],
-      removals: {...localIds, ...remoteIds}.difference(mergedIds).length,
-      removedHere: localIds.difference(mergedIds).length,
-      scope: max(localIds.length, remoteIds.length),
+      removals: removed.removals,
+      removedHere: removed.removedHere,
+      scope: removed.scope,
       collections: chosen,
     );
   }
@@ -3003,7 +3161,7 @@ class KmSpaceSync {
         final cached = work.items[sent.id];
         final extra = {_collectionKey: write.collection};
         work.staged.remove(sent.id);
-        work.items[sent.id] = sent.deleted
+        final written = sent.deleted
             ? KmCachedItem(
                 revision: sent.revision,
                 kind: sent.kind,
@@ -3023,6 +3181,8 @@ class KmSpaceSync {
                 opaque: write.json == null,
                 extra: extra,
               );
+        // What this phone had of the item stays known: a resolve that can't be done yet meets these siblings again
+        work.items[sent.id] = sent.deleted ? written : kmCarryingHad(written, cached);
       }
       wrote = true;
     }
